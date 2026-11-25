@@ -1,0 +1,56 @@
+<%- include('../partials/admin-header') %>
+
+<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+  <div>
+    <h1 class="text-[19px] font-bold tracking-tight text-ink">Danh bạ khách hàng</h1>
+    <p class="mt-0.5 text-[12px] text-ink-muted">Hiển thị <%= customers.length %> hồ sơ khách hàng mới nhất (đã ẩn trường mật khẩu).</p>
+  </div>
+</div>
+
+<form method="get" action="/admin/customers" class="mb-4 flex flex-wrap items-center gap-2 rounded border border-hairline bg-surface-rail p-3">
+  <input type="text" name="search" value="<%= search %>" placeholder="Tìm theo họ tên, email, mã KH, số điện thoại..." class="w-full max-w-[360px] rounded border border-[#D5DCE4] bg-white px-3 py-1.5 text-[12.5px]" />
+  <button type="submit" class="rounded border border-hairline bg-white px-3 py-1.5 text-[12.5px] font-semibold text-ink hover:border-[#0052CC] hover:text-[#0052CC]">Tìm kiếm</button>
+  <% if (search) { %>
+    <a href="/admin/customers" class="text-[12px] text-ink-muted hover:text-ink">Xóa lọc</a>
+  <% } %>
+</form>
+
+<div class="overflow-x-auto rounded border border-hairline bg-white">
+  <table class="w-full border-collapse text-left text-[12.5px]">
+    <thead>
+      <tr class="border-b border-hairline bg-surface-rail text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+        <th class="py-2.5 px-4">Mã KH</th>
+        <th class="py-2.5 px-4">Khách hàng</th>
+        <th class="py-2.5 px-4">Số điện thoại</th>
+        <th class="py-2.5 px-4">Phân khúc</th>
+        <th class="py-2.5 px-4 text-right">Tổng chi tiêu</th>
+        <th class="py-2.5 px-4">Trạng thái</th>
+        <th class="py-2.5 px-4 text-right">Ngày tham gia</th>
+      </tr>
+    </thead>
+    <tbody class="divide-y divide-hairline">
+      <% customers.forEach((c) => {
+        const active = String(c.status || 'Active').toLowerCase() !== 'inactive';
+      %>
+        <tr class="hover:bg-surface-rail">
+          <td class="py-2.5 px-4 font-mono text-[12px] font-semibold text-[#0052CC] whitespace-nowrap"><%= c.customerCode || 'CUS' %></td>
+          <td class="py-2.5 px-4">
+            <p class="font-semibold text-ink"><%= c.fullName || 'Chưa cập nhật' %></p>
+            <p class="text-[11px] text-ink-muted"><%= c.email %></p>
+          </td>
+          <td class="py-2.5 px-4 tabular-nums text-ink-secondary"><%= c.phoneNumber || '—' %></td>
+          <td class="py-2.5 px-4 whitespace-nowrap">
+            <span class="rounded border border-hairline bg-surface-rail px-2 py-0.5 text-[11px] font-semibold text-ink-secondary"><%= c.stats?.tier || c.segment || 'Standard' %></span>
+          </td>
+          <td class="py-2.5 px-4 text-right font-semibold tabular-nums whitespace-nowrap"><%= h.formatVnd(c.stats?.lifetimeSpend || 0) %></td>
+          <td class="py-2.5 px-4 whitespace-nowrap">
+            <span class="inline-block rounded border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap <%= active ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-slate-100 text-slate-600' %>"><%= active ? 'Đang hoạt động' : 'Tạm ngưng' %></span>
+          </td>
+          <td class="py-2.5 px-4 text-right text-ink-muted tabular-nums whitespace-nowrap"><%= h.formatDate(c.createdAt) %></td>
+        </tr>
+      <% }) %>
+    </tbody>
+  </table>
+</div>
+
+<%- include('../partials/admin-footer') %>

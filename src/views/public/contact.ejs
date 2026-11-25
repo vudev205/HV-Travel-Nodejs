@@ -1,0 +1,87 @@
+<%- include('../partials/public-header') %>
+
+<section class="border-b border-line bg-[#0A2540] py-10 text-white">
+  <div class="mx-auto max-w-[1100px] px-4 sm:px-6">
+    <p class="text-[12px] font-semibold uppercase tracking-wider text-sky-400"><%= t('Trung tâm hỗ trợ khách hàng', 'Customer Support Center') %></p>
+    <h1 class="mt-1.5 text-[28px] font-extrabold tracking-tight"><%= t('Liên hệ tư vấn & Thiết kế tour đoàn', 'Contact & Corporate Group Inquiries') %></h1>
+    <p class="mt-2 max-w-2xl text-[14px] text-slate-300"><%= t('Đội ngũ chuyên viên HV Travel phản hồi trong vòng 30 phút đối với các yêu cầu báo giá tour đoàn, đổi lịch khởi hành hoặc hỗ trợ hóa đơn VAT.', 'Our specialists respond within 30 minutes for group quotes, schedule changes, and VAT invoice assistance.') %></p>
+  </div>
+</section>
+
+<section class="bg-canvas py-10">
+  <div class="mx-auto grid max-w-[1100px] grid-cols-1 gap-6 px-4 sm:px-6 lg:grid-cols-12">
+    <div class="lg:col-span-5 space-y-4">
+      <div class="rounded-lg border border-line bg-white p-6 shadow-card">
+        <h2 class="text-[16px] font-bold text-ink-primary"><%= t('Văn phòng giao dịch chính', 'Headquarters') %></h2>
+        <dl class="mt-4 space-y-3 text-[13px]">
+          <div>
+            <dt class="font-semibold text-ink-primary"><%= t('Địa chỉ', 'Address') %></dt>
+            <dd class="mt-0.5 text-ink-secondary">Tầng 12, Tòa nhà Viettel Complex, 285 Cách Mạng Tháng 8, Quận 10, TP. Hồ Chí Minh</dd>
+          </div>
+          <div>
+            <dt class="font-semibold text-ink-primary"><%= t('Tổng đài 24/7', '24/7 Hotline') %></dt>
+            <dd class="mt-0.5 text-ink-secondary tabular-nums">1900 1808 — (028) 3822 8898</dd>
+          </div>
+          <div>
+            <dt class="font-semibold text-ink-primary">Email</dt>
+            <dd class="mt-0.5 text-ink-secondary">cskh@hvtravel.vn</dd>
+          </div>
+          <div>
+            <dt class="font-semibold text-ink-primary"><%= t('Giờ làm việc', 'Business Hours') %></dt>
+            <dd class="mt-0.5 text-ink-secondary"><%= t('Thứ 2 – Chủ nhật: 07:30 – 21:30', 'Mon – Sun: 07:30 – 21:30') %></dd>
+          </div>
+        </dl>
+      </div>
+    </div>
+
+    <div class="lg:col-span-7">
+      <div class="rounded-lg border border-line bg-white p-6 shadow-card">
+        <h2 class="text-[16px] font-bold text-ink-primary"><%= t('Gửi yêu cầu hỗ trợ trực tuyến', 'Send an Inquiry') %></h2>
+        <% if (success) { %>
+          <div class="mt-4 rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-[13px] font-medium text-emerald-800">
+            <%= t('Đã tiếp nhận yêu cầu của bạn. Chuyên viên HV Travel sẽ liên hệ lại trong thời gian sớm nhất.', 'Your message has been received. Our team will get back to you shortly.') %>
+          </div>
+        <% } %>
+        <% if (error) { %>
+          <div class="mt-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-[13px] font-medium text-red-700"><%= error %></div>
+        <% } %>
+
+        <form method="post" action="/contact" class="mt-5 space-y-4">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label for="fullName" class="block text-[13px] font-semibold text-ink-primary"><%= t('Họ và tên', 'Full Name') %> <span class="text-red-600">*</span></label>
+              <input id="fullName" name="fullName" type="text" required class="mt-1.5 w-full rounded-md border border-line px-3.5 py-2 text-[14px] focus:border-brand focus:ring-1 focus:ring-brand" />
+            </div>
+            <div>
+              <label for="phoneNumber" class="block text-[13px] font-semibold text-ink-primary"><%= t('Số điện thoại', 'Phone Number') %></label>
+              <input id="phoneNumber" name="phoneNumber" type="tel" class="mt-1.5 w-full rounded-md border border-line px-3.5 py-2 text-[14px] focus:border-brand focus:ring-1 focus:ring-brand" />
+            </div>
+          </div>
+          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label for="email" class="block text-[13px] font-semibold text-ink-primary">Email <span class="text-red-600">*</span></label>
+              <input id="email" name="email" type="email" required class="mt-1.5 w-full rounded-md border border-line px-3.5 py-2 text-[14px] focus:border-brand focus:ring-1 focus:ring-brand" />
+            </div>
+            <div>
+              <label for="subject" class="block text-[13px] font-semibold text-ink-primary"><%= t('Chủ đề', 'Subject') %></label>
+              <select id="subject" name="subject" class="mt-1.5 w-full rounded-md border border-line px-3.5 py-2 text-[14px] focus:border-brand focus:ring-1 focus:ring-brand">
+                <option value="Tư vấn tour du lịch"><%= t('Tư vấn tour du lịch', 'Tour Consultation') %></option>
+                <option value="Báo giá tour đoàn doanh nghiệp"><%= t('Báo giá tour đoàn doanh nghiệp', 'Corporate Group Quote') %></option>
+                <option value="Hỗ trợ đơn đặt chỗ & Vé điện tử"><%= t('Hỗ trợ đơn đặt chỗ & Vé điện tử', 'Booking & E-Ticket Support') %></option>
+                <option value="Xuất hóa đơn VAT"><%= t('Xuất hóa đơn VAT', 'VAT Invoice Request') %></option>
+              </select>
+            </div>
+          </div>
+          <div>
+            <label for="message" class="block text-[13px] font-semibold text-ink-primary"><%= t('Nội dung yêu cầu', 'Message') %> <span class="text-red-600">*</span></label>
+            <textarea id="message" name="message" rows="4" required class="mt-1.5 w-full rounded-md border border-line px-3.5 py-2 text-[14px] focus:border-brand focus:ring-1 focus:ring-brand" placeholder="<%= t('Mô tả nhu cầu, số lượng khách hoặc mã đơn hàng của bạn...', 'Describe your travel needs, group size, or booking reference...') %>"></textarea>
+          </div>
+          <button type="submit" class="rounded-md bg-brand px-5 py-2.5 text-[14px] font-semibold text-white hover:bg-brand-hover transition-colors"><%= t('Gửi yêu cầu', 'Submit Request') %></button>
+        </form>
+      </div>
+    </div>
+  </div>
+</section>
+
+<%- include('../partials/public-footer') %>

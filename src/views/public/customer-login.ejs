@@ -1,0 +1,41 @@
+<%- include('../partials/public-header') %>
+
+<section class="bg-canvas py-14">
+  <div class="mx-auto max-w-[440px] px-4">
+    <div class="rounded-lg border border-line bg-white p-7 shadow-card">
+      <div class="mb-6">
+        <p class="text-[11px] font-bold uppercase tracking-wider text-brand"><%= t('Cổng thành viên', 'Customer Account') %></p>
+        <h1 class="mt-1 text-[22px] font-extrabold text-[#0A2540]"><%= t('Đăng nhập HV Travel', 'Sign In to HV Travel') %></h1>
+        <p class="mt-1 text-[13px] text-ink-muted"><%= t('Quản lý lịch sử đặt tour, tải vé điện tử và tích lũy điểm thưởng.', 'Manage your bookings, download e-tickets, and earn loyalty points.') %></p>
+      </div>
+
+      <% if (success) { %>
+        <div class="mb-4 rounded-md border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-[13px] font-medium text-emerald-800"><%= success %></div>
+      <% } %>
+      <% if (error) { %>
+        <div class="mb-4 rounded-md border border-red-200 bg-red-50 px-3.5 py-2.5 text-[13px] font-medium text-red-700"><%= error %></div>
+      <% } %>
+
+      <form method="post" action="/auth/login" class="space-y-4">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+        <input type="hidden" name="returnUrl" value="<%= returnUrl %>" />
+        <div>
+          <label for="email" class="block text-[13px] font-semibold text-ink-primary">Email</label>
+          <input id="email" name="email" type="email" required autocomplete="email" class="mt-1.5 w-full rounded-md border border-line px-3.5 py-2.5 text-[14px] focus:border-brand focus:ring-1 focus:ring-brand" placeholder="email@domain.com" />
+        </div>
+        <div>
+          <label for="password" class="block text-[13px] font-semibold text-ink-primary"><%= t('Mật khẩu', 'Password') %></label>
+          <input id="password" name="password" type="password" required autocomplete="current-password" class="mt-1.5 w-full rounded-md border border-line px-3.5 py-2.5 text-[14px] focus:border-brand focus:ring-1 focus:ring-brand" />
+        </div>
+        <button type="submit" class="w-full rounded-md bg-brand px-4 py-2.5 text-[14px] font-semibold text-white hover:bg-brand-hover transition-colors"><%= t('Đăng nhập', 'Sign In') %></button>
+      </form>
+
+      <div class="mt-6 border-t border-line pt-4 text-center text-[13px] text-ink-secondary">
+        <%= t('Chưa có tài khoản?', 'New to HV Travel?') %>
+        <a href="/auth/register" class="font-semibold text-brand hover:underline"><%= t('Đăng ký ngay', 'Create an account') %></a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<%- include('../partials/public-footer') %>

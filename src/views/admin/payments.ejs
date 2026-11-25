@@ -1,0 +1,49 @@
+<%- include('../partials/admin-header') %>
+
+<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+  <div>
+    <h1 class="text-[19px] font-bold tracking-tight text-ink">Đối soát giao dịch thanh toán</h1>
+    <p class="mt-0.5 text-[12px] text-ink-muted">80 giao dịch gần nhất trên hệ thống cổng thanh toán & chuyển khoản.</p>
+  </div>
+  <div class="rounded border border-hairline bg-surface-rail px-3.5 py-2 text-right">
+    <p class="text-[10.5px] font-semibold uppercase tracking-wider text-ink-muted">Tổng thanh toán thành công (lô hiển thị)</p>
+    <p class="text-[16px] font-bold text-emerald-700 tabular-nums"><%= h.formatVnd(successTotal) %></p>
+  </div>
+</div>
+
+<div class="overflow-x-auto rounded border border-hairline bg-white">
+  <table class="w-full border-collapse text-left text-[12.5px]">
+    <thead>
+      <tr class="border-b border-hairline bg-surface-rail text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+        <th class="py-2.5 px-4">Mã giao dịch</th>
+        <th class="py-2.5 px-4">Mã đơn liên kết</th>
+        <th class="py-2.5 px-4">Phương thức</th>
+        <th class="py-2.5 px-4 text-right">Số tiền</th>
+        <th class="py-2.5 px-4">Trạng thái</th>
+        <th class="py-2.5 px-4 text-right">Thời gian</th>
+      </tr>
+    </thead>
+    <tbody class="divide-y divide-hairline">
+      <% payments.forEach((p) => {
+        const ok = String(p.status || '').toLowerCase() === 'success';
+      %>
+        <tr class="hover:bg-surface-rail">
+          <td class="py-2.5 px-4 font-mono text-[12px] font-semibold text-ink whitespace-nowrap"><%= p.transactionId || p._id %></td>
+          <td class="py-2.5 px-4 font-mono text-[11.5px] text-[#0052CC] whitespace-nowrap">
+            <% if (p.bookingId) { %>
+              <a href="/admin/bookings/<%= p.bookingId %>" class="hover:underline"><%= String(p.bookingId).slice(-10) %></a>
+            <% } else { %>—<% } %>
+          </td>
+          <td class="py-2.5 px-4 text-ink-secondary whitespace-nowrap"><%= p.paymentMethod || 'BankTransfer' %></td>
+          <td class="py-2.5 px-4 text-right font-semibold text-ink tabular-nums whitespace-nowrap"><%= h.formatVnd(p.amount) %></td>
+          <td class="py-2.5 px-4 whitespace-nowrap">
+            <span class="inline-block rounded border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap <%= ok ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-amber-200 bg-amber-50 text-amber-800' %>"><%= h.paymentStatusVi(p.status) %></span>
+          </td>
+          <td class="py-2.5 px-4 text-right text-ink-muted tabular-nums whitespace-nowrap"><%= h.formatDate(p.paymentDate || p.createdAt, true) %></td>
+        </tr>
+      <% }) %>
+    </tbody>
+  </table>
+</div>
+
+<%- include('../partials/admin-footer') %>

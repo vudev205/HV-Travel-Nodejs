@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="vi" class="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title><%= title %> — HV Travel Admin</title>
+  <meta name="csrf-token" content="<%= csrfToken %>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com?plugins=forms"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            accent: { DEFAULT: '#0052CC', hover: '#0747A6', tint: '#EEF4FF' },
+            ink: { DEFAULT: '#0A2540', secondary: '#425466', muted: '#697386' },
+            surface: { canvas: '#FFFFFF', rail: '#F8F9FB', subtle: '#F6F8FA' },
+            hairline: '#E3E8EE'
+          },
+          fontFamily: { sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'sans-serif'] }
+        }
+      }
+    };
+  </script>
+  <style>
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      font-size: 13px;
+      line-height: 1.5;
+      color: #0A2540;
+      background-color: #FFFFFF;
+      font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+      -webkit-font-smoothing: antialiased;
+    }
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+    .nav-item {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      height: 34px;
+      padding: 0 12px 0 14px;
+      border-radius: 4px;
+      font-size: 13px;
+      font-weight: 500;
+      color: #425466;
+      transition: background-color 120ms ease, color 120ms ease;
+    }
+    .nav-item:hover { background-color: #EDF1F7; color: #0A2540; }
+    .nav-item.active {
+      background-color: #EEF4FF;
+      color: #0052CC;
+      font-weight: 600;
+    }
+    .nav-item.active::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      top: 5px;
+      bottom: 5px;
+      width: 2.5px;
+      background-color: #0052CC;
+      border-radius: 0 2px 2px 0;
+    }
+  </style>
+</head>
+<body class="min-h-screen bg-white text-ink">
+  <div class="flex min-h-screen w-full">
+    <!-- Architectural Light Left Sidebar (228px, Stripe/Booking Partner Extranet Style) -->
+    <aside id="admin-sidebar" class="fixed inset-y-0 left-0 z-40 hidden w-[228px] shrink-0 flex-col border-r border-hairline bg-surface-rail lg:flex">
+      <div class="flex h-12 items-center justify-between border-b border-hairline px-4">
+        <a href="/admin" class="flex items-center gap-2">
+          <span class="flex size-6 items-center justify-center rounded bg-[#0052CC] text-white">
+            <svg class="size-3.5" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 12L3.269 3.126A59.768 59.768 0 0121.485 12 59.77 59.77 0 013.27 20.876L5.999 12zm0 0h7.5"/></svg>
+          </span>
+          <span class="text-[14px] font-bold tracking-tight text-[#0A2540]">HV Travel</span>
+          <span class="rounded border border-hairline bg-white px-1.5 py-0.5 text-[10px] font-semibold uppercase text-ink-muted">OPS</span>
+        </a>
+      </div>
+
+      <nav class="flex-1 overflow-y-auto px-2.5 py-3 space-y-4">
+        <div>
+          <p class="px-3 pb-1 text-[10.5px] font-semibold uppercase tracking-wider text-ink-muted">Điều hành</p>
+          <div class="space-y-0.5">
+            <a href="/admin" class="nav-item <%= adminSection === 'dashboard' ? 'active' : '' %>">
+              <svg class="size-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 013 19.875v-6.75zM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V8.625zM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V4.125z"/></svg>
+              <span>Bảng điều khiển</span>
+            </a>
+            <a href="/admin/bookings" class="nav-item <%= adminSection === 'bookings' ? 'active' : '' %>">
+              <svg class="size-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h3.75M9 15h3.75M9 18h3.75m3 .75H18a2.25 2.25 0 002.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 00-1.123-.08m-5.801 0c-.065.21-.1.433-.1.664 0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75 2.25 2.25 0 00-.1-.664m-5.8 0A2.251 2.251 0 0113.5 2.25H15c1.012 0 1.867.668 2.15 1.586m-5.8 0c-.376.023-.75.05-1.124.08C9.095 4.01 8.25 4.973 8.25 6.108V8.25m0 0H4.875c-.621 0-1.125.504-1.125 1.125v11.25c0 .621.504 1.125 1.125 1.125h9.75c.621 0 1.125-.504 1.125-1.125V9.375c0-.621-.504-1.125-1.125-1.125H8.25z"/></svg>
+              <span>Đơn đặt tour</span>
+            </a>
+            <a href="/admin/tours" class="nav-item <%= adminSection === 'tours' ? 'active' : '' %>">
+              <svg class="size-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 6.75V15m6-6v8.25m.503 3.498l4.875-2.437c.381-.19.622-.58.622-1.006V4.82c0-.836-.88-1.38-1.628-1.006l-3.869 1.934c-.317.159-.69.159-1.006 0L9.503 3.252a1.125 1.125 0 00-1.006 0L3.622 5.689C3.24 5.88 3 6.27 3 6.695V19.18c0 .836.88 1.38 1.628 1.006l3.869-1.934c.317-.159.69-.159 1.006 0l4.994 2.497c.317.158.69.158 1.006 0z"/></svg>
+              <span>Sản phẩm tour</span>
+            </a>
+            <a href="/admin/customers" class="nav-item <%= adminSection === 'customers' ? 'active' : '' %>">
+              <svg class="size-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19.128a9.38 9.38 0 002.625.372 9.337 9.337 0 004.121-.952 4.125 4.125 0 00-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 018.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0111.964-3.07M12 6.375a3.375 3.375 0 11-6.75 0 3.375 3.375 0 016.75 0zm8.25 2.25a2.625 2.625 0 11-5.25 0 2.625 2.625 0 015.25 0z"/></svg>
+              <span>Khách hàng</span>
+            </a>
+          </div>
+        </div>
+
+        <div>
+          <p class="px-3 pb-1 text-[10.5px] font-semibold uppercase tracking-wider text-ink-muted">Tài chính & Nội dung</p>
+          <div class="space-y-0.5">
+            <a href="/admin/payments" class="nav-item <%= adminSection === 'payments' ? 'active' : '' %>">
+              <svg class="size-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 8.25h19.5M2.25 9h19.5m-16.5 5.25h6m-6 2.25h3m-3.75 3h15a2.25 2.25 0 002.25-2.25V6.75A2.25 2.25 0 0019.5 4.5h-15a2.25 2.25 0 00-2.25 2.25v10.5A2.25 2.25 0 004.5 19.5z"/></svg>
+              <span>Đối soát thanh toán</span>
+            </a>
+            <a href="/admin/promotions" class="nav-item <%= adminSection === 'promotions' ? 'active' : '' %>">
+              <svg class="size-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9.568 3H5.25A2.25 2.25 0 003 5.25v4.318c0 .597.237 1.17.659 1.591l9.581 9.581c.699.699 1.78.872 2.607.33a18.095 18.095 0 005.223-5.223c.542-.827.369-1.908-.33-2.607L11.16 3.66A2.25 2.25 0 009.568 3z"/><path stroke-linecap="round" stroke-linejoin="round" d="M6 6h.008v.008H6V6z"/></svg>
+              <span>Khuyến mãi</span>
+            </a>
+            <a href="/admin/reviews" class="nav-item <%= adminSection === 'reviews' ? 'active' : '' %>">
+              <svg class="size-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11.48 3.499a.562.562 0 011.04 0l2.125 5.111a.563.563 0 00.475.345l5.518.442c.499.04.701.663.321.988l-4.204 3.602a.563.563 0 00-.182.557l1.285 5.385a.562.562 0 01-.84.61l-4.725-2.885a.563.563 0 00-.586 0L6.982 20.54a.562.562 0 01-.84-.61l1.285-5.386a.562.562 0 00-.182-.557l-4.204-3.602a.563.563 0 01.321-.988l5.518-.442a.563.563 0 00.475-.345L11.48 3.5z"/></svg>
+              <span>Kiểm duyệt đánh giá</span>
+            </a>
+          </div>
+        </div>
+
+        <div>
+          <p class="px-3 pb-1 text-[10.5px] font-semibold uppercase tracking-wider text-ink-muted">Hệ thống</p>
+          <div class="space-y-0.5">
+            <a href="/admin/security" class="nav-item <%= adminSection === 'security' ? 'active' : '' %>">
+              <svg class="size-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75m-3-7.036A11.959 11.959 0 013.598 6 11.99 11.99 0 003 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285z"/></svg>
+              <span>Bảo mật & Kiểm toán</span>
+            </a>
+            <a href="/" target="_blank" class="nav-item">
+              <svg class="size-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13.5 6H5.25A2.25 2.25 0 003 8.25v10.5A2.25 2.25 0 005.25 21h10.5A2.25 2.25 0 0018 18.75V10.5m-10.5 6L21 3m0 0h-5.25M21 3v5.25"/></svg>
+              <span>Xem trang khách</span>
+            </a>
+          </div>
+        </div>
+      </nav>
+
+      <div class="border-t border-hairline p-3">
+        <div class="flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <p class="truncate text-[12px] font-semibold text-ink"><%= adminUser ? adminUser.fullName : 'Admin' %></p>
+            <p class="truncate text-[11px] text-ink-muted"><%= adminUser ? adminUser.email : '' %></p>
+          </div>
+          <form method="post" action="/admin/logout">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+            <button type="submit" title="Đăng xuất" class="rounded border border-hairline bg-white px-2 py-1 text-[11px] font-medium text-ink-secondary hover:border-red-300 hover:text-red-600">Thoát</button>
+          </form>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Right Workspace Shell: Strictly Left-Aligned right next to sidebar -->
+    <div class="flex min-h-screen flex-1 flex-col lg:pl-[228px]">
+      <!-- 48px Hairline Top Bar -->
+      <header class="sticky top-0 z-30 flex h-12 items-center justify-between border-b border-hairline bg-white px-5">
+        <div class="flex items-center gap-3">
+          <button type="button" onclick="document.getElementById('mobile-admin-nav').classList.toggle('hidden')" class="inline-flex size-8 items-center justify-center rounded border border-hairline text-ink-secondary lg:hidden" aria-label="Menu">
+            <svg class="size-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5"/></svg>
+          </button>
+          <div class="flex items-center gap-1.5 text-[12px] text-ink-muted">
+            <a href="/admin" class="hover:text-ink">HV Travel</a>
+            <span>/</span>
+            <span class="font-semibold text-ink"><%= title %></span>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-3 text-[12px]">
+          <span class="hidden sm:inline-flex items-center gap-1.5 rounded border border-hairline bg-surface-rail px-2 py-0.5 text-[11px] font-medium text-ink-secondary">
+            <span class="size-1.5 rounded-sm bg-emerald-500"></span>
+            <span>MongoDB Atlas • HV-Travel</span>
+          </span>
+          <a href="/admin/tours/create" class="rounded bg-[#0052CC] px-2.5 py-1 text-[12px] font-semibold text-white hover:bg-[#0747A6]">+ Tạo tour</a>
+        </div>
+      </header>
+
+      <!-- Mobile Drawer -->
+      <div id="mobile-admin-nav" class="hidden border-b border-hairline bg-surface-rail px-4 py-3 lg:hidden">
+        <div class="grid grid-cols-2 gap-1.5 text-[12px] font-medium">
+          <a href="/admin" class="rounded px-2.5 py-1.5 hover:bg-white">Bảng điều khiển</a>
+          <a href="/admin/bookings" class="rounded px-2.5 py-1.5 hover:bg-white">Đơn đặt tour</a>
+          <a href="/admin/tours" class="rounded px-2.5 py-1.5 hover:bg-white">Sản phẩm tour</a>
+          <a href="/admin/customers" class="rounded px-2.5 py-1.5 hover:bg-white">Khách hàng</a>
+          <a href="/admin/payments" class="rounded px-2.5 py-1.5 hover:bg-white">Thanh toán</a>
+          <a href="/admin/promotions" class="rounded px-2.5 py-1.5 hover:bg-white">Khuyến mãi</a>
+          <a href="/admin/reviews" class="rounded px-2.5 py-1.5 hover:bg-white">Đánh giá</a>
+          <a href="/admin/security" class="rounded px-2.5 py-1.5 hover:bg-white">Bảo mật</a>
+        </div>
+      </div>
+
+      <!-- Main Content: Left-aligned, zero mx-auto centering, generous horizontal utilization -->
+      <main id="main-content" class="w-full flex-1 px-5 py-5">

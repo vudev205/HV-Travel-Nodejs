@@ -1,0 +1,130 @@
+<%- include('../partials/public-header') %>
+
+<section class="border-b border-line bg-[#0A2540] py-8 text-white">
+  <div class="mx-auto max-w-[1200px] px-4 sm:px-6">
+    <nav class="mb-2 text-[12px] text-slate-300"><a href="/" class="hover:text-white"><%= t('Trang chủ', 'Home') %></a> / <span class="text-white font-medium"><%= t('Tour du lịch', 'Tours') %></span></nav>
+    <h1 class="text-[26px] font-bold tracking-tight"><%= t('Danh sách Tour du lịch Việt Nam', 'Vietnam Tour Catalog') %></h1>
+    <p class="mt-1 text-[13.5px] text-slate-300"><%= t('Lọc nhanh theo khu vực, ngân sách và chính sách hoàn hủy linh hoạt.', 'Filter by region, budget, and flexible cancellation policy.') %></p>
+  </div>
+</section>
+
+<section class="bg-canvas py-8">
+  <div class="mx-auto grid max-w-[1200px] items-start gap-6 px-4 sm:px-6 lg:grid-cols-[290px_minmax(0,1fr)]">
+    <!-- Flat Corporate Filter Sidebar -->
+    <aside class="rounded-xl border border-line bg-white p-5 shadow-card lg:sticky lg:top-20">
+      <div class="flex items-center justify-between border-b border-line pb-3">
+        <h2 class="text-[14.5px] font-bold text-ink-primary"><%= t('Bộ lọc tìm kiếm', 'Filters') %></h2>
+        <a href="/tours" class="text-[12px] font-semibold text-brand hover:underline"><%= t('Đặt lại', 'Reset') %></a>
+      </div>
+
+      <form id="tours-filter-form" action="/tours" method="get" class="mt-4 space-y-4 text-[13px]">
+        <div>
+          <label class="block font-semibold text-ink-primary mb-1"><%= t('Từ khóa', 'Keyword') %></label>
+          <input type="text" name="search" value="<%= filters.search %>" placeholder="Phú Quốc, Hạ Long, Huế..." class="w-full rounded-lg border border-line-strong px-3 py-2 text-[13px] focus:border-brand focus:ring-1 focus:ring-brand" />
+        </div>
+
+        <div>
+          <label class="block font-semibold text-ink-primary mb-1"><%= t('Khu vực', 'Region') %></label>
+          <select name="region" class="w-full rounded-lg border border-line-strong px-3 py-2 text-[13px] focus:border-brand focus:ring-1 focus:ring-brand">
+            <option value=""><%= t('Tất cả khu vực', 'All regions') %></option>
+            <% regions.forEach((r) => { %>
+              <option value="<%= r %>" <%= filters.region === r ? 'selected' : '' %>><%= mapRegion(r) %></option>
+            <% }) %>
+          </select>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="block font-semibold text-ink-primary mb-1"><%= t('Giá từ (₫)', 'Min (₫)') %></label>
+            <input type="number" name="minPrice" value="<%= filters.minPrice %>" placeholder="1000000" class="w-full rounded-lg border border-line-strong px-2.5 py-2 text-[12.5px] tabular-nums" />
+          </div>
+          <div>
+            <label class="block font-semibold text-ink-primary mb-1"><%= t('Giá đến (₫)', 'Max (₫)') %></label>
+            <input type="number" name="maxPrice" value="<%= filters.maxPrice %>" placeholder="15000000" class="w-full rounded-lg border border-line-strong px-2.5 py-2 text-[12.5px] tabular-nums" />
+          </div>
+        </div>
+
+        <div>
+          <label class="block font-semibold text-ink-primary mb-1"><%= t('Sắp xếp', 'Sort') %></label>
+          <select name="sort" class="w-full rounded-lg border border-line-strong px-3 py-2 text-[13px]">
+            <option value="" <%= !filters.sort ? 'selected' : '' %>><%= t('Phổ biến nhất', 'Popular') %></option>
+            <option value="rating_desc" <%= filters.sort === 'rating_desc' ? 'selected' : '' %>><%= t('Đánh giá cao nhất', 'Highest rated') %></option>
+            <option value="price_asc" <%= filters.sort === 'price_asc' ? 'selected' : '' %>><%= t('Giá thấp đến cao', 'Price: Low-High') %></option>
+            <option value="price_desc" <%= filters.sort === 'price_desc' ? 'selected' : '' %>><%= t('Giá cao đến thấp', 'Price: High-Low') %></option>
+          </select>
+        </div>
+
+        <label class="flex items-center gap-2 pt-1 text-[13px] text-ink-secondary cursor-pointer">
+          <input type="checkbox" name="freeCancel" value="1" <%= filters.freeCancel ? 'checked' : '' %> class="rounded border-line-strong text-brand focus:ring-brand" />
+          <span><%= t('Chỉ hiển thị tour miễn phí hủy', 'Free cancellation only') %></span>
+        </label>
+
+        <button type="submit" class="w-full rounded-lg bg-brand py-2.5 text-[13.5px] font-semibold text-white hover:bg-brand-hover transition-colors">
+          <%= t('Áp dụng bộ lọc', 'Apply filters') %>
+        </button>
+      </form>
+    </aside>
+
+    <!-- Results Column -->
+    <div class="min-w-0">
+      <div class="mb-4 flex items-center justify-between rounded-xl border border-line bg-white px-5 py-3.5 shadow-card">
+        <div>
+          <p class="text-[11px] font-semibold uppercase tracking-wide text-ink-muted"><%= t('Kết quả tìm kiếm', 'Search results') %></p>
+          <h2 class="text-[17px] font-bold text-ink-primary tabular-nums"><%= totalItems %> <%= t('tour phù hợp', 'tours found') %></h2>
+        </div>
+        <span class="text-[12.5px] text-ink-muted tabular-nums"><%= t('Trang', 'Page') %> <%= page %> / <%= totalPages %></span>
+      </div>
+
+      <!-- Instant Shimmer Skeleton on Filter Submit -->
+      <div id="tours-skeleton" class="hidden grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-3">
+        <% for (let i = 0; i < 6; i++) { %>
+          <div class="overflow-hidden rounded-xl border border-line bg-white">
+            <div class="hv-skeleton aspect-[4/3] w-full"></div>
+            <div class="p-4 space-y-2.5">
+              <div class="hv-skeleton h-3 w-24 rounded"></div>
+              <div class="hv-skeleton h-4 w-full rounded"></div>
+              <div class="hv-skeleton h-4 w-2/3 rounded"></div>
+              <div class="hv-skeleton mt-4 h-7 w-full rounded"></div>
+            </div>
+          </div>
+        <% } %>
+      </div>
+
+      <div id="tours-grid">
+        <% if (tours.length) { %>
+          <div class="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-3">
+            <% tours.forEach((tour, index) => { %>
+              <%- include('../partials/tour-card', { tour, index }) %>
+            <% }) %>
+          </div>
+
+          <% if (totalPages > 1) { %>
+            <nav class="mt-7 flex flex-wrap justify-center gap-1.5">
+              <% for (let p = 1; p <= totalPages; p++) { %>
+                <a href="/tours?page=<%= p %>&search=<%= encodeURIComponent(filters.search) %>&region=<%= encodeURIComponent(filters.region) %>&sort=<%= encodeURIComponent(filters.sort) %>&minPrice=<%= encodeURIComponent(filters.minPrice) %>&maxPrice=<%= encodeURIComponent(filters.maxPrice) %><%= filters.freeCancel ? '&freeCancel=1' : '' %>"
+                   class="inline-flex h-9 min-w-[36px] items-center justify-center rounded-lg border px-3 text-[13px] font-semibold tabular-nums <%= p === page ? 'border-brand bg-brand text-white' : 'border-line bg-white text-ink-secondary hover:border-brand hover:text-brand' %>"><%= p %></a>
+              <% } %>
+            </nav>
+          <% } %>
+        <% } else { %>
+          <div class="rounded-xl border border-line bg-white p-10 text-center">
+            <h3 class="text-[16px] font-bold text-ink-primary"><%= t('Không tìm thấy tour phù hợp', 'No matching tours found') %></h3>
+            <p class="mt-1 text-[13px] text-ink-muted"><%= t('Thử bỏ bớt điều kiện lọc hoặc xem toàn bộ hành trình đang mở bán.', 'Try clearing some filters to view all available tours.') %></p>
+            <a href="/tours" class="mt-4 inline-block rounded-lg bg-brand px-5 py-2 text-[13px] font-semibold text-white hover:bg-brand-hover"><%= t('Xem tất cả tour', 'View all tours') %></a>
+          </div>
+        <% } %>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+  document.getElementById('tours-filter-form')?.addEventListener('submit', () => {
+    document.getElementById('tours-grid')?.classList.add('hidden');
+    const sk = document.getElementById('tours-skeleton');
+    sk?.classList.remove('hidden');
+    sk?.classList.add('grid');
+  });
+</script>
+
+<%- include('../partials/public-footer') %>

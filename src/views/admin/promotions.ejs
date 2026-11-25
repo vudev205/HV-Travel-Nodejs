@@ -1,0 +1,46 @@
+<%- include('../partials/admin-header') %>
+
+<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+  <div>
+    <h1 class="text-[19px] font-bold tracking-tight text-ink">Chiến dịch & Mã khuyến mãi</h1>
+    <p class="mt-0.5 text-[12px] text-ink-muted">Danh sách <%= promos.length %> mã giảm giá đang đồng bộ với cổng đặt tour trực tuyến.</p>
+  </div>
+</div>
+
+<div class="overflow-x-auto rounded border border-hairline bg-white">
+  <table class="w-full border-collapse text-left text-[12.5px]">
+    <thead>
+      <tr class="border-b border-hairline bg-surface-rail text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+        <th class="py-2.5 px-4">Mã ưu đãi</th>
+        <th class="py-2.5 px-4">Tên chương trình</th>
+        <th class="py-2.5 px-4 text-right">Mức giảm</th>
+        <th class="py-2.5 px-4 text-right">Đơn tối thiểu</th>
+        <th class="py-2.5 px-4 text-center">Đã sử dụng</th>
+        <th class="py-2.5 px-4">Hiệu lực đến</th>
+        <th class="py-2.5 px-4">Trạng thái</th>
+      </tr>
+    </thead>
+    <tbody class="divide-y divide-hairline">
+      <% promos.forEach((p) => {
+        const pct = h.toNumber(p.discountPercentage, 0);
+        const flat = h.toNumber(p.discountValue, 0);
+      %>
+        <tr class="hover:bg-surface-rail">
+          <td class="py-2.5 px-4 font-mono font-bold text-[#0052CC] whitespace-nowrap"><%= p.code %></td>
+          <td class="py-2.5 px-4 font-medium text-ink"><%= p.title || p.name || p.code %></td>
+          <td class="py-2.5 px-4 text-right font-semibold text-ink tabular-nums whitespace-nowrap">
+            <%= pct > 0 ? pct + '%' : h.formatVnd(flat) %>
+          </td>
+          <td class="py-2.5 px-4 text-right text-ink-secondary tabular-nums whitespace-nowrap"><%= h.formatVnd(p.minimumSpend || 0) %></td>
+          <td class="py-2.5 px-4 text-center tabular-nums whitespace-nowrap"><%= h.toNumber(p.usageCount, 0) %> / <%= h.toNumber(p.usageLimit, 100) %></td>
+          <td class="py-2.5 px-4 text-ink-secondary tabular-nums whitespace-nowrap"><%= h.formatDate(p.validTo) %></td>
+          <td class="py-2.5 px-4 whitespace-nowrap">
+            <span class="inline-block rounded border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap <%= p.isActive ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-slate-100 text-slate-600' %>"><%= p.isActive ? 'Đang chạy' : 'Tạm tắt' %></span>
+          </td>
+        </tr>
+      <% }) %>
+    </tbody>
+  </table>
+</div>
+
+<%- include('../partials/admin-footer') %>

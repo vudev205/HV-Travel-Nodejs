@@ -1,0 +1,49 @@
+<%- include('../partials/public-header') %>
+
+<section class="border-b border-line bg-[#0A2540] py-12 text-white">
+  <div class="mx-auto max-w-[1100px] px-4 sm:px-6">
+    <p class="text-[12px] font-semibold uppercase tracking-wider text-sky-400"><%= t('Hồ sơ năng lực', 'Corporate Profile') %></p>
+    <h1 class="mt-2 text-[30px] font-extrabold tracking-tight sm:text-[36px]"><%= t('HV Travel — Nền tảng lữ hành số chuẩn doanh nghiệp', 'HV Travel — Enterprise Digital Travel Platform') %></h1>
+    <p class="mt-3 max-w-2xl text-[15px] leading-relaxed text-slate-300"><%= t('Kết nối hệ sinh thái khách sạn 4–5 sao, hãng hàng không nội địa và đội ngũ hướng dẫn viên chuyên nghiệp tại 63 tỉnh thành Việt Nam.', 'Connecting verified 4–5 star hotels, domestic airlines, and licensed tour guides across Vietnam.') %></p>
+  </div>
+</section>
+
+<section class="bg-white py-12">
+  <div class="mx-auto max-w-[1100px] px-4 sm:px-6">
+    <div class="grid grid-cols-2 gap-4 md:grid-cols-4">
+      <div class="rounded-lg border border-line bg-canvas p-5">
+        <p class="text-[26px] font-extrabold text-[#0A2540] tabular-nums">12+</p>
+        <p class="mt-1 text-[13px] text-ink-secondary"><%= t('Năm kinh nghiệm lữ hành', 'Years in travel operations') %></p>
+      </div>
+      <div class="rounded-lg border border-line bg-canvas p-5">
+        <p class="text-[26px] font-extrabold text-[#0A2540] tabular-nums">250.000+</p>
+        <p class="mt-1 text-[13px] text-ink-secondary"><%= t('Lượt khách phục vụ', 'Travelers served') %></p>
+      </div>
+      <div class="rounded-lg border border-line bg-canvas p-5">
+        <p class="text-[26px] font-extrabold text-[#0A2540] tabular-nums">99.2%</p>
+        <p class="mt-1 text-[13px] text-ink-secondary"><%= t('Tỷ lệ hài lòng sau tour', 'Post-trip satisfaction') %></p>
+      </div>
+      <div class="rounded-lg border border-line bg-canvas p-5">
+        <p class="text-[26px] font-extrabold text-[#0A2540] tabular-nums">24/7</p>
+        <p class="mt-1 text-[13px] text-ink-secondary"><%= t('Tổng đài hỗ trợ khẩn cấp', 'Dedicated support desk') %></p>
+      </div>
+    </div>
+
+    <div class="mt-10 grid grid-cols-1 gap-8 md:grid-cols-3">
+      <div class="rounded-lg border border-line p-6">
+        <h2 class="text-[16px] font-bold text-ink-primary"><%= t('Giá trọn gói minh bạch', 'Transparent All-In Pricing') %></h2>
+        <p class="mt-2 text-[13px] leading-relaxed text-ink-secondary"><%= t('Mọi báo giá tour đều hiển thị rõ các hạng mục bao gồm, không bao gồm và chính sách hoàn hủy trước khi khách hàng xác nhận thanh toán.', 'Every itinerary clearly breaks down inclusions, exclusions, and refund terms before checkout.') %></p>
+      </div>
+      <div class="rounded-lg border border-line p-6">
+        <h2 class="text-[16px] font-bold text-ink-primary"><%= t('An toàn dữ liệu OWASP', 'OWASP Security Architecture') %></h2>
+        <p class="mt-2 text-[13px] leading-relaxed text-ink-secondary"><%= t('Hệ thống sử dụng phiên ký số HttpOnly JWT, chống CSRF hai lớp, kiểm soát quyền sở hữu đơn hàng bằng HMAC và lưu nhật ký kiểm toán đầy đủ.', 'Built with HttpOnly signed JWT sessions, double-submit CSRF, HMAC booking verification, and full audit logging.') %></p>
+      </div>
+      <div class="rounded-lg border border-line p-6">
+        <h2 class="text-[16px] font-bold text-ink-primary"><%= t('Xuất vé & Hóa đơn VAT tức thì', 'Instant E-Ticket & VAT Invoice') %></h2>
+        <p class="mt-2 text-[13px] leading-relaxed text-ink-secondary"><%= t('Khách hàng cá nhân và doanh nghiệp nhận vé điện tử cùng chứng từ hóa đơn ngay sau khi hoàn tất thanh toán trực tuyến.', 'Both leisure and corporate clients receive instant e-tickets and VAT-compliant receipts online.') %></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<%- include('../partials/public-footer') %>

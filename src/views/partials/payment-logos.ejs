@@ -1,0 +1,21 @@
+<% const cardClass = (typeof compact !== 'undefined' && compact) ? 'inline-flex h-7 items-center justify-center rounded border border-[#E5E7EB] bg-white px-2.5' : 'inline-flex h-8 items-center justify-center rounded-md border border-white/15 bg-white px-2.5'; %>
+<div class="flex flex-wrap items-center gap-2" aria-label="Đối tác thanh toán">
+  <span class="<%= cardClass %>" title="VNPAY-QR">
+    <svg class="h-3.5 w-auto" viewBox="0 0 92 22" fill="none"><text x="0" y="16" font-family="Inter,Arial,sans-serif" font-weight="800" font-size="14" fill="#ED1C24">VN</text><text x="22" y="16" font-family="Inter,Arial,sans-serif" font-weight="800" font-size="14" fill="#005BAA">PAY</text><rect x="55" y="4" width="35" height="14" rx="3" fill="#005BAA"/><text x="72.5" y="14" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-weight="700" font-size="9.5" fill="#FFF">QR</text></svg>
+  </span>
+  <span class="<%= cardClass %>" title="MoMo">
+    <svg class="h-4 w-auto" viewBox="0 0 64 22" fill="none"><rect x="0" y="2" width="18" height="18" rx="4" fill="#A50064"/><circle cx="6.2" cy="8.5" r="2.1" stroke="#FFF" stroke-width="1.5"/><circle cx="11.8" cy="8.5" r="2.1" stroke="#FFF" stroke-width="1.5"/><circle cx="6.2" cy="14" r="2.1" stroke="#FFF" stroke-width="1.5"/><circle cx="11.8" cy="14" r="2.1" stroke="#FFF" stroke-width="1.5"/><text x="23" y="15.5" font-family="Inter,Arial,sans-serif" font-weight="800" font-size="12.5" fill="#A50064">MoMo</text></svg>
+  </span>
+  <span class="<%= cardClass %>" title="VietQR">
+    <svg class="h-3.5 w-auto" viewBox="0 0 66 22" fill="none"><path d="M2 15.5L6.5 5.5H9.2L13.7 15.5H11L9.9 12.8H5.8L4.7 15.5H2Z" fill="#00589F"/><text x="15" y="15.5" font-family="Inter,Arial,sans-serif" font-weight="800" font-size="12.5" fill="#00589F">Viet</text><text x="41" y="15.5" font-family="Inter,Arial,sans-serif" font-weight="800" font-size="12.5" fill="#E11D48">QR</text></svg>
+  </span>
+  <span class="<%= cardClass %>" title="VISA">
+    <svg class="h-3.5 w-auto" viewBox="0 0 48 20" fill="none"><text x="2" y="16" font-family="Inter,Arial,sans-serif" font-style="italic" font-weight="900" font-size="16" fill="#1A1F71">VISA</text></svg>
+  </span>
+  <span class="<%= cardClass %>" title="Mastercard">
+    <svg class="h-4 w-auto" viewBox="0 0 36 22" fill="none"><circle cx="13" cy="11" r="8" fill="#EB001B"/><circle cx="23" cy="11" r="8" fill="#F79E1B" fill-opacity="0.9"/><path d="M18 4.75A7.96 7.96 0 0 0 15 11c0 2.52 1.17 4.77 3 6.25A7.96 7.96 0 0 0 21 11c0-2.52-1.17-4.77-3-6.25Z" fill="#FF5F00"/></svg>
+  </span>
+  <span class="<%= cardClass %>" title="JCB">
+    <svg class="h-4 w-auto" viewBox="0 0 38 22" fill="none"><rect x="2" y="2" width="10.5" height="18" rx="3" fill="#0E4C96"/><rect x="13.75" y="2" width="10.5" height="18" rx="3" fill="#CC002B"/><rect x="25.5" y="2" width="10.5" height="18" rx="3" fill="#007B40"/><text x="7.25" y="14.5" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-weight="800" font-size="9" fill="#FFF">J</text><text x="19" y="14.5" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-weight="800" font-size="9" fill="#FFF">C</text><text x="30.75" y="14.5" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-weight="800" font-size="9" fill="#FFF">B</text></svg>
+  </span>
+</div>

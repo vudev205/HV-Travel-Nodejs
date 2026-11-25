@@ -1,0 +1,156 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const app = require('../src/app');
+const { closeDb } = require('../src/config/db');
+
+let server;
+let baseUrl;
+
+test.before(async () => {
+  await new Promise((resolve) => {
+    server = http.createServer(app);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      baseUrl = `http://127.0.0.1:${port}`;
+      resolve();
+    });
+  });
+});
+
+test.after(async () => {
+  if (server) {
+    await new Promise((resolve) => server.close(resolve));
+  }
+  await closeDb();
+});
+
+test('GET /api/health connects to shared MongoDB Atlas HV-Travel', async () => {
+  const res = await fetch(`${baseUrl}/api/health`);
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.status, 'ok');
+  assert.equal(body.database, 'HV-Travel');
+  assert.ok(res.headers.get('content-security-policy'), 'Helmet CSP header must be present');
+  assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+});
+
+test('GET /api/tours returns live tours from shared MongoDB', async () => {
+  const res = await fetch(`${baseUrl}/api/tours`);
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.ok(Array.isArray(body.items) && body.items.length > 0, 'Expected at least one tour from shared DB');
+});
+
+test('Public SSR pages render cleanly with HTTP 200 and Vietnamese UTF-8', async () => {
+  const paths = ['/', '/tours', '/destinations', '/promotions', '/inspiration', '/lookup', '/about', '/contact', '/auth/login', '/auth/register'];
+  for (const p of paths) {
+    const res = await fetch(`${baseUrl}${p}`);
+    assert.equal(res.status, 200, `Expected 200 for ${p}, got ${res.status}`);
+    const html = await res.text();
+    assert.ok(html.includes('HV'), `Expected HV Travel branding on ${p}`);
+    assert.ok(!html.includes('ReferenceError'), `Unexpected EJS error on ${p}`);
+  }
+});
+
+test('Tour detail page resolves a real tour from MongoDB', async () => {
+  const apiRes = await fetch(`${baseUrl}/api/tours`);
+  const { items } = await apiRes.json();
+  const slugOrId = items[0].slug || items[0].id;
+  const res = await fetch(`${baseUrl}/tours/${encodeURIComponent(slugOrId)}`);
+  assert.equal(res.status, 200);
+  const html = (await res.text()).replace(/&amp;/g, '&').replace(/&#39;/g, "'");
+  assert.ok(html.includes(items[0].name), `Tour name "${items[0].name}" not found in rendered HTML`);
+});
+
+test('OWASP A01: Unauthenticated /admin redirects to /admin/login and /api/dashboard/revenue returns 401', async () => {
+  const adminRes = await fetch(`${baseUrl}/admin`, { redirect: 'manual' });
+  assert.equal(adminRes.status, 302);
+  assert.ok((adminRes.headers.get('location') || '').startsWith('/admin/login'));
+
+  const revRes = await fetch(`${baseUrl}/api/dashboard/revenue?range=year`);
+  assert.equal(revRes.status, 401);
+});
+
+test('OWASP A01: Unauthenticated booking E-Ticket / Invoice blocks IDOR with 403', async () => {
+  const fakeId = '65f000000000000000000001';
+  const res = await fetch(`${baseUrl}/booking/eticket/${fakeId}`);
+  assert.equal(res.status, 403);
+});
+
+test('OWASP CSRF: POST /contact without CSRF token is rejected with 403', async () => {
+  const res = await fetch(`${baseUrl}/contact`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: 'fullName=Test&email=test@example.com&message=Hello'
+  });
+  assert.equal(res.status, 403);
+});
+
+test('GET /admin/login renders corporate sign-in form with CSRF token', async () => {
+  const res = await fetch(`${baseUrl}/admin/login`);
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  assert.ok(html.includes('name="_csrf"'), 'CSRF input missing on admin login');
+  assert.ok(html.includes('HV Travel Backoffice'));
+});
+
+test('Authenticated Admin flow: login + all Admin SSR pages + /api/dashboard/revenue', async () => {
+  const loginPage = await fetch(`${baseUrl}/admin/login`);
+  const loginHtml = await loginPage.text();
+  const csrfMatch = loginHtml.match(/name="_csrf"\s+value="([^"]+)"/);
+  assert.ok(csrfMatch, 'Missing CSRF token on /admin/login');
+  const setCookies = loginPage.headers.getSetCookie();
+  const csrfCookie = setCookies.map((c) => c.split(';')[0]).join('; ');
+
+  const postRes = await fetch(`${baseUrl}/admin/login`, {
+    method: 'POST',
+    redirect: 'manual',
+    headers: {
+      'content-type': 'application/x-www-form-urlencoded',
+      cookie: csrfCookie
+    },
+    body: new URLSearchParams({
+      _csrf: csrfMatch[1],
+      email: 'vudev205@gmail.com',
+      password: 'vudev205',
+      returnUrl: '/admin'
+    }).toString()
+  });
+  assert.equal(postRes.status, 302, 'Admin login must redirect on valid credentials');
+
+  const adminCookies = [...setCookies, ...postRes.headers.getSetCookie()]
+    .map((c) => c.split(';')[0])
+    .join('; ');
+
+  const adminPaths = [
+    '/admin',
+    '/admin/tours',
+    '/admin/tours/create',
+    '/admin/bookings',
+    '/admin/customers',
+    '/admin/payments',
+    '/admin/promotions',
+    '/admin/reviews',
+    '/admin/security'
+  ];
+
+  for (const p of adminPaths) {
+    const r = await fetch(`${baseUrl}${p}`, { headers: { cookie: adminCookies } });
+    assert.equal(r.status, 200, `Expected 200 on ${p}, got ${r.status}`);
+    const body = await r.text();
+    assert.ok(body.includes('HV Travel'), `Expected Admin layout on ${p}`);
+    assert.ok(!body.includes('ReferenceError'), `Unexpected EJS error on ${p}`);
+  }
+
+  const revRes = await fetch(`${baseUrl}/api/dashboard/revenue?range=year`, {
+    headers: { cookie: adminCookies }
+  });
+  assert.equal(revRes.status, 200);
+  const revJson = await revRes.json();
+  assert.ok(Array.isArray(revJson.labels) && revJson.labels.length === 12);
+  assert.ok(Array.isArray(revJson.values) && revJson.values.length === 12);
+});

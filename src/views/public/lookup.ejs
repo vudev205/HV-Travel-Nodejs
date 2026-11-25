@@ -1,0 +1,85 @@
+<%- include('../partials/public-header') %>
+
+<section class="border-b border-line bg-[#0A2540] py-10 text-white">
+  <div class="mx-auto max-w-[1000px] px-4 sm:px-6">
+    <p class="text-[12px] font-semibold uppercase tracking-wider text-sky-400"><%= t('Cổng tra cứu điện tử', 'Self-Service Verification') %></p>
+    <h1 class="mt-1.5 text-[28px] font-extrabold tracking-tight"><%= t('Tra cứu đơn đặt chỗ & Tải vé điện tử', 'Booking Lookup & E-Ticket Retrieval') %></h1>
+    <p class="mt-2 max-w-2xl text-[14px] text-slate-300"><%= t('Nhập mã đặt chỗ cùng email hoặc số điện thoại liên hệ đã đăng ký để kiểm tra trạng thái đơn, tải vé điện tử và hóa đơn VAT.', 'Enter your booking reference along with your contact email or phone number to access your e-ticket and invoice.') %></p>
+  </div>
+</section>
+
+<section class="bg-canvas py-10">
+  <div class="mx-auto max-w-[1000px] px-4 sm:px-6">
+    <div class="rounded-lg border border-line bg-white p-6 shadow-card">
+      <form method="post" action="/lookup" class="grid grid-cols-1 gap-4 md:grid-cols-12 md:items-end">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+        <div class="md:col-span-5">
+          <label for="bookingCode" class="block text-[13px] font-semibold text-ink-primary"><%= t('Mã đặt chỗ', 'Booking Code') %> <span class="text-red-600">*</span></label>
+          <input id="bookingCode" name="bookingCode" type="text" required value="<%= bookingCode %>" placeholder="VD: HV20260704105930018" class="mt-1.5 w-full rounded-md border border-line px-3.5 py-2.5 text-[14px] text-ink-primary focus:border-brand focus:ring-1 focus:ring-brand" />
+        </div>
+        <div class="md:col-span-5">
+          <label for="contact" class="block text-[13px] font-semibold text-ink-primary"><%= t('Email hoặc Số điện thoại', 'Email or Phone Number') %> <span class="text-red-600">*</span></label>
+          <input id="contact" name="contact" type="text" required value="<%= contact %>" placeholder="email@domain.com / 0901234567" class="mt-1.5 w-full rounded-md border border-line px-3.5 py-2.5 text-[14px] text-ink-primary focus:border-brand focus:ring-1 focus:ring-brand" />
+        </div>
+        <div class="md:col-span-2">
+          <button type="submit" class="w-full rounded-md bg-brand px-4 py-2.5 text-[14px] font-semibold text-white hover:bg-brand-hover transition-colors"><%= t('Tra cứu', 'Lookup') %></button>
+        </div>
+      </form>
+
+      <% if (error) { %>
+        <div class="mt-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-[13px] font-medium text-red-700"><%= error %></div>
+      <% } %>
+    </div>
+
+    <% if (booking) { %>
+      <div class="mt-6 rounded-lg border border-line bg-white p-6 shadow-card">
+        <div class="flex flex-wrap items-start justify-between gap-4 border-b border-line pb-5">
+          <div>
+            <p class="text-[12px] font-semibold uppercase tracking-wide text-ink-muted"><%= t('Mã đặt chỗ xác thực', 'Verified Booking Reference') %></p>
+            <h2 class="mt-1 text-[22px] font-extrabold text-[#0A2540] tabular-nums">#<%= booking.bookingCode %></h2>
+            <p class="mt-1 text-[14px] font-semibold text-ink-primary"><%= booking.tourSnapshot?.name || 'Tour du lịch HV Travel' %></p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="rounded border border-blue-200 bg-blue-50 px-2.5 py-1 text-[12px] font-semibold text-blue-700"><%= h.bookingStatusVi(booking.status) %></span>
+            <span class="rounded border border-slate-200 bg-slate-50 px-2.5 py-1 text-[12px] font-semibold text-slate-700"><%= h.paymentStatusVi(booking.paymentStatus) %></span>
+          </div>
+        </div>
+
+        <dl class="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 text-[13px]">
+          <div class="rounded-md border border-line bg-canvas p-3.5">
+            <dt class="text-ink-muted"><%= t('Người liên hệ', 'Contact Person') %></dt>
+            <dd class="mt-1 font-semibold text-ink-primary"><%= booking.contactInfo?.name || '—' %></dd>
+            <dd class="text-[12px] text-ink-secondary"><%= booking.contactInfo?.email || '' %></dd>
+          </div>
+          <div class="rounded-md border border-line bg-canvas p-3.5">
+            <dt class="text-ink-muted"><%= t('Ngày khởi hành', 'Departure Date') %></dt>
+            <dd class="mt-1 font-semibold text-ink-primary tabular-nums"><%= h.formatDate(booking.tourSnapshot?.startDate) %></dd>
+            <dd class="text-[12px] text-ink-secondary"><%= booking.tourSnapshot?.duration || '' %></dd>
+          </div>
+          <div class="rounded-md border border-line bg-canvas p-3.5">
+            <dt class="text-ink-muted"><%= t('Số hành khách', 'Passengers') %></dt>
+            <dd class="mt-1 font-semibold text-ink-primary tabular-nums"><%= h.toNumber(booking.participantsCount, 1) %> <%= t('khách', 'guests') %></dd>
+            <dd class="text-[12px] text-ink-secondary"><%= t('Ngày đặt', 'Booked') %>: <%= h.formatDate(booking.bookingDate || booking.createdAt) %></dd>
+          </div>
+          <div class="rounded-md border border-line bg-canvas p-3.5">
+            <dt class="text-ink-muted"><%= t('Tổng thanh toán', 'Total Amount') %></dt>
+            <dd class="mt-1 text-[16px] font-extrabold text-cta tabular-nums"><%= h.formatVnd(booking.totalAmount) %></dd>
+            <% if (booking.couponCode) { %>
+              <dd class="text-[12px] text-emerald-700">Mã: <%= booking.couponCode %></dd>
+            <% } %>
+          </div>
+        </dl>
+
+        <div class="mt-6 flex flex-wrap items-center gap-3 border-t border-line pt-5">
+          <% if (String(booking.paymentStatus || '').toLowerCase() === 'unpaid') { %>
+            <a href="/booking/payment/<%= booking._id %>" class="rounded-md bg-cta px-4 py-2 text-[13px] font-semibold text-white hover:bg-cta-hover transition-colors"><%= t('Tiến hành thanh toán', 'Proceed to Payment') %></a>
+          <% } %>
+          <a href="/booking/eticket/<%= booking._id %>" target="_blank" class="rounded-md bg-brand px-4 py-2 text-[13px] font-semibold text-white hover:bg-brand-hover transition-colors"><%= t('Xem / In vé điện tử', 'View / Print E-Ticket') %></a>
+          <a href="/booking/invoice/<%= booking._id %>" target="_blank" class="rounded-md border border-line bg-white px-4 py-2 text-[13px] font-semibold text-ink-primary hover:border-brand hover:text-brand transition-colors"><%= t('Xem hóa đơn VAT', 'View VAT Invoice') %></a>
+        </div>
+      </div>
+    <% } %>
+  </div>
+</section>
+
+<%- include('../partials/public-footer') %>

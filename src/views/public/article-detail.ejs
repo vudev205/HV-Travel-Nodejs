@@ -1,0 +1,68 @@
+<%- include('../partials/public-header') %>
+
+<div class="border-b border-line bg-canvas py-3">
+  <div class="mx-auto max-w-[1000px] px-4 sm:px-6 text-[13px] text-ink-muted flex items-center gap-2">
+    <a href="/" class="hover:text-brand"><%= t('Trang chủ', 'Home') %></a>
+    <span>/</span>
+    <a href="/inspiration" class="hover:text-brand"><%= t('Cẩm nang', 'Guide') %></a>
+    <span>/</span>
+    <span class="truncate text-ink-primary font-medium"><%= article.title %></span>
+  </div>
+</div>
+
+<article class="bg-white py-10">
+  <div class="mx-auto max-w-[1000px] px-4 sm:px-6">
+    <div class="mb-6">
+      <div class="flex flex-wrap items-center gap-3 text-[12px] text-ink-muted">
+        <span class="rounded bg-brand-tint px-2.5 py-0.5 font-semibold text-brand"><%= article.category || t('Cẩm nang du lịch', 'Travel Guide') %></span>
+        <span class="tabular-nums"><%= t('Xuất bản', 'Published') %>: <%= h.formatDate(article.publishedAt || article.createdAt) %></span>
+        <% if (article.authorName || article.author) { %>
+          <span>• <%= article.authorName || article.author %></span>
+        <% } %>
+      </div>
+      <h1 class="mt-3 text-[28px] font-extrabold leading-tight tracking-tight text-ink-primary sm:text-[34px]"><%= article.title %></h1>
+      <% if (article.summary || article.excerpt) { %>
+        <p class="mt-3 text-[15px] leading-relaxed text-ink-secondary"><%= article.summary || article.excerpt %></p>
+      <% } %>
+    </div>
+
+    <div class="mb-8 overflow-hidden rounded-lg border border-line bg-slate-100">
+      <img src="<%= h.safeImageUrl(article.heroImageUrl || article.coverImage || article.imageUrl, 3) %>" alt="<%= article.title %>" class="max-h-[460px] w-full object-cover" />
+    </div>
+
+    <div class="prose prose-slate max-w-none prose-headings:font-bold prose-headings:text-ink-primary prose-a:text-brand">
+      <%- h.sanitizeRichHtml(article.content || article.body || '<p>Nội dung bài viết đang được cập nhật.</p>') %>
+    </div>
+
+    <div class="mt-10 flex flex-wrap items-center justify-between gap-4 rounded-lg border border-line bg-canvas p-5">
+      <div>
+        <p class="text-[14px] font-bold text-ink-primary"><%= t('Sẵn sàng lên lịch cho hành trình tiếp theo?', 'Ready to plan your next trip?') %></p>
+        <p class="text-[13px] text-ink-secondary"><%= t('Xem các tour trọn gói khởi hành hàng tuần với chính sách hủy linh hoạt.', 'Explore all-inclusive weekly departures with flexible cancellation.') %></p>
+      </div>
+      <a href="/tours" class="rounded-md bg-cta px-4 py-2.5 text-[13px] font-semibold text-white hover:bg-cta-hover transition-colors"><%= t('Tìm tour ngay', 'Explore Tours') %></a>
+    </div>
+  </div>
+</article>
+
+<% if (related && related.length > 0) { %>
+  <section class="border-t border-line bg-canvas py-10">
+    <div class="mx-auto max-w-[1000px] px-4 sm:px-6">
+      <h2 class="mb-5 text-[18px] font-bold text-ink-primary"><%= t('Bài viết liên quan', 'Related Articles') %></h2>
+      <div class="grid grid-cols-1 gap-5 md:grid-cols-3">
+        <% related.forEach((rel, idx) => { %>
+          <a href="/inspiration/<%= rel.slug || rel._id %>" class="group flex flex-col overflow-hidden rounded-lg border border-line bg-white shadow-card hover:shadow-card-hover transition">
+            <div class="aspect-[16/10] overflow-hidden bg-slate-100">
+              <img src="<%= h.safeImageUrl(rel.heroImageUrl || rel.coverImage || rel.imageUrl, idx + 4) %>" alt="<%= rel.title %>" loading="lazy" class="h-full w-full object-cover transition group-hover:scale-105" />
+            </div>
+            <div class="p-4">
+              <p class="text-[11px] font-semibold uppercase tracking-wide text-brand"><%= rel.category || 'Cẩm nang' %></p>
+              <h3 class="mt-1 line-clamp-2 text-[14px] font-bold text-ink-primary group-hover:text-brand"><%= rel.title %></h3>
+            </div>
+          </a>
+        <% }) %>
+      </div>
+    </div>
+  </section>
+<% } %>
+
+<%- include('../partials/public-footer') %>

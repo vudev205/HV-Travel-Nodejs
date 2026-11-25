@@ -1,0 +1,78 @@
+<%- include('../partials/admin-header') %>
+
+<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+  <div>
+    <h1 class="text-[19px] font-bold tracking-tight text-ink">Quản lý sản phẩm tour</h1>
+    <p class="mt-0.5 text-[12px] text-ink-muted">Danh sách <%= tours.length %> hành trình đang lưu trữ trong MongoDB Atlas.</p>
+  </div>
+  <a href="/admin/tours/create" class="rounded bg-[#0052CC] px-3.5 py-1.5 text-[12.5px] font-semibold text-white hover:bg-[#0747A6]">+ Thêm tour mới</a>
+</div>
+
+<form method="get" action="/admin/tours" class="mb-4 flex flex-wrap items-center gap-2 rounded border border-hairline bg-surface-rail p-3">
+  <input type="text" name="search" value="<%= search %>" placeholder="Tìm theo tên tour, mã sản phẩm, thành phố..." class="w-full max-w-[340px] rounded border border-[#D5DCE4] bg-white px-3 py-1.5 text-[12.5px] focus:border-[#0052CC] focus:ring-1 focus:ring-[#0052CC]" />
+  <select name="status" class="rounded border border-[#D5DCE4] bg-white px-3 py-1.5 text-[12.5px]">
+    <option value="">Tất cả trạng thái</option>
+    <option value="Active" <%= status === 'Active' ? 'selected' : '' %>>Mở bán</option>
+    <option value="ComingSoon" <%= status === 'ComingSoon' ? 'selected' : '' %>>Sắp mở bán</option>
+    <option value="SoldOut" <%= status === 'SoldOut' ? 'selected' : '' %>>Hết chỗ</option>
+    <option value="Draft" <%= status === 'Draft' ? 'selected' : '' %>>Bản nháp</option>
+    <option value="Hidden" <%= status === 'Hidden' ? 'selected' : '' %>>Đang ẩn</option>
+  </select>
+  <button type="submit" class="rounded border border-hairline bg-white px-3 py-1.5 text-[12.5px] font-semibold text-ink hover:border-[#0052CC] hover:text-[#0052CC]">Lọc</button>
+  <% if (search || status) { %>
+    <a href="/admin/tours" class="text-[12px] font-medium text-ink-muted hover:text-ink">Xóa bộ lọc</a>
+  <% } %>
+</form>
+
+<div class="overflow-x-auto rounded border border-hairline bg-white">
+  <table class="w-full border-collapse text-left text-[12.5px]">
+    <thead>
+      <tr class="border-b border-hairline bg-surface-rail text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+        <th class="py-2.5 px-4">Sản phẩm tour</th>
+        <th class="py-2.5 px-4">Điểm đến</th>
+        <th class="py-2.5 px-4">Thời lượng</th>
+        <th class="py-2.5 px-4 text-right">Giá người lớn</th>
+        <th class="py-2.5 px-4 text-center">Chỗ trống</th>
+        <th class="py-2.5 px-4">Trạng thái</th>
+        <th class="py-2.5 px-4 text-right">Thao tác</th>
+      </tr>
+    </thead>
+    <tbody class="divide-y divide-hairline">
+      <% tours.forEach((tour, idx) => { %>
+        <tr class="hover:bg-surface-rail">
+          <td class="py-2.5 px-4">
+            <div class="flex items-center gap-3">
+              <img src="<%= h.getTourCover(tour, idx) %>" alt="<%= tour.name %>" class="h-10 w-14 shrink-0 rounded border border-hairline object-cover" />
+              <div class="min-w-0">
+                <a href="/admin/tours/<%= tour._id %>/edit" class="block max-w-[300px] truncate font-semibold text-ink hover:text-[#0052CC]"><%= tour.name %></a>
+                <p class="text-[11px] text-ink-muted tabular-nums"><%= tour.code || tour._id %></p>
+              </div>
+            </div>
+          </td>
+          <td class="py-2.5 px-4 text-ink-secondary">
+            <p class="font-medium text-ink"><%= tour.destination?.city || '—' %></p>
+            <p class="text-[11px] text-ink-muted"><%= tour.destination?.region || '' %></p>
+          </td>
+          <td class="py-2.5 px-4 tabular-nums whitespace-nowrap"><%= h.getTourDurationText(tour) %></td>
+          <td class="py-2.5 px-4 text-right font-semibold text-ink tabular-nums whitespace-nowrap"><%= h.formatVnd(h.getTourStartingPrice(tour)) %></td>
+          <td class="py-2.5 px-4 text-center tabular-nums whitespace-nowrap"><%= h.getTourRemainingSpots(tour) %> / <%= h.toNumber(tour.maxParticipants, 20) %></td>
+          <td class="py-2.5 px-4 whitespace-nowrap">
+            <span class="inline-block rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 whitespace-nowrap"><%= h.tourStatusVi(tour.status) %></span>
+          </td>
+          <td class="py-2.5 px-4 text-right whitespace-nowrap">
+            <div class="inline-flex items-center gap-1.5">
+              <a href="/tours/<%= tour.slug || tour._id %>" target="_blank" class="rounded border border-hairline bg-white px-2 py-1 text-[11.5px] font-medium text-ink-secondary hover:text-ink">Xem</a>
+              <a href="/admin/tours/<%= tour._id %>/edit" class="rounded border border-hairline bg-white px-2 py-1 text-[11.5px] font-medium text-[#0052CC] hover:border-[#0052CC]">Sửa</a>
+              <form method="post" action="/admin/tours/<%= tour._id %>/delete" class="inline" onsubmit="return confirm('Xác nhận xóa mềm tour này?')">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+                <button type="submit" class="rounded border border-red-200 bg-white px-2 py-1 text-[11.5px] font-medium text-red-600 hover:bg-red-50">Xóa</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+      <% }) %>
+    </tbody>
+  </table>
+</div>
+
+<%- include('../partials/admin-footer') %>

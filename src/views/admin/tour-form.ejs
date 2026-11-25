@@ -1,0 +1,109 @@
+<%- include('../partials/admin-header') %>
+<%
+  const isEdit = Boolean(tour && tour._id);
+  const actionUrl = isEdit ? `/admin/tours/${tour._id}/edit` : '/admin/tours/create';
+  const curCity = tour?.destination?.city || tour?.city || '';
+  const curRegion = tour?.destination?.region || tour?.region || 'Miền Trung';
+  const curAdultPrice = h.toNumber(tour?.price?.adult ?? tour?.adultPrice, 3500000);
+  const curDiscount = h.toNumber(tour?.price?.discount ?? tour?.discount, 0);
+  const curDays = h.toNumber(tour?.duration?.days ?? tour?.days, 3);
+  const curNights = h.toNumber(tour?.duration?.nights ?? tour?.nights, 2);
+  const curMax = h.toNumber(tour?.maxParticipants, 24);
+  const curStatus = tour?.status || 'Active';
+  const curImg = (Array.isArray(tour?.images) && tour.images[0]) || tour?.imageUrl || '';
+%>
+
+<div class="mb-4 flex items-center justify-between">
+  <div>
+    <h1 class="text-[19px] font-bold tracking-tight text-ink"><%= isEdit ? 'Chỉnh sửa sản phẩm tour' : 'Tạo sản phẩm tour mới' %></h1>
+    <p class="mt-0.5 text-[12px] text-ink-muted">Lưu trực tiếp vào collection Tours trên MongoDB Atlas.</p>
+  </div>
+  <a href="/admin/tours" class="rounded border border-hairline bg-white px-3 py-1.5 text-[12px] font-medium text-ink-secondary hover:text-ink">&larr; Danh sách tour</a>
+</div>
+
+<% if (error) { %>
+  <div class="mb-4 rounded border border-red-200 bg-red-50 px-3.5 py-2.5 text-[12.5px] font-medium text-red-700"><%= error %></div>
+<% } %>
+
+<form method="post" action="<%= actionUrl %>" class="max-w-[920px] space-y-5 rounded border border-hairline bg-white p-5">
+  <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+
+  <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+    <div class="md:col-span-2">
+      <label class="block text-[12px] font-semibold text-ink">Tên tour <span class="text-red-600">*</span></label>
+      <input name="name" type="text" required value="<%= tour?.name || '' %>" placeholder="VD: Đà Nẵng – Bà Nà Hills – Hội An 4N3Đ" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px] focus:border-[#0052CC] focus:ring-1 focus:ring-[#0052CC]" />
+    </div>
+
+    <div>
+      <label class="block text-[12px] font-semibold text-ink">Thành phố / Điểm đến <span class="text-red-600">*</span></label>
+      <input name="city" type="text" required value="<%= curCity %>" placeholder="Đà Nẵng" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px]" />
+    </div>
+
+    <div>
+      <label class="block text-[12px] font-semibold text-ink">Vùng miền</label>
+      <select name="region" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px]">
+        <% ['Miền Bắc', 'Miền Trung', 'Miền Nam', 'Tây Nguyên', 'Phú Quốc & Đảo'].forEach((r) => { %>
+          <option value="<%= r %>" <%= curRegion === r ? 'selected' : '' %>><%= r %></option>
+        <% }) %>
+      </select>
+    </div>
+
+    <div>
+      <label class="block text-[12px] font-semibold text-ink">Giá người lớn (VND) <span class="text-red-600">*</span></label>
+      <input name="adultPrice" type="number" min="100000" step="10000" required value="<%= curAdultPrice %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px] tabular-nums" />
+    </div>
+
+    <div>
+      <label class="block text-[12px] font-semibold text-ink">Giảm giá (%)</label>
+      <input name="discount" type="number" min="0" max="80" value="<%= curDiscount %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px] tabular-nums" />
+    </div>
+
+    <div class="grid grid-cols-3 gap-3">
+      <div>
+        <label class="block text-[12px] font-semibold text-ink">Số ngày</label>
+        <input name="days" type="number" min="1" max="30" value="<%= curDays %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px] tabular-nums" />
+      </div>
+      <div>
+        <label class="block text-[12px] font-semibold text-ink">Số đêm</label>
+        <input name="nights" type="number" min="0" max="30" value="<%= curNights %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px] tabular-nums" />
+      </div>
+      <div>
+        <label class="block text-[12px] font-semibold text-ink">Số chỗ tối đa</label>
+        <input name="maxParticipants" type="number" min="1" max="200" value="<%= curMax %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px] tabular-nums" />
+      </div>
+    </div>
+
+    <div>
+      <label class="block text-[12px] font-semibold text-ink">Trạng thái phát hành</label>
+      <select name="status" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px]">
+        <option value="Active" <%= curStatus === 'Active' ? 'selected' : '' %>>Mở bán (Active)</option>
+        <option value="ComingSoon" <%= curStatus === 'ComingSoon' ? 'selected' : '' %>>Sắp mở bán (ComingSoon)</option>
+        <option value="SoldOut" <%= curStatus === 'SoldOut' ? 'selected' : '' %>>Hết chỗ (SoldOut)</option>
+        <option value="Draft" <%= curStatus === 'Draft' ? 'selected' : '' %>>Bản nháp (Draft)</option>
+        <option value="Hidden" <%= curStatus === 'Hidden' ? 'selected' : '' %>>Đang ẩn (Hidden)</option>
+      </select>
+    </div>
+
+    <div class="md:col-span-2">
+      <label class="block text-[12px] font-semibold text-ink">Đường dẫn ảnh đại diện (HTTPS)</label>
+      <input name="imageUrl" type="url" value="<%= curImg %>" placeholder="https://images.unsplash.com/..." class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px]" />
+    </div>
+
+    <div class="md:col-span-2">
+      <label class="block text-[12px] font-semibold text-ink">Mô tả ngắn</label>
+      <input name="shortDescription" type="text" value="<%= tour?.shortDescription || '' %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px]" />
+    </div>
+
+    <div class="md:col-span-2">
+      <label class="block text-[12px] font-semibold text-ink">Giới thiệu chi tiết (hỗ trợ HTML cơ bản)</label>
+      <textarea name="description" rows="5" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px]"><%= tour?.description || '' %></textarea>
+    </div>
+  </div>
+
+  <div class="flex items-center justify-end gap-2 border-t border-hairline pt-4">
+    <a href="/admin/tours" class="rounded border border-hairline bg-white px-4 py-2 text-[12.5px] font-medium text-ink-secondary hover:text-ink">Hủy bỏ</a>
+    <button type="submit" class="rounded bg-[#0052CC] px-4 py-2 text-[12.5px] font-semibold text-white hover:bg-[#0747A6]"><%= isEdit ? 'Lưu thay đổi' : 'Tạo sản phẩm tour' %></button>
+  </div>
+</form>
+
+<%- include('../partials/admin-footer') %>

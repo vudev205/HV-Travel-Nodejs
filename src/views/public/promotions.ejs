@@ -1,0 +1,87 @@
+<%- include('../partials/public-header') %>
+
+<section class="border-b border-line bg-[#0A2540] py-10 text-white">
+  <div class="mx-auto max-w-[1200px] px-4 sm:px-6">
+    <p class="text-[12px] font-semibold uppercase tracking-wider text-sky-400"><%= t('Chương trình ưu đãi', 'Exclusive Campaigns') %></p>
+    <h1 class="mt-1.5 text-[28px] font-extrabold tracking-tight sm:text-[32px]"><%= t('Mã giảm giá & Ưu đãi đặt tour trực tuyến', 'Vouchers & Online Booking Deals') %></h1>
+    <p class="mt-2 max-w-2xl text-[14px] text-slate-300"><%= t('Sao chép mã ưu đãi bên dưới và nhập tại bước xác nhận đặt tour để hệ thống tự động trừ trực tiếp vào tổng giá trị đơn.', 'Copy a valid voucher code below and apply it at checkout for automatic server-verified discount calculation.') %></p>
+  </div>
+</section>
+
+<section class="bg-canvas py-10">
+  <div class="mx-auto max-w-[1200px] px-4 sm:px-6">
+    <% if (!promos || promos.length === 0) { %>
+      <div class="rounded-lg border border-line bg-white p-12 text-center">
+        <p class="text-[15px] font-semibold text-ink-primary"><%= t('Hiện chưa có mã khuyến mãi nào đang kích hoạt.', 'No active promotions right now.') %></p>
+        <a href="/tours" class="mt-4 inline-flex rounded-lg bg-brand px-4 py-2 text-[13px] font-semibold text-white hover:bg-brand-hover"><%= t('Xem danh sách tour', 'Browse Tours') %></a>
+      </div>
+    <% } else { %>
+      <div class="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
+        <% promos.forEach((p) => {
+          const pct = h.toNumber(p.discountPercentage, 0);
+          const flat = h.toNumber(p.discountValue, 0);
+          const minSpend = h.toNumber(p.minimumSpend, 0);
+          const used = h.toNumber(p.usageCount, 0);
+          const limit = h.toNumber(p.usageLimit, 100);
+          const remaining = Math.max(0, limit - used);
+        %>
+          <article class="flex flex-col justify-between rounded-lg border border-line bg-white p-5 shadow-card">
+            <div>
+              <div class="flex items-start justify-between gap-3">
+                <span class="inline-flex items-center rounded bg-brand-light px-2.5 py-1 text-[12px] font-bold tracking-wide text-brand"><%= p.code %></span>
+                <span class="rounded bg-cta-light px-2 py-0.5 text-[12px] font-bold text-cta tabular-nums">
+                  <% if (pct > 0) { %>
+                    -<%= pct %>%
+                  <% } else if (flat > 0) { %>
+                    -<%= h.formatVnd(flat) %>
+                  <% } else { %>
+                    <%= t('Ưu đãi', 'Special') %>
+                  <% } %>
+                </span>
+              </div>
+              <h2 class="mt-3 text-[16px] font-bold text-ink-primary"><%= p.title || p.name || p.code %></h2>
+              <p class="mt-1.5 text-[13px] leading-relaxed text-ink-secondary"><%= h.stripHtml(p.description || 'Áp dụng cho khách hàng đặt tour trực tuyến trên hệ thống HV Travel.', 130) %></p>
+              <dl class="mt-4 space-y-1.5 border-t border-line pt-3 text-[12px] text-ink-muted">
+                <div class="flex justify-between">
+                  <dt><%= t('Đơn tối thiểu', 'Min. spend') %></dt>
+                  <dd class="font-semibold text-ink-primary tabular-nums"><%= minSpend > 0 ? h.formatVnd(minSpend) : t('Không giới hạn', 'No minimum') %></dd>
+                </div>
+                <div class="flex justify-between">
+                  <dt><%= t('Hiệu lực đến', 'Valid until') %></dt>
+                  <dd class="font-semibold text-ink-primary tabular-nums"><%= h.formatDate(p.validTo) %></dd>
+                </div>
+                <div class="flex justify-between">
+                  <dt><%= t('Lượt còn lại', 'Remaining uses') %></dt>
+                  <dd class="font-semibold text-ink-primary tabular-nums"><%= remaining %> / <%= limit %></dd>
+                </div>
+              </dl>
+            </div>
+            <div class="mt-4 flex items-center gap-2 border-t border-line pt-4">
+              <button type="button" data-copy-code="<%= p.code %>" onclick="copyVoucher(this)" class="flex-1 rounded-md border border-brand bg-white px-3 py-2 text-[13px] font-semibold text-brand hover:bg-brand-tint transition-colors">
+                <%= t('Sao chép mã', 'Copy Code') %>
+              </button>
+              <a href="/tours" class="rounded-md bg-brand px-3.5 py-2 text-[13px] font-semibold text-white hover:bg-brand-hover transition-colors">
+                <%= t('Đặt ngay', 'Book Now') %>
+              </a>
+            </div>
+          </article>
+        <% }) %>
+      </div>
+    <% } %>
+  </div>
+</section>
+
+<script>
+  function copyVoucher(btn) {
+    const code = btn.getAttribute('data-copy-code');
+    if (navigator.clipboard && code) {
+      navigator.clipboard.writeText(code).then(() => {
+        const orig = btn.textContent;
+        btn.textContent = '<%= t("Đã sao chép: ", "Copied: ") %>' + code;
+        setTimeout(() => { btn.textContent = orig; }, 1800);
+      });
+    }
+  }
+</script>
+
+<%- include('../partials/public-footer') %>

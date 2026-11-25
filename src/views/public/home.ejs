@@ -1,0 +1,166 @@
+<%- include('../partials/public-header') %>
+
+<!-- 1. ENTERPRISE HERO + SEARCH BAR -->
+<section class="relative overflow-hidden bg-[#0A2540]">
+  <img src="https://images.unsplash.com/photo-1528127269322-539801943592?auto=format&fit=crop&w=1600&q=80" alt="Vịnh Hạ Long Việt Nam" class="absolute inset-0 h-full w-full object-cover opacity-40" />
+  <div class="absolute inset-0 bg-gradient-to-b from-[#0A2540]/70 via-[#0A2540]/60 to-[#0A2540]/90"></div>
+
+  <div class="relative mx-auto max-w-[1200px] px-4 py-12 sm:px-6 lg:py-16">
+    <div class="max-w-2xl">
+      <p class="text-[12px] font-semibold uppercase tracking-wider text-sky-300"><%= t('Nền tảng đặt tour & vé trực tuyến chuẩn doanh nghiệp', 'Enterprise Vietnam Tours & E-Tickets') %></p>
+      <h1 class="mt-2 text-[28px] font-extrabold leading-tight tracking-[-0.02em] text-white sm:text-[38px]">
+        <%= t('Khám phá Việt Nam theo cách của bạn', 'Book Vietnam Tours, Tickets & Resort Combos') %>
+      </h1>
+      <p class="mt-2.5 text-[14.5px] text-slate-200">
+        <%= t('Giá trọn gói minh bạch, xác nhận tức thì, vé điện tử QR và hỗ trợ khách hàng 24/7 trên toàn quốc.', 'Transparent pricing, instant confirmation, QR E-Tickets, and 24/7 dedicated travel support.') %>
+      </p>
+    </div>
+
+    <!-- Search Card -->
+    <form action="/tours" method="get" class="mt-7 rounded-xl bg-white p-3.5 shadow-search">
+      <div class="grid grid-cols-1 gap-2.5 md:grid-cols-12">
+        <div class="md:col-span-5">
+          <label class="block text-[11px] font-semibold uppercase tracking-wide text-ink-muted"><%= t('Điểm đến hoặc tên tour', 'Destination or tour') %></label>
+          <input name="search" type="text" placeholder="<%= t('VD: Phú Quốc, Hạ Long, Đà Nẵng, Huế...', 'e.g. Phu Quoc, Ha Long, Da Nang, Hue...') %>" class="mt-1 w-full rounded-lg border border-line px-3 py-2 text-[13.5px] text-ink-primary focus:border-brand focus:ring-1 focus:ring-brand" />
+        </div>
+        <div class="md:col-span-3">
+          <label class="block text-[11px] font-semibold uppercase tracking-wide text-ink-muted"><%= t('Khu vực', 'Region') %></label>
+          <select name="region" class="mt-1 w-full rounded-lg border border-line px-3 py-2 text-[13.5px] text-ink-primary focus:border-brand focus:ring-1 focus:ring-brand">
+            <option value=""><%= t('Tất cả khu vực', 'All regions') %></option>
+            <option value="Miền Bắc"><%= t('Miền Bắc', 'North Vietnam') %></option>
+            <option value="Miền Trung"><%= t('Miền Trung', 'Central Vietnam') %></option>
+            <option value="Miền Nam"><%= t('Miền Nam', 'South Vietnam') %></option>
+          </select>
+        </div>
+        <div class="md:col-span-2">
+          <label class="block text-[11px] font-semibold uppercase tracking-wide text-ink-muted"><%= t('Sắp xếp', 'Sort by') %></label>
+          <select name="sort" class="mt-1 w-full rounded-lg border border-line px-3 py-2 text-[13.5px] text-ink-primary focus:border-brand focus:ring-1 focus:ring-brand">
+            <option value=""><%= t('Phổ biến nhất', 'Most popular') %></option>
+            <option value="rating_desc"><%= t('Đánh giá cao', 'Top rated') %></option>
+            <option value="price_asc"><%= t('Giá tăng dần', 'Price: Low-High') %></option>
+            <option value="price_desc"><%= t('Giá giảm dần', 'Price: High-Low') %></option>
+          </select>
+        </div>
+        <div class="flex items-end md:col-span-2">
+          <button type="submit" class="w-full rounded-lg bg-cta px-4 py-2.5 text-[14px] font-semibold text-white hover:bg-cta-hover transition-colors">
+            <%= t('Tìm kiếm', 'Search') %>
+          </button>
+        </div>
+      </div>
+
+      <div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-ink-muted">
+        <span class="font-semibold text-ink-secondary"><%= t('Tìm kiếm phổ biến:', 'Popular:') %></span>
+        <a href="/tours?search=Phú Quốc" class="hover:text-brand hover:underline">Phú Quốc</a>
+        <a href="/tours?search=Hạ Long" class="hover:text-brand hover:underline">Vịnh Hạ Long</a>
+        <a href="/tours?search=Đà Nẵng" class="hover:text-brand hover:underline">Đà Nẵng – Hội An</a>
+        <a href="/tours?search=Huế" class="hover:text-brand hover:underline">Cố đô Huế</a>
+        <a href="/tours?search=Đà Lạt" class="hover:text-brand hover:underline">Đà Lạt</a>
+      </div>
+    </form>
+  </div>
+</section>
+
+<!-- 2. PROMOTIONAL BANNERS & PAYMENT PARTNERS -->
+<section class="border-b border-line bg-canvas py-9">
+  <div class="mx-auto max-w-[1200px] px-4 sm:px-6">
+    <div class="mb-4 flex items-center justify-between gap-4">
+      <h2 class="text-[20px] font-bold tracking-[-0.015em] text-ink-primary"><%= t('Chương trình ưu đãi & Đối tác thanh toán', 'Deals & Payment Partners') %></h2>
+      <a href="/promotions" class="text-[13px] font-semibold text-brand hover:underline"><%= t('Xem tất cả ưu đãi', 'All deals') %></a>
+    </div>
+
+    <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
+      <div class="relative flex h-[150px] flex-col justify-between overflow-hidden rounded-xl bg-[#0B3C78] p-5 text-white">
+        <img src="https://images.unsplash.com/photo-1589394815804-964ed0be2eb5?auto=format&fit=crop&w=700&q=75" alt="Ưu đãi biển đảo" class="absolute inset-0 h-full w-full object-cover opacity-30" />
+        <div class="relative z-10">
+          <span class="inline-block rounded bg-cta px-2 py-0.5 text-[10.5px] font-semibold uppercase">Đặt sớm mùa lễ hội</span>
+          <h3 class="mt-2 text-[17px] font-bold">Giảm 20% Tour Biển Đảo</h3>
+          <p class="mt-0.5 text-[12px] text-white/85">Tối đa 800.000₫ · Phú Quốc, Nha Trang</p>
+        </div>
+        <div class="relative z-10 flex items-center justify-between text-[12px]">
+          <span class="rounded border border-white/30 bg-white/10 px-2 py-0.5 font-mono font-semibold">Mã: HVSUMMER20</span>
+          <button type="button" data-copy-voucher="HVSUMMER20" class="font-semibold hover:underline">Sao chép mã</button>
+        </div>
+      </div>
+
+      <div class="flex h-[150px] flex-col justify-between rounded-xl bg-[#0052A3] p-5 text-white">
+        <div>
+          <span class="inline-block rounded bg-white/20 px-2 py-0.5 text-[10.5px] font-semibold uppercase">Đối tác VNPAY-QR</span>
+          <h3 class="mt-2 text-[17px] font-bold">Giảm thẳng 300.000₫ khi quét mã</h3>
+          <p class="mt-0.5 text-[12px] text-white/85">Cho đơn đặt tour &amp; combo từ 4.000.000₫</p>
+        </div>
+        <div class="flex items-center justify-between text-[12px]">
+          <span class="rounded border border-white/30 bg-white/10 px-2 py-0.5 font-mono font-semibold">Mã: VNPAY300</span>
+          <button type="button" data-copy-voucher="VNPAY300" class="font-semibold hover:underline">Sao chép mã</button>
+        </div>
+      </div>
+
+      <div class="relative flex h-[150px] flex-col justify-between overflow-hidden rounded-xl bg-[#134E4A] p-5 text-white">
+        <img src="https://images.unsplash.com/photo-1559592413-7cec4d0cae2b?auto=format&fit=crop&w=700&q=75" alt="Ưu đãi nhóm" class="absolute inset-0 h-full w-full object-cover opacity-25" />
+        <div class="relative z-10">
+          <span class="inline-block rounded bg-emerald-500 px-2 py-0.5 text-[10.5px] font-semibold uppercase">Nhóm gia đình &amp; công ty</span>
+          <h3 class="mt-2 text-[17px] font-bold">Đi nhóm từ 4 khách giảm thêm 500K</h3>
+          <p class="mt-0.5 text-[12px] text-white/85">Thiết kế lịch trình riêng &amp; xuất hóa đơn VAT</p>
+        </div>
+        <div class="relative z-10 flex items-center justify-between text-[12px]">
+          <span class="rounded border border-white/30 bg-white/10 px-2 py-0.5 font-mono font-semibold">Mã: GROUP4FREE</span>
+          <button type="button" data-copy-voucher="GROUP4FREE" class="font-semibold hover:underline">Sao chép mã</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-white px-5 py-3 shadow-card">
+      <span class="text-[12.5px] font-semibold text-ink-secondary"><%= t('Đối tác thanh toán chính thức · Bảo mật chuẩn PCI-DSS:', 'Official Payment Partners · PCI-DSS Secured:') %></span>
+      <%- include('../partials/payment-logos', { compact: true }) %>
+    </div>
+  </div>
+</section>
+
+<!-- 3. 4x2 FEATURED TOURS GRID -->
+<section class="bg-white py-11">
+  <div class="mx-auto max-w-[1200px] px-4 sm:px-6">
+    <div class="mb-6 flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <h2 class="text-[22px] font-bold tracking-[-0.015em] text-ink-primary"><%= t('Hành trình được yêu thích nhất', 'Top Featured Tours') %></h2>
+        <p class="mt-1 text-[13.5px] text-ink-muted"><%= t('Dữ liệu thực tế đồng bộ trực tiếp từ cơ sở dữ liệu MongoDB HV-Travel.', 'Live inventory synced directly with the shared HV-Travel MongoDB database.') %></p>
+      </div>
+      <a href="/tours" class="text-[13.5px] font-semibold text-brand hover:underline"><%= t('Xem tất cả tour →', 'View all tours →') %></a>
+    </div>
+
+    <div class="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+      <% featuredTours.forEach((tour, index) => { %>
+        <%- include('../partials/tour-card', { tour, index }) %>
+      <% }) %>
+    </div>
+  </div>
+</section>
+
+<!-- 4. TRAVEL GUIDE HIGHLIGHTS -->
+<% if (articles && articles.length) { %>
+<section class="border-t border-line bg-canvas py-11">
+  <div class="mx-auto max-w-[1200px] px-4 sm:px-6">
+    <div class="mb-6 flex items-end justify-between gap-3">
+      <div>
+        <h2 class="text-[20px] font-bold tracking-[-0.015em] text-ink-primary"><%= t('Cẩm nang & Kinh nghiệm du lịch', 'Travel Guide & Tips') %></h2>
+        <p class="mt-1 text-[13.5px] text-ink-muted"><%= t('Gợi ý lịch trình, thời điểm đẹp nhất và bí quyết đặt vé tiết kiệm.', 'Practical itineraries, seasonal advice, and booking tips.') %></p>
+      </div>
+      <a href="/inspiration" class="text-[13px] font-semibold text-brand hover:underline"><%= t('Đọc thêm →', 'Read more →') %></a>
+    </div>
+    <div class="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+      <% articles.forEach((art, idx) => { %>
+        <a href="/inspiration/<%= encodeURIComponent(art.slug || String(art._id)) %>" class="group flex flex-col overflow-hidden rounded-xl border border-line bg-white shadow-card hover:shadow-card-hover transition-all">
+          <div class="hv-skeleton aspect-[16/10] overflow-hidden">
+            <img src="<%= h.safeImageUrl(art.heroImageUrl, idx) %>" alt="<%= art.title %>" loading="lazy" class="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300" />
+          </div>
+          <div class="flex flex-1 flex-col p-4">
+            <span class="text-[11px] font-semibold uppercase tracking-wide text-brand"><%= art.category || 'Cẩm nang' %></span>
+            <h3 class="mt-1 line-clamp-2 text-[14.5px] font-semibold text-ink-primary group-hover:text-brand"><%= art.title %></h3>
+            <p class="mt-1.5 line-clamp-2 text-[12.5px] text-ink-muted"><%= h.stripHtml(art.summary, 100) %></p>
+          </div>
+        </a>
+      <% }) %>
+    </div>
+  </div>
+</section>
+<% } %>
+
+<%- include('../partials/public-footer') %>

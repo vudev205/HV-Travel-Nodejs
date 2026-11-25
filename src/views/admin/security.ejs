@@ -1,0 +1,68 @@
+<%- include('../partials/admin-header') %>
+
+<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+  <div>
+    <h1 class="text-[19px] font-bold tracking-tight text-ink">Trung tâm Bảo mật & Nhật ký Kiểm toán</h1>
+    <p class="mt-0.5 text-[12px] text-ink-muted">Theo dõi truy cập quản trị, kiểm soát OWASP Top 10 và trạng thái đồng bộ dữ liệu MongoDB Atlas.</p>
+  </div>
+</div>
+
+<!-- Security Posture & Shared DB Counters -->
+<section class="mb-5 grid grid-cols-2 divide-y divide-hairline rounded border border-hairline bg-white lg:grid-cols-4 lg:divide-y-0 lg:divide-x">
+  <div class="p-4">
+    <p class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">Tài khoản quản trị (Users)</p>
+    <p class="mt-1 text-[20px] font-bold text-ink tabular-nums"><%= stats.usersCount %></p>
+    <p class="mt-0.5 text-[11px] text-emerald-700">BCrypt + Khóa sai 5 lần</p>
+  </div>
+  <div class="p-4">
+    <p class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">Sản phẩm (Tours)</p>
+    <p class="mt-1 text-[20px] font-bold text-ink tabular-nums"><%= stats.toursCount %></p>
+    <p class="mt-0.5 text-[11px] text-ink-muted">Sanitize HTML XSS Defense</p>
+  </div>
+  <div class="p-4">
+    <p class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">Đơn đặt tour (Bookings)</p>
+    <p class="mt-1 text-[20px] font-bold text-ink tabular-nums"><%= stats.bookingsCount %></p>
+    <p class="mt-0.5 text-[11px] text-ink-muted">HMAC Anti-IDOR Cookie</p>
+  </div>
+  <div class="p-4">
+    <p class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">Khách hàng (Customers)</p>
+    <p class="mt-1 text-[20px] font-bold text-ink tabular-nums"><%= stats.customersCount %></p>
+    <p class="mt-0.5 text-[11px] text-ink-muted">Double-Submit CSRF + Helmet CSP</p>
+  </div>
+</section>
+
+<div class="overflow-x-auto rounded border border-hairline bg-white">
+  <div class="border-b border-hairline px-4 py-3">
+    <h2 class="text-[14px] font-semibold text-ink">Nhật ký kiểm toán gần đây (AuditLogs)</h2>
+  </div>
+  <table class="w-full border-collapse text-left text-[12.5px]">
+    <thead>
+      <tr class="border-b border-hairline bg-surface-rail text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+        <th class="py-2.5 px-4">Thời gian</th>
+        <th class="py-2.5 px-4">Hành động</th>
+        <th class="py-2.5 px-4">Phân hệ</th>
+        <th class="py-2.5 px-4">Tác nhân</th>
+        <th class="py-2.5 px-4">Chi tiết</th>
+        <th class="py-2.5 px-4">Nguồn</th>
+      </tr>
+    </thead>
+    <tbody class="divide-y divide-hairline">
+      <% logs.forEach((log) => {
+        const isWarn = String(log.severity || '').toLowerCase() === 'warning' || log.success === false;
+      %>
+        <tr class="hover:bg-surface-rail">
+          <td class="py-2.5 px-4 text-ink-muted tabular-nums whitespace-nowrap"><%= h.formatDate(log.timestamp || log.createdAt, true) %></td>
+          <td class="py-2.5 px-4 whitespace-nowrap">
+            <span class="inline-block rounded border px-2 py-0.5 font-mono text-[11px] font-semibold whitespace-nowrap <%= isWarn ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-blue-200 bg-blue-50 text-blue-700' %>"><%= log.action || log.eventType || 'EVENT' %></span>
+          </td>
+          <td class="py-2.5 px-4 text-ink-secondary whitespace-nowrap"><%= log.category || 'Security' %></td>
+          <td class="py-2.5 px-4 font-medium text-ink whitespace-nowrap"><%= log.actorEmail || log.userEmail || log.actor || 'system' %></td>
+          <td class="max-w-[340px] truncate py-2.5 px-4 text-ink-secondary"><%= log.details || log.message || '—' %></td>
+          <td class="py-2.5 px-4 text-[11.5px] text-ink-muted whitespace-nowrap"><%= log.source || 'ASP.NET / NodeJS' %></td>
+        </tr>
+      <% }) %>
+    </tbody>
+  </table>
+</div>
+
+<%- include('../partials/admin-footer') %>

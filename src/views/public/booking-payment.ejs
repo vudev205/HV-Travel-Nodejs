@@ -1,0 +1,123 @@
+<%- include('../partials/public-header') %>
+
+<!-- Stepper -->
+<div class="border-b border-line bg-white">
+  <div class="mx-auto flex max-w-[1100px] items-center gap-6 px-4 py-3.5 sm:px-6 text-[13px] font-semibold">
+    <div class="flex items-center gap-2 text-emerald-700">
+      <span class="flex size-6 items-center justify-center rounded bg-emerald-600 text-[12px] text-white tabular-nums">1</span>
+      <span><%= t('Thông tin đặt chỗ', 'Traveler Details') %></span>
+    </div>
+    <span class="h-px flex-1 bg-brand"></span>
+    <div class="flex items-center gap-2 text-brand">
+      <span class="flex size-6 items-center justify-center rounded bg-brand text-[12px] text-white tabular-nums">2</span>
+      <span><%= t('Thanh toán', 'Payment') %></span>
+    </div>
+    <span class="h-px flex-1 bg-line"></span>
+    <div class="flex items-center gap-2 text-ink-muted">
+      <span class="flex size-6 items-center justify-center rounded border border-line bg-canvas text-[12px] tabular-nums">3</span>
+      <span><%= t('Xuất vé điện tử', 'E-Ticket') %></span>
+    </div>
+  </div>
+</div>
+
+<section class="bg-canvas py-8">
+  <div class="mx-auto grid max-w-[1100px] grid-cols-1 gap-6 px-4 sm:px-6 lg:grid-cols-12">
+    <div class="lg:col-span-8">
+      <div class="rounded-lg border border-line bg-white p-6 shadow-card">
+        <div class="flex items-center justify-between border-b border-line pb-4">
+          <div>
+            <p class="text-[12px] font-semibold uppercase tracking-wide text-ink-muted"><%= t('Đơn đặt chỗ', 'Booking Reference') %></p>
+            <h1 class="mt-0.5 text-[20px] font-extrabold text-[#0A2540] tabular-nums">#<%= booking.bookingCode %></h1>
+          </div>
+          <span class="rounded border border-amber-200 bg-amber-50 px-2.5 py-1 text-[12px] font-semibold text-amber-800"><%= h.paymentStatusVi(booking.paymentStatus) %></span>
+        </div>
+
+        <form method="post" action="/booking/pay/<%= booking._id %>" class="mt-5 space-y-4">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+          <p class="text-[14px] font-bold text-ink-primary"><%= t('Chọn phương thức thanh toán an toàn', 'Select a Secure Payment Method') %></p>
+
+          <div class="space-y-3">
+            <label class="flex cursor-pointer items-start gap-3 rounded-lg border border-line p-4 hover:border-brand transition-colors">
+              <input type="radio" name="paymentMethod" value="VNPay" checked class="mt-1 text-brand focus:ring-brand" />
+              <div class="flex-1">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-[14px] font-bold text-ink-primary">VNPAY-QR / ATM Nội địa</span>
+                  <span class="rounded bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700"><%= t('Xác nhận tức thì', 'Instant Confirmation') %></span>
+                </div>
+                <p class="mt-0.5 text-[12px] text-ink-secondary"><%= t('Quét mã QR ngân hàng qua cổng thanh toán VNPAY, xuất vé điện tử ngay lập tức.', 'Pay via Vietnam banking QR through VNPAY for immediate e-ticket issuance.') %></p>
+              </div>
+            </label>
+
+            <label class="flex cursor-pointer items-start gap-3 rounded-lg border border-line p-4 hover:border-brand transition-colors">
+              <input type="radio" name="paymentMethod" value="MoMo" class="mt-1 text-brand focus:ring-brand" />
+              <div class="flex-1">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-[14px] font-bold text-ink-primary"><%= t('Ví điện tử MoMo', 'MoMo E-Wallet') %></span>
+                  <span class="rounded bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700"><%= t('Xác nhận tức thì', 'Instant Confirmation') %></span>
+                </div>
+                <p class="mt-0.5 text-[12px] text-ink-secondary"><%= t('Thanh toán nhanh qua ứng dụng MoMo không mất phí giao dịch.', 'Zero-fee instant checkout via MoMo app.') %></p>
+              </div>
+            </label>
+
+            <label class="flex cursor-pointer items-start gap-3 rounded-lg border border-line p-4 hover:border-brand transition-colors">
+              <input type="radio" name="paymentMethod" value="CreditCard" class="mt-1 text-brand focus:ring-brand" />
+              <div class="flex-1">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-[14px] font-bold text-ink-primary"><%= t('Thẻ quốc tế Visa / Mastercard / JCB', 'International Card (Visa / Mastercard / JCB)') %></span>
+                  <span class="rounded bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">PCI-DSS</span>
+                </div>
+                <p class="mt-0.5 text-[12px] text-ink-secondary"><%= t('Bảo mật 3D-Secure, xác nhận chỗ ngay sau khi trừ tiền.', '3D-Secure protected card authorization.') %></p>
+              </div>
+            </label>
+
+            <label class="flex cursor-pointer items-start gap-3 rounded-lg border border-line p-4 hover:border-brand transition-colors">
+              <input type="radio" name="paymentMethod" value="BankTransfer" class="mt-1 text-brand focus:ring-brand" />
+              <div class="flex-1">
+                <span class="text-[14px] font-bold text-ink-primary"><%= t('Chuyển khoản ngân hàng doanh nghiệp', 'Corporate Bank Transfer') %></span>
+                <p class="mt-0.5 text-[12px] text-ink-secondary"><%= t('Vietcombank CN TP.HCM — STK: 0071001234567 — Chủ TK: Công ty TNHH Lữ hành HV Travel.', 'Hold your seat and transfer within 24 hours referencing your booking code.') %></p>
+              </div>
+            </label>
+          </div>
+
+          <div class="border-t border-line pt-4">
+            <%- include('../partials/payment-logos') %>
+          </div>
+
+          <div class="flex items-center justify-end gap-3 border-t border-line pt-5">
+            <button type="submit" class="rounded-md bg-cta px-6 py-2.5 text-[14px] font-bold text-white hover:bg-cta-hover transition-colors">
+              <%= t('Xác nhận thanh toán', 'Confirm & Pay') %> — <%= h.formatVnd(booking.totalAmount) %>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <aside class="lg:col-span-4">
+      <div class="rounded-lg border border-line bg-white p-5 shadow-card">
+        <p class="text-[11px] font-bold uppercase tracking-wider text-ink-muted"><%= t('Chi tiết thanh toán', 'Order Breakdown') %></p>
+        <h2 class="mt-2 text-[15px] font-bold text-ink-primary"><%= booking.tourSnapshot?.name %></h2>
+        <p class="mt-1 text-[12px] text-ink-muted"><%= t('Khởi hành', 'Departure') %>: <strong class="text-ink-primary tabular-nums"><%= h.formatDate(booking.tourSnapshot?.startDate) %></strong></p>
+        <p class="text-[12px] text-ink-muted"><%= t('Hành khách', 'Guests') %>: <strong class="text-ink-primary tabular-nums"><%= booking.participantsCount %></strong></p>
+
+        <dl class="mt-4 space-y-2 border-t border-line pt-4 text-[13px]">
+          <div class="flex justify-between">
+            <dt class="text-ink-secondary"><%= t('Giá tour tạm tính', 'Subtotal') %></dt>
+            <dd class="font-semibold text-ink-primary tabular-nums"><%= h.formatVnd(booking.subtotalAmount || booking.totalAmount) %></dd>
+          </div>
+          <% if (h.toNumber(booking.discountAmount, 0) > 0) { %>
+            <div class="flex justify-between text-emerald-700">
+              <dt><%= t('Ưu đãi mã', 'Voucher') %> (<%= booking.couponCode %>)</dt>
+              <dd class="font-semibold tabular-nums">-<%= h.formatVnd(booking.discountAmount) %></dd>
+            </div>
+          <% } %>
+          <div class="flex justify-between border-t border-line pt-3 text-[16px]">
+            <dt class="font-bold text-ink-primary"><%= t('Tổng thanh toán', 'Total Due') %></dt>
+            <dd class="font-extrabold text-cta tabular-nums"><%= h.formatVnd(booking.totalAmount) %></dd>
+          </div>
+        </dl>
+      </div>
+    </aside>
+  </div>
+</section>
+
+<%- include('../partials/public-footer') %>

@@ -1,0 +1,41 @@
+<%- include('../partials/public-header') %>
+
+<section class="border-b border-line bg-[#0A2540] py-10 text-white">
+  <div class="mx-auto max-w-[1200px] px-4 sm:px-6">
+    <p class="text-[12px] font-semibold uppercase tracking-wider text-sky-400"><%= t('Bản đồ điểm đến', 'Destination Directory') %></p>
+    <h1 class="mt-1.5 text-[28px] font-extrabold tracking-tight sm:text-[32px]"><%= t('Khám phá điểm đến theo vùng miền', 'Explore Destinations by Region') %></h1>
+    <p class="mt-2 max-w-2xl text-[14px] text-slate-300"><%= t('Chọn vùng miền yêu thích để xem các hành trình khởi hành định kỳ hàng tuần cùng dịch vụ tiêu chuẩn 4–5 sao.', 'Browse scheduled weekly departures across Vietnam regions with verified 4–5 star hospitality.') %></p>
+  </div>
+</section>
+
+<section class="bg-canvas py-10">
+  <div class="mx-auto max-w-[1200px] px-4 sm:px-6 space-y-10">
+    <% if (!regions || regions.length === 0) { %>
+      <div class="rounded-lg border border-line bg-white p-10 text-center">
+        <p class="text-[15px] font-semibold text-ink-primary"><%= t('Chưa có dữ liệu điểm đến.', 'No destinations found.') %></p>
+      </div>
+    <% } else { %>
+      <% regions.forEach((group, gIdx) => { %>
+        <div>
+          <div class="mb-5 flex flex-wrap items-end justify-between gap-3 border-b border-line pb-3">
+            <div>
+              <h2 class="text-[20px] font-bold tracking-tight text-ink-primary"><%= mapRegion(group.name) %></h2>
+              <p class="mt-0.5 text-[13px] text-ink-muted"><%= group.tours.length %> <%= t('hành trình đang mở bán', 'active itineraries') %></p>
+            </div>
+            <a href="/tours?region=<%= encodeURIComponent(group.name) %>" class="inline-flex items-center gap-1 text-[13px] font-semibold text-brand hover:underline">
+              <span><%= t('Xem tất cả tour vùng này', 'View all region tours') %></span>
+              <svg class="size-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8.25 4.5l7.5 7.5-7.5 7.5"/></svg>
+            </a>
+          </div>
+          <div class="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+            <% group.tours.slice(0, 4).forEach((tour, idx) => { %>
+              <%- include('../partials/tour-card', { tour, idx: gIdx * 4 + idx }) %>
+            <% }) %>
+          </div>
+        </div>
+      <% }) %>
+    <% } %>
+  </div>
+</section>
+
+<%- include('../partials/public-footer') %>

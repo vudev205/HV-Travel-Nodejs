@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title><%= title %> — HV Travel</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { font-family: 'Inter', sans-serif; color: #111827; background: #F5F7FA; }
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+    @media print {
+      body { background: #FFFFFF; }
+      .no-print { display: none !important; }
+      .ticket-shell { box-shadow: none !important; border-color: #D1D5DB !important; margin: 0 !important; }
+    }
+  </style>
+</head>
+<body class="py-8 px-4">
+  <div class="no-print mx-auto mb-4 flex max-w-[820px] items-center justify-between">
+    <a href="/lookup" class="text-[13px] font-semibold text-[#0064D2] hover:underline">&larr; Quay lại tra cứu đơn</a>
+    <button type="button" onclick="window.print()" class="rounded-md bg-[#0064D2] px-4 py-2 text-[13px] font-semibold text-white hover:bg-[#0052AD]">In / Lưu PDF Vé điện tử</button>
+  </div>
+
+  <article class="ticket-shell mx-auto max-w-[820px] overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
+    <header class="flex flex-wrap items-center justify-between gap-4 bg-[#0A2540] px-7 py-5 text-white">
+      <div>
+        <span class="text-[20px] font-extrabold tracking-tight">HV<span class="text-sky-400">Travel</span></span>
+        <p class="mt-0.5 text-[11px] uppercase tracking-wider text-slate-300">Vé điện tử xác nhận hành trình • Electronic Tour Voucher</p>
+      </div>
+      <div class="text-right">
+        <p class="text-[11px] uppercase tracking-wider text-slate-300">Mã đặt chỗ / Booking Code</p>
+        <p class="text-[18px] font-extrabold tracking-tight tabular-nums">#<%= booking.bookingCode %></p>
+      </div>
+    </header>
+
+    <div class="grid grid-cols-1 gap-6 p-7 md:grid-cols-12">
+      <div class="md:col-span-8 space-y-5">
+        <div>
+          <p class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Chương trình du lịch</p>
+          <h1 class="mt-1 text-[20px] font-extrabold text-[#0A2540]"><%= booking.tourSnapshot?.name || 'Tour du lịch HV Travel' %></h1>
+          <p class="mt-1 text-[13px] text-slate-600">Mã sản phẩm: <strong class="tabular-nums"><%= booking.tourSnapshot?.code || 'HVT' %></strong> • Thời lượng: <strong><%= booking.tourSnapshot?.duration || 'Theo lịch trình' %></strong></p>
+        </div>
+
+        <dl class="grid grid-cols-2 gap-4 rounded-md border border-slate-200 bg-slate-50 p-4 text-[13px]">
+          <div>
+            <dt class="text-[11px] uppercase tracking-wide text-slate-500">Ngày khởi hành</dt>
+            <dd class="mt-0.5 font-bold text-slate-900 tabular-nums"><%= h.formatDate(booking.tourSnapshot?.startDate) %></dd>
+          </div>
+          <div>
+            <dt class="text-[11px] uppercase tracking-wide text-slate-500">Số lượng khách</dt>
+            <dd class="mt-0.5 font-bold text-slate-900 tabular-nums"><%= h.toNumber(booking.participantsCount, 1) %> hành khách</dd>
+          </div>
+          <div>
+            <dt class="text-[11px] uppercase tracking-wide text-slate-500">Trạng thái đơn</dt>
+            <dd class="mt-0.5 font-bold text-[#0064D2]"><%= h.bookingStatusVi(booking.status) %></dd>
+          </div>
+          <div>
+            <dt class="text-[11px] uppercase tracking-wide text-slate-500">Thanh toán</dt>
+            <dd class="mt-0.5 font-bold text-emerald-700"><%= h.paymentStatusVi(booking.paymentStatus) %> — <%= h.formatVnd(booking.totalAmount) %></dd>
+          </div>
+        </dl>
+
+        <div class="border-t border-slate-200 pt-4 text-[13px]">
+          <p class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Thông tin đại diện đoàn</p>
+          <p class="mt-1.5 font-semibold text-slate-900"><%= booking.contactInfo?.name || 'Khách hàng' %></p>
+          <p class="text-slate-600">Điện thoại: <span class="tabular-nums"><%= booking.contactInfo?.phone || '—' %></span> • Email: <%= booking.contactInfo?.email || '—' %></p>
+        </div>
+      </div>
+
+      <div class="md:col-span-4 flex flex-col items-center justify-between rounded-md border border-slate-200 bg-slate-50 p-5 text-center">
+        <div>
+          <p class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Mã kiểm soát lên xe</p>
+          <!-- Deterministic inline SVG verification matrix -->
+          <svg class="mx-auto mt-3 size-36 border border-slate-200 bg-white p-2" viewBox="0 0 21 21" fill="#0A2540" aria-label="Verification Matrix">
+            <rect x="0" y="0" width="7" height="7"/><rect x="1" y="1" width="5" height="5" fill="#fff"/><rect x="2" y="2" width="3" height="3"/>
+            <rect x="14" y="0" width="7" height="7"/><rect x="15" y="1" width="5" height="5" fill="#fff"/><rect x="16" y="2" width="3" height="3"/>
+            <rect x="0" y="14" width="7" height="7"/><rect x="1" y="15" width="5" height="5" fill="#fff"/><rect x="2" y="16" width="3" height="3"/>
+            <rect x="9" y="1" width="2" height="2"/><rect x="9" y="5" width="3" height="2"/><rect x="8" y="9" width="2" height="3"/>
+            <rect x="12" y="9" width="3" height="2"/><rect x="16" y="9" width="4" height="2"/><rect x="9" y="13" width="2" height="2"/>
+            <rect x="13" y="13" width="3" height="3"/><rect x="17" y="14" width="3" height="2"/><rect x="10" y="17" width="4" height="3"/>
+            <rect x="16" y="18" width="4" height="2"/>
+          </svg>
+          <p class="mt-2 font-mono text-[11px] font-semibold text-slate-700"><%= booking.receiptNumber || booking.bookingCode %></p>
+        </div>
+        <p class="mt-4 text-[11px] leading-relaxed text-slate-500">Xuất trình vé điện tử này cùng CCCD/Hộ chiếu cho hướng dẫn viên trước giờ khởi hành 30 phút.</p>
+      </div>
+    </div>
+
+    <footer class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-7 py-3.5 text-[11px] text-slate-500">
+      <span>Công ty TNHH Lữ hành HV Travel • Hotline hỗ trợ 24/7: 1900 1808</span>
+      <span>Xuất chứng từ lúc: <strong class="tabular-nums"><%= h.formatDate(new Date(), true) %></strong></span>
+    </footer>
+  </article>
+</body>
+</html>

@@ -1,0 +1,67 @@
+<%- include('../partials/admin-header') %>
+
+<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+  <div>
+    <h1 class="text-[19px] font-bold tracking-tight text-ink">Kiểm duyệt đánh giá khách hàng</h1>
+    <p class="mt-0.5 text-[12px] text-ink-muted">Duyệt hoặc từ chối nhận xét từ khách hàng trước khi hiển thị công khai trên trang chi tiết tour.</p>
+  </div>
+</div>
+
+<div class="overflow-x-auto rounded border border-hairline bg-white">
+  <table class="w-full border-collapse text-left text-[12.5px]">
+    <thead>
+      <tr class="border-b border-hairline bg-surface-rail text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+        <th class="py-2.5 px-4">Khách đánh giá</th>
+        <th class="py-2.5 px-4 text-center">Điểm</th>
+        <th class="py-2.5 px-4">Nội dung nhận xét</th>
+        <th class="py-2.5 px-4">Xác thực</th>
+        <th class="py-2.5 px-4">Trạng thái</th>
+        <th class="py-2.5 px-4 text-right">Kiểm duyệt</th>
+      </tr>
+    </thead>
+    <tbody class="divide-y divide-hairline">
+      <% reviews.forEach((r) => {
+        const mod = String(r.moderationStatus || (r.isApproved ? 'Approved' : 'Pending')).toLowerCase();
+        const modLabel = mod === 'approved' ? 'Đã duyệt' : (mod === 'rejected' ? 'Từ chối' : 'Chờ duyệt');
+        const modCls = mod === 'approved'
+          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+          : (mod === 'rejected' ? 'border-red-200 bg-red-50 text-red-700' : 'border-amber-200 bg-amber-50 text-amber-800');
+      %>
+        <tr class="hover:bg-surface-rail">
+          <td class="py-2.5 px-4 whitespace-nowrap">
+            <p class="font-semibold text-ink"><%= r.displayName || 'Khách hàng' %></p>
+            <p class="text-[11px] text-ink-muted tabular-nums"><%= h.formatDate(r.createdAt) %></p>
+          </td>
+          <td class="py-2.5 px-4 text-center font-bold text-ink tabular-nums whitespace-nowrap"><%= h.toNumber(r.rating, 5) %> / 5</td>
+          <td class="max-w-[420px] py-2.5 px-4 text-ink-secondary"><%= r.comment || '—' %></td>
+          <td class="py-2.5 px-4 whitespace-nowrap">
+            <% if (r.isVerifiedBooking) { %>
+              <span class="inline-block rounded border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700 whitespace-nowrap">Đã xác thực</span>
+            <% } else { %>
+              <span class="inline-block rounded border border-hairline bg-surface-rail px-2 py-0.5 text-[11px] font-medium text-ink-muted whitespace-nowrap">Khách lẻ</span>
+            <% } %>
+          </td>
+          <td class="py-2.5 px-4 whitespace-nowrap">
+            <span class="inline-block rounded border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap <%= modCls %>"><%= modLabel %></span>
+          </td>
+          <td class="py-2.5 px-4 text-right whitespace-nowrap">
+            <div class="inline-flex items-center gap-1.5">
+              <form method="post" action="/admin/reviews/<%= r._id %>/moderate" class="inline">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+                <input type="hidden" name="decision" value="approve" />
+                <button type="submit" class="rounded border border-emerald-300 bg-white px-2.5 py-1 text-[11.5px] font-semibold text-emerald-700 hover:bg-emerald-50 whitespace-nowrap">Duyệt</button>
+              </form>
+              <form method="post" action="/admin/reviews/<%= r._id %>/moderate" class="inline">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+                <input type="hidden" name="decision" value="reject" />
+                <button type="submit" class="rounded border border-red-200 bg-white px-2.5 py-1 text-[11.5px] font-semibold text-red-600 hover:bg-red-50 whitespace-nowrap">Từ chối</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+      <% }) %>
+    </tbody>
+  </table>
+</div>
+
+<%- include('../partials/admin-footer') %>

@@ -1,0 +1,115 @@
+<%- include('../partials/admin-header') %>
+
+<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+  <div>
+    <h1 class="text-[19px] font-bold tracking-tight text-ink tabular-nums">Chi tiết đơn hàng #<%= booking.bookingCode %></h1>
+    <p class="mt-0.5 text-[12px] text-ink-muted">Ngày tạo: <%= h.formatDate(booking.bookingDate || booking.createdAt, true) %></p>
+  </div>
+  <div class="flex items-center gap-2">
+    <a href="/booking/eticket/<%= booking._id %>" target="_blank" class="rounded border border-hairline bg-white px-3 py-1.5 text-[12px] font-medium text-ink hover:border-[#0052CC] hover:text-[#0052CC]">Xem vé điện tử</a>
+    <a href="/booking/invoice/<%= booking._id %>" target="_blank" class="rounded border border-hairline bg-white px-3 py-1.5 text-[12px] font-medium text-ink hover:border-[#0052CC] hover:text-[#0052CC]">Hóa đơn VAT</a>
+    <a href="/admin/bookings" class="rounded border border-hairline bg-surface-rail px-3 py-1.5 text-[12px] font-medium text-ink-secondary hover:text-ink">&larr; Danh sách đơn</a>
+  </div>
+</div>
+
+<div class="grid grid-cols-1 gap-5 xl:grid-cols-12">
+  <div class="space-y-5 xl:col-span-8">
+    <section class="rounded border border-hairline bg-white p-5">
+      <h2 class="border-b border-hairline pb-2.5 text-[14px] font-semibold text-ink">Thông tin hành trình & Thanh toán</h2>
+      <dl class="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 text-[12.5px]">
+        <div>
+          <dt class="text-ink-muted">Sản phẩm tour</dt>
+          <dd class="mt-0.5 font-semibold text-ink"><%= booking.tourSnapshot?.name || 'Tour HV Travel' %></dd>
+        </div>
+        <div>
+          <dt class="text-ink-muted">Ngày khởi hành</dt>
+          <dd class="mt-0.5 font-semibold text-ink tabular-nums"><%= h.formatDate(booking.tourSnapshot?.startDate) %> (<%= booking.tourSnapshot?.duration || '—' %>)</dd>
+        </div>
+        <div>
+          <dt class="text-ink-muted">Số hành khách</dt>
+          <dd class="mt-0.5 font-semibold text-ink tabular-nums"><%= h.toNumber(booking.participantsCount, 1) %> khách</dd>
+        </div>
+        <div>
+          <dt class="text-ink-muted">Tổng thanh toán</dt>
+          <dd class="mt-0.5 text-[15px] font-bold text-[#0052CC] tabular-nums"><%= h.formatVnd(booking.totalAmount) %></dd>
+        </div>
+        <div>
+          <dt class="text-ink-muted">Trạng thái đơn</dt>
+          <dd class="mt-1"><span class="rounded border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700"><%= h.bookingStatusVi(booking.status) %></span></dd>
+        </div>
+        <div>
+          <dt class="text-ink-muted">Trạng thái thanh toán</dt>
+          <dd class="mt-1"><span class="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-700"><%= h.paymentStatusVi(booking.paymentStatus) %></span></dd>
+        </div>
+      </dl>
+      <% if (booking.notes) { %>
+        <div class="mt-4 rounded border border-hairline bg-surface-rail p-3 text-[12px]">
+          <span class="font-semibold text-ink">Ghi chú khách hàng:</span> <%= booking.notes %>
+        </div>
+      <% } %>
+    </section>
+
+    <section class="rounded border border-hairline bg-white p-5">
+      <h2 class="border-b border-hairline pb-2.5 text-[14px] font-semibold text-ink">Thông tin liên hệ</h2>
+      <dl class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3 text-[12.5px]">
+        <div>
+          <dt class="text-ink-muted">Họ tên</dt>
+          <dd class="mt-0.5 font-semibold text-ink"><%= booking.contactInfo?.name || '—' %></dd>
+        </div>
+        <div>
+          <dt class="text-ink-muted">Email</dt>
+          <dd class="mt-0.5 font-medium text-ink"><%= booking.contactInfo?.email || '—' %></dd>
+        </div>
+        <div>
+          <dt class="text-ink-muted">Điện thoại</dt>
+          <dd class="mt-0.5 font-medium text-ink tabular-nums"><%= booking.contactInfo?.phone || '—' %></dd>
+        </div>
+      </dl>
+    </section>
+
+    <section class="rounded border border-hairline bg-white p-5">
+      <h2 class="border-b border-hairline pb-2.5 text-[14px] font-semibold text-ink">Nhật ký thay đổi đơn hàng</h2>
+      <% const logs = Array.isArray(booking.historyLog) ? booking.historyLog : []; %>
+      <% if (logs.length === 0) { %>
+        <p class="mt-3 text-[12px] text-ink-muted">Chưa có nhật ký điều chỉnh trạng thái.</p>
+      <% } else { %>
+        <ul class="mt-3 divide-y divide-hairline text-[12px]">
+          <% logs.slice().reverse().forEach((item) => { %>
+            <li class="flex items-start justify-between gap-4 py-2.5">
+              <div>
+                <p class="font-semibold text-ink"><%= item.action %></p>
+                <% if (item.note) { %><p class="text-ink-secondary"><%= item.note %></p><% } %>
+                <p class="text-[11px] text-ink-muted">Thực hiện bởi: <%= item.user || 'system' %></p>
+              </div>
+              <span class="shrink-0 text-[11px] text-ink-muted tabular-nums"><%= h.formatDate(item.timestamp, true) %></span>
+            </li>
+          <% }) %>
+        </ul>
+      <% } %>
+    </section>
+  </div>
+
+  <aside class="xl:col-span-4">
+    <section class="rounded border border-hairline bg-white p-5">
+      <h2 class="border-b border-hairline pb-2.5 text-[14px] font-semibold text-ink">Cập nhật trạng thái điều hành</h2>
+      <form method="post" action="/admin/bookings/<%= booking._id %>/status" class="mt-4 space-y-4">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+        <div>
+          <label class="block text-[12px] font-semibold text-ink">Trạng thái mới</label>
+          <select name="status" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[12.5px]">
+            <% ['Pending', 'Confirmed', 'Paid', 'Completed', 'Cancelled', 'Refunded'].forEach((st) => { %>
+              <option value="<%= st %>" <%= String(booking.status || '') === st ? 'selected' : '' %>><%= h.bookingStatusVi(st) %> (<%= st %>)</option>
+            <% }) %>
+          </select>
+        </div>
+        <div>
+          <label class="block text-[12px] font-semibold text-ink">Ghi chú nội bộ</label>
+          <textarea name="note" rows="3" placeholder="Lý do xác nhận, đối soát chuyển khoản hoặc hoàn hủy..." class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[12.5px]"></textarea>
+        </div>
+        <button type="submit" class="w-full rounded bg-[#0052CC] px-4 py-2 text-[12.5px] font-semibold text-white hover:bg-[#0747A6]">Lưu cập nhật trạng thái</button>
+      </form>
+    </section>
+  </aside>
+</div>
+
+<%- include('../partials/admin-footer') %>

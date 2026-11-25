@@ -1,0 +1,106 @@
+<%- include('../partials/admin-header') %>
+
+<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+  <div>
+    <h1 class="text-[19px] font-bold tracking-tight text-ink">Quản lý đơn đặt tour</h1>
+    <p class="mt-0.5 text-[12px] text-ink-muted">Hiển thị <%= bookings.length %> / <%= totalCount %> đơn khớp điều kiện lọc.</p>
+  </div>
+</div>
+
+<!-- KPI Summary Strip -->
+<section class="mb-4 grid grid-cols-1 divide-y divide-hairline rounded border border-hairline bg-white sm:grid-cols-3 sm:divide-y-0 sm:divide-x">
+  <div class="p-3.5">
+    <p class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">Chờ xử lý</p>
+    <p class="mt-1 text-[20px] font-bold text-amber-700 tabular-nums"><%= pendingCount %></p>
+  </div>
+  <div class="p-3.5">
+    <p class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">Đã xác nhận / Thanh toán</p>
+    <p class="mt-1 text-[20px] font-bold text-emerald-700 tabular-nums"><%= confirmedCount %></p>
+  </div>
+  <div class="p-3.5">
+    <p class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">Đã hủy / Hoàn tiền</p>
+    <p class="mt-1 text-[20px] font-bold text-red-600 tabular-nums"><%= cancelledCount %></p>
+  </div>
+</section>
+
+<form method="get" action="/admin/bookings" class="mb-4 flex flex-wrap items-center gap-2 rounded border border-hairline bg-surface-rail p-3">
+  <input type="text" name="search" value="<%= search %>" placeholder="Tìm theo mã đơn, tên khách, email, tên tour..." class="w-full max-w-[360px] rounded border border-[#D5DCE4] bg-white px-3 py-1.5 text-[12.5px] focus:border-[#0052CC] focus:ring-1 focus:ring-[#0052CC]" />
+  <select name="status" class="rounded border border-[#D5DCE4] bg-white px-3 py-1.5 text-[12.5px]">
+    <option value="">Tất cả trạng thái</option>
+    <option value="Pending" <%= status === 'Pending' ? 'selected' : '' %>>Chờ xử lý</option>
+    <option value="Confirmed" <%= status === 'Confirmed' ? 'selected' : '' %>>Đã xác nhận</option>
+    <option value="Paid" <%= status === 'Paid' ? 'selected' : '' %>>Đã thanh toán</option>
+    <option value="Completed" <%= status === 'Completed' ? 'selected' : '' %>>Hoàn thành</option>
+    <option value="Cancelled" <%= status === 'Cancelled' ? 'selected' : '' %>>Đã hủy</option>
+    <option value="Refunded" <%= status === 'Refunded' ? 'selected' : '' %>>Đã hoàn tiền</option>
+  </select>
+  <button type="submit" class="rounded border border-hairline bg-white px-3 py-1.5 text-[12.5px] font-semibold text-ink hover:border-[#0052CC] hover:text-[#0052CC]">Lọc đơn</button>
+  <% if (search || status) { %>
+    <a href="/admin/bookings" class="text-[12px] font-medium text-ink-muted hover:text-ink">Đặt lại</a>
+  <% } %>
+</form>
+
+<div class="overflow-x-auto rounded border border-hairline bg-white">
+  <table class="w-full border-collapse text-left text-[12.5px]">
+    <thead>
+      <tr class="border-b border-hairline bg-surface-rail text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+        <th class="py-2.5 px-4">Mã đặt chỗ</th>
+        <th class="py-2.5 px-4">Khách hàng</th>
+        <th class="py-2.5 px-4">Hành trình</th>
+        <th class="py-2.5 px-4 text-center">Khách</th>
+        <th class="py-2.5 px-4 text-right">Tổng tiền</th>
+        <th class="py-2.5 px-4">Thanh toán</th>
+        <th class="py-2.5 px-4">Trạng thái</th>
+        <th class="py-2.5 px-4 text-right">Thao tác</th>
+      </tr>
+    </thead>
+    <tbody class="divide-y divide-hairline">
+      <% bookings.forEach((b) => {
+        const st = String(b.status || '').toLowerCase();
+        const stCls = st === 'completed' || st === 'paid' || st === 'confirmed'
+          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+          : (st === 'cancelled' || st === 'refunded' ? 'bg-red-50 text-red-700 border-red-200' : 'bg-amber-50 text-amber-800 border-amber-200');
+      %>
+        <tr class="hover:bg-surface-rail">
+          <td class="py-2.5 px-4 font-semibold text-[#0052CC] tabular-nums whitespace-nowrap">
+            <a href="/admin/bookings/<%= b._id %>" class="hover:underline">#<%= b.bookingCode %></a>
+            <p class="text-[10.5px] font-normal text-ink-muted"><%= h.formatDate(b.bookingDate || b.createdAt) %></p>
+          </td>
+          <td class="py-2.5 px-4">
+            <p class="font-medium text-ink"><%= b.contactInfo?.name || 'Khách hàng' %></p>
+            <p class="text-[11px] text-ink-muted"><%= b.contactInfo?.email || '—' %></p>
+          </td>
+          <td class="max-w-[260px] py-2.5 px-4">
+            <p class="truncate font-medium text-ink-secondary"><%= b.tourSnapshot?.name || 'Tour HV Travel' %></p>
+            <p class="text-[11px] text-ink-muted tabular-nums">KH: <%= h.formatDate(b.tourSnapshot?.startDate) %></p>
+          </td>
+          <td class="py-2.5 px-4 text-center tabular-nums"><%= h.toNumber(b.participantsCount, 1) %></td>
+          <td class="py-2.5 px-4 text-right font-semibold text-ink tabular-nums whitespace-nowrap"><%= h.formatVnd(b.totalAmount) %></td>
+          <td class="py-2.5 px-4 whitespace-nowrap text-ink-secondary"><%= h.paymentStatusVi(b.paymentStatus) %></td>
+          <td class="py-2.5 px-4 whitespace-nowrap">
+            <span class="inline-block rounded border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap <%= stCls %>"><%= h.bookingStatusVi(b.status) %></span>
+          </td>
+          <td class="py-2.5 px-4 text-right whitespace-nowrap">
+            <a href="/admin/bookings/<%= b._id %>" class="rounded border border-hairline bg-white px-2.5 py-1 text-[11.5px] font-medium text-[#0052CC] hover:border-[#0052CC]">Xử lý</a>
+          </td>
+        </tr>
+      <% }) %>
+    </tbody>
+  </table>
+</div>
+
+<% if (totalPages > 1) { %>
+  <div class="mt-4 flex items-center justify-between text-[12px] text-ink-muted">
+    <span>Trang <strong class="text-ink tabular-nums"><%= page %></strong> / <strong class="text-ink tabular-nums"><%= totalPages %></strong></span>
+    <div class="flex items-center gap-1.5">
+      <% if (page > 1) { %>
+        <a href="/admin/bookings?page=<%= page - 1 %>&search=<%= encodeURIComponent(search) %>&status=<%= encodeURIComponent(status) %>" class="rounded border border-hairline bg-white px-3 py-1 font-medium text-ink hover:border-[#0052CC]">Trước</a>
+      <% } %>
+      <% if (page < totalPages) { %>
+        <a href="/admin/bookings?page=<%= page + 1 %>&search=<%= encodeURIComponent(search) %>&status=<%= encodeURIComponent(status) %>" class="rounded border border-hairline bg-white px-3 py-1 font-medium text-ink hover:border-[#0052CC]">Tiếp theo</a>
+      <% } %>
+    </div>
+  </div>
+<% } %>
+
+<%- include('../partials/admin-footer') %>

@@ -1,0 +1,58 @@
+<%- include('../partials/public-header') %>
+
+<section class="border-b border-line bg-[#0A2540] py-10 text-white">
+  <div class="mx-auto max-w-[1200px] px-4 sm:px-6">
+    <p class="text-[12px] font-semibold uppercase tracking-wider text-sky-400"><%= t('Tạp chí & Kinh nghiệm', 'Editorial & Travel Guides') %></p>
+    <h1 class="mt-1.5 text-[28px] font-extrabold tracking-tight sm:text-[32px]"><%= t('Cẩm nang du lịch Việt Nam', 'Vietnam Travel Inspiration') %></h1>
+    <p class="mt-2 max-w-2xl text-[14px] text-slate-300"><%= t('Gợi ý lịch trình, thời điểm đẹp nhất, ẩm thực địa phương và kinh nghiệm tối ưu chi phí cho chuyến đi của bạn.', 'Curated itineraries, seasonal tips, local dining guides, and practical trip planning advice.') %></p>
+  </div>
+</section>
+
+<section class="bg-canvas py-8">
+  <div class="mx-auto max-w-[1200px] px-4 sm:px-6">
+    <% if (categories && categories.length > 0) { %>
+      <div class="mb-6 flex flex-wrap items-center gap-2">
+        <a href="/inspiration" class="rounded-md border px-3 py-1.5 text-[13px] font-semibold transition-colors <%= !selectedCategory ? 'border-brand bg-brand text-white' : 'border-line bg-white text-ink-secondary hover:border-brand hover:text-brand' %>">
+          <%= t('Tất cả chủ đề', 'All Topics') %>
+        </a>
+        <% categories.forEach((cat) => { %>
+          <a href="/inspiration?category=<%= encodeURIComponent(cat) %>" class="rounded-md border px-3 py-1.5 text-[13px] font-semibold transition-colors <%= selectedCategory === cat ? 'border-brand bg-brand text-white' : 'border-line bg-white text-ink-secondary hover:border-brand hover:text-brand' %>">
+            <%= cat %>
+          </a>
+        <% }) %>
+      </div>
+    <% } %>
+
+    <% if (!articles || articles.length === 0) { %>
+      <div class="rounded-lg border border-line bg-white p-12 text-center">
+        <p class="text-[15px] font-semibold text-ink-primary"><%= t('Chưa có bài viết trong chuyên mục này.', 'No articles available in this category.') %></p>
+      </div>
+    <% } else { %>
+      <div class="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
+        <% articles.forEach((art, idx) => { %>
+          <article class="group flex flex-col overflow-hidden rounded-lg border border-line bg-white shadow-card transition hover:shadow-card-hover">
+            <a href="/inspiration/<%= art.slug || art._id %>" class="block aspect-[16/10] overflow-hidden bg-slate-100">
+              <img src="<%= h.safeImageUrl(art.heroImageUrl || art.coverImage || art.imageUrl, idx + 2) %>" alt="<%= art.title %>" loading="lazy" class="h-full w-full object-cover transition duration-300 group-hover:scale-105" />
+            </a>
+            <div class="flex flex-1 flex-col p-5">
+              <div class="flex items-center gap-2 text-[12px] text-ink-muted">
+                <span class="rounded bg-brand-tint px-2 py-0.5 font-semibold text-brand"><%= art.category || t('Cẩm nang', 'Guide') %></span>
+                <span class="tabular-nums"><%= h.formatDate(art.publishedAt || art.createdAt) %></span>
+              </div>
+              <h2 class="mt-2.5 text-[16px] font-bold leading-snug text-ink-primary group-hover:text-brand">
+                <a href="/inspiration/<%= art.slug || art._id %>"><%= art.title %></a>
+              </h2>
+              <p class="mt-2 flex-1 text-[13px] leading-relaxed text-ink-secondary"><%= h.stripHtml(art.summary || art.excerpt || art.content || '', 130) %></p>
+              <a href="/inspiration/<%= art.slug || art._id %>" class="mt-4 inline-flex items-center gap-1 text-[13px] font-semibold text-brand hover:underline">
+                <span><%= t('Đọc chi tiết', 'Read Article') %></span>
+                <svg class="size-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8.25 4.5l7.5 7.5-7.5 7.5"/></svg>
+              </a>
+            </div>
+          </article>
+        <% }) %>
+      </div>
+    <% } %>
+  </div>
+</section>
+
+<%- include('../partials/public-footer') %>

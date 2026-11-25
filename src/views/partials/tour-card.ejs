@@ -1,0 +1,65 @@
+<%
+  const cover = h.getTourCover(tour, typeof index !== 'undefined' ? index : 0);
+  const price = h.getTourStartingPrice(tour);
+  const discount = h.getTourDiscount(tour);
+  const hasDiscount = discount > 0 && discount < 100 && price > 0;
+  const originalPrice = hasDiscount ? Math.round(price / (1 - discount / 100)) : 0;
+  const remaining = h.getTourRemainingSpots(tour);
+  const isSoldOut = String(tour.status || '').toLowerCase() === 'soldout';
+  const detailUrl = '/tours/' + encodeURIComponent(tour.slug || String(tour._id));
+  const bookingUrl = '/booking/create/' + encodeURIComponent(String(tour._id));
+  const rating = h.toNumber(tour.rating, 4.8);
+  const reviewCount = h.toNumber(tour.reviewCount, 0);
+  const ratingLabel = rating >= 4.5 ? t('Xuất sắc', 'Excellent') : t('Rất tốt', 'Very good');
+  const city = tour.destination?.city || 'Việt Nam';
+  const duration = h.getTourDurationText(tour);
+  const badgeText = isSoldOut ? t('Hết chỗ', 'Sold out') : (tour.cancellationPolicy?.isFreeCancellation ? t('Hủy miễn phí', 'Free cancel') : t('Xác nhận tức thì', 'Instant'));
+%>
+<article class="group flex h-full flex-col overflow-hidden rounded-xl border border-line bg-white shadow-card transition-all hover:border-slate-300 hover:shadow-card-hover">
+  <div class="hv-skeleton relative aspect-[4/3] overflow-hidden">
+    <a href="<%= detailUrl %>" class="block h-full w-full">
+      <img src="<%= cover %>" alt="<%= tour.name %>" loading="lazy" class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]" />
+    </a>
+    <span class="pointer-events-none absolute left-2.5 top-2.5 rounded px-2 py-0.5 text-[11px] font-semibold text-white <%= isSoldOut ? 'bg-slate-700/90' : 'bg-[#0A2540]/85' %>"><%= badgeText %></span>
+  </div>
+
+  <div class="flex flex-1 flex-col p-4">
+    <p class="truncate text-[12px] text-ink-muted"><%= city %> · <%= duration %></p>
+    <a href="<%= detailUrl %>" class="mt-1 block">
+      <h3 class="line-clamp-2 min-h-[40px] text-[14.5px] font-semibold leading-[1.4] text-ink-primary transition-colors group-hover:text-brand"><%= tour.name %></h3>
+    </a>
+
+    <div class="mt-2 flex items-center gap-1.5 text-[12px]">
+      <span class="rounded bg-brand px-1.5 py-0.5 font-bold text-white tabular-nums"><%= rating.toFixed(1) %></span>
+      <span class="font-semibold text-brand"><%= ratingLabel %></span>
+      <% if (reviewCount > 0) { %>
+        <span class="text-ink-muted tabular-nums">(<%= reviewCount %> <%= t('đánh giá', 'reviews') %>)</span>
+      <% } %>
+    </div>
+
+    <p class="mt-2 truncate text-[12px] font-medium text-emerald-700">
+      <%= tour.cancellationPolicy?.summary || t('Bảo hiểm du lịch trọn gói theo đoàn', 'Full travel insurance included') %>
+    </p>
+
+    <div class="mt-auto flex items-end justify-between gap-2 border-t border-line/70 pt-3">
+      <div class="min-w-0 flex-1">
+        <% if (hasDiscount && originalPrice > price) { %>
+          <div class="flex flex-wrap items-center gap-1">
+            <span class="text-[11.5px] text-ink-subtle line-through tabular-nums"><%= h.formatVnd(originalPrice) %></span>
+            <span class="rounded bg-cta-light px-1.5 py-0.5 text-[10.5px] font-bold text-cta tabular-nums">-<%= Math.round(discount) %>%</span>
+          </div>
+        <% } else { %>
+          <span class="block text-[11px] text-ink-muted"><%= t('Giá từ / khách', 'From / guest') %></span>
+        <% } %>
+        <p class="mt-0.5 truncate text-[16.5px] font-bold leading-tight text-cta tabular-nums"><%= h.formatVnd(price) %></p>
+        <% if (hasDiscount && originalPrice > price) { %>
+          <span class="block text-[10.5px] text-ink-muted"><%= t('Giá / 1 khách', 'Per guest') %></span>
+        <% } %>
+      </div>
+
+      <a href="<%= isSoldOut ? detailUrl : bookingUrl %>" class="shrink-0 whitespace-nowrap rounded-lg border border-brand/25 bg-brand-tint px-2.5 py-1.5 text-[12px] font-semibold text-brand transition-colors hover:bg-brand hover:text-white">
+        <%= isSoldOut ? t('Xem chi tiết', 'View details') : t('Chọn lịch', 'Book now') %>
+      </a>
+    </div>
+  </div>
+</article>

@@ -1,0 +1,201 @@
+<%- include('../partials/admin-header') %>
+
+<div class="mb-5 flex flex-wrap items-center justify-between gap-3">
+  <div>
+    <h1 class="text-[19px] font-bold tracking-tight text-ink">Bảng điều khiển tổng quan</h1>
+    <p class="mt-0.5 text-[12px] text-ink-muted">Số liệu thời gian thực đồng bộ trực tiếp từ cơ sở dữ liệu MongoDB Atlas (HV-Travel).</p>
+  </div>
+  <div class="flex items-center gap-2">
+    <a href="/admin/bookings" class="rounded border border-hairline bg-white px-3 py-1.5 text-[12px] font-medium text-ink-secondary hover:bg-surface-rail hover:text-ink">Quản lý đơn hàng</a>
+    <a href="/admin/tours/create" class="rounded bg-[#0052CC] px-3 py-1.5 text-[12px] font-semibold text-white hover:bg-[#0747A6]">Tạo tour mới</a>
+  </div>
+</div>
+
+<!-- Unified 4-Column Hairline KPI Strip -->
+<section class="grid grid-cols-1 divide-y divide-hairline rounded border border-hairline bg-white sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x">
+  <div class="p-4">
+    <p class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">Doanh thu ghi nhận</p>
+    <p class="mt-1.5 text-[22px] font-bold tracking-tight text-ink tabular-nums"><%= h.formatVnd(totalRevenue) %></p>
+    <p class="mt-1 text-[11px] text-emerald-700">Đơn đã thanh toán & xác nhận</p>
+  </div>
+  <div class="p-4">
+    <p class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">Tổng đơn đặt tour</p>
+    <p class="mt-1.5 text-[22px] font-bold tracking-tight text-ink tabular-nums"><%= new Intl.NumberFormat('vi-VN').format(totalBookings) %></p>
+    <p class="mt-1 text-[11px] text-ink-muted tabular-nums"><%= new Intl.NumberFormat('vi-VN').format(totalTickets) %> lượt hành khách</p>
+  </div>
+  <div class="p-4">
+    <p class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">Khách hàng hệ thống</p>
+    <p class="mt-1.5 text-[22px] font-bold tracking-tight text-ink tabular-nums"><%= new Intl.NumberFormat('vi-VN').format(totalCustomers) %></p>
+    <p class="mt-1 text-[11px] text-ink-muted">Tài khoản đồng bộ đa nền tảng</p>
+  </div>
+  <div class="p-4">
+    <p class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">Sản phẩm đang mở bán</p>
+    <p class="mt-1.5 text-[22px] font-bold tracking-tight text-ink tabular-nums"><%= totalTours %></p>
+    <p class="mt-1 text-[11px] text-ink-muted">Lịch trình nội địa toàn quốc</p>
+  </div>
+</section>
+
+<!-- Revenue Chart + Popular Tours -->
+<section class="mt-5 grid grid-cols-1 gap-5 xl:grid-cols-12">
+  <div class="rounded border border-hairline bg-white p-4 xl:col-span-8">
+    <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <h2 class="text-[14px] font-semibold text-ink">Biểu đồ doanh thu bán tour</h2>
+        <p class="text-[11.5px] text-ink-muted">Tổng hợp từ các đơn đã thanh toán & hoàn tất theo chu kỳ.</p>
+      </div>
+      <div class="inline-flex rounded border border-hairline bg-surface-rail p-0.5 text-[11.5px] font-medium" id="chart-range-tabs">
+        <button type="button" data-range="week" class="range-btn rounded px-2.5 py-1 text-ink-secondary hover:text-ink">7 ngày</button>
+        <button type="button" data-range="month" class="range-btn rounded px-2.5 py-1 text-ink-secondary hover:text-ink">Tháng</button>
+        <button type="button" data-range="year" class="range-btn rounded bg-white px-2.5 py-1 font-semibold text-[#0052CC]">Năm</button>
+      </div>
+    </div>
+    <div class="relative h-[270px] w-full">
+      <canvas id="revenueChart"></canvas>
+    </div>
+  </div>
+
+  <div class="rounded border border-hairline bg-white xl:col-span-4">
+    <div class="flex items-center justify-between border-b border-hairline px-4 py-3">
+      <h2 class="text-[14px] font-semibold text-ink">Tour đang khai thác</h2>
+      <a href="/admin/tours" class="text-[12px] font-medium text-[#0052CC] hover:underline">Xem tất cả</a>
+    </div>
+    <div class="divide-y divide-hairline">
+      <% popularTours.forEach((tour) => { %>
+        <div class="flex items-center justify-between gap-3 px-4 py-2.5 hover:bg-surface-rail">
+          <div class="min-w-0">
+            <a href="/admin/tours/<%= tour._id %>/edit" class="block truncate text-[12.5px] font-semibold text-ink hover:text-[#0052CC]"><%= tour.name %></a>
+            <p class="text-[11px] text-ink-muted"><%= tour.destination?.city || 'Việt Nam' %> • <%= h.getTourDurationText(tour) %></p>
+          </div>
+          <div class="shrink-0 text-right">
+            <p class="text-[12.5px] font-semibold text-ink tabular-nums"><%= h.formatVnd(h.getTourStartingPrice(tour)) %></p>
+            <span class="inline-block rounded bg-emerald-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-emerald-700 whitespace-nowrap"><%= h.tourStatusVi(tour.status) %></span>
+          </div>
+        </div>
+      <% }) %>
+    </div>
+  </div>
+</section>
+
+<!-- Recent Bookings Dense Table -->
+<section class="mt-5 rounded border border-hairline bg-white">
+  <div class="flex items-center justify-between border-b border-hairline px-4 py-3">
+    <h2 class="text-[14px] font-semibold text-ink">Đơn đặt chỗ gần đây</h2>
+    <a href="/admin/bookings" class="text-[12px] font-medium text-[#0052CC] hover:underline">Xem toàn bộ danh sách</a>
+  </div>
+  <div class="overflow-x-auto">
+    <table class="w-full border-collapse text-left text-[12.5px]">
+      <thead>
+        <tr class="border-b border-hairline bg-surface-rail text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+          <th class="py-2.5 px-4">Mã đơn</th>
+          <th class="py-2.5 px-4">Khách hàng</th>
+          <th class="py-2.5 px-4">Tour</th>
+          <th class="py-2.5 px-4 text-center">Khách</th>
+          <th class="py-2.5 px-4 text-right">Tổng tiền</th>
+          <th class="py-2.5 px-4">Thanh toán</th>
+          <th class="py-2.5 px-4">Trạng thái</th>
+          <th class="py-2.5 px-4 text-right">Thao tác</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-hairline">
+        <% recentBookings.forEach((b) => {
+          const st = String(b.status || '').toLowerCase();
+          const stCls = st === 'completed' || st === 'paid' || st === 'confirmed'
+            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+            : (st === 'cancelled' || st === 'refunded' ? 'bg-red-50 text-red-700 border-red-200' : 'bg-amber-50 text-amber-800 border-amber-200');
+        %>
+          <tr class="hover:bg-surface-rail">
+            <td class="py-2.5 px-4 font-semibold text-[#0052CC] tabular-nums whitespace-nowrap">
+              <a href="/admin/bookings/<%= b._id %>" class="hover:underline">#<%= b.bookingCode %></a>
+            </td>
+            <td class="py-2.5 px-4">
+              <p class="font-medium text-ink"><%= b.contactInfo?.name || 'Khách hàng' %></p>
+              <p class="text-[11px] text-ink-muted"><%= b.contactInfo?.email || '—' %></p>
+            </td>
+            <td class="max-w-[260px] truncate py-2.5 px-4 text-ink-secondary"><%= b.tourSnapshot?.name || 'Tour HV Travel' %></td>
+            <td class="py-2.5 px-4 text-center tabular-nums"><%= h.toNumber(b.participantsCount, 1) %></td>
+            <td class="py-2.5 px-4 text-right font-semibold text-ink tabular-nums whitespace-nowrap"><%= h.formatVnd(b.totalAmount) %></td>
+            <td class="py-2.5 px-4 whitespace-nowrap text-ink-secondary"><%= h.paymentStatusVi(b.paymentStatus) %></td>
+            <td class="py-2.5 px-4 whitespace-nowrap">
+              <span class="inline-block rounded border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap <%= stCls %>"><%= h.bookingStatusVi(b.status) %></span>
+            </td>
+            <td class="py-2.5 px-4 text-right whitespace-nowrap">
+              <a href="/admin/bookings/<%= b._id %>" class="rounded border border-hairline bg-white px-2.5 py-1 text-[11.5px] font-medium text-ink-secondary hover:border-[#0052CC] hover:text-[#0052CC]">Chi tiết</a>
+            </td>
+          </tr>
+        <% }) %>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script>
+  (function () {
+    let chartInstance = null;
+    const ctx = document.getElementById('revenueChart');
+    if (!ctx || typeof Chart === 'undefined') return;
+
+    async function loadRevenue(range) {
+      try {
+        const res = await fetch('/api/dashboard/revenue?range=' + encodeURIComponent(range));
+        if (!res.ok) return;
+        const payload = await res.json();
+        if (chartInstance) chartInstance.destroy();
+        chartInstance = new Chart(ctx, {
+          type: 'bar',
+          data: {
+            labels: payload.labels || [],
+            datasets: [{
+              label: 'Doanh thu (VND)',
+              data: payload.values || [],
+              backgroundColor: '#0052CC',
+              borderRadius: 3,
+              maxBarThickness: 32
+            }]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+              legend: { display: false },
+              tooltip: {
+                callbacks: {
+                  label: (item) => new Intl.NumberFormat('vi-VN').format(item.raw || 0) + ' ₫'
+                }
+              }
+            },
+            scales: {
+              x: { grid: { display: false }, ticks: { color: '#697386', font: { size: 11 } } },
+              y: {
+                grid: { color: '#EEF1F6' },
+                ticks: {
+                  color: '#697386',
+                  font: { size: 11 },
+                  callback: (v) => v >= 1000000 ? (v / 1000000).toFixed(0) + 'tr' : v
+                }
+              }
+            }
+          }
+        });
+      } catch (e) {
+        console.error('Chart error', e);
+      }
+    }
+
+    document.querySelectorAll('#chart-range-tabs .range-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#chart-range-tabs .range-btn').forEach((b) => {
+          b.classList.remove('bg-white', 'font-semibold', 'text-[#0052CC]');
+          b.classList.add('text-ink-secondary');
+        });
+        btn.classList.add('bg-white', 'font-semibold', 'text-[#0052CC]');
+        btn.classList.remove('text-ink-secondary');
+        loadRevenue(btn.getAttribute('data-range'));
+      });
+    });
+
+    loadRevenue('year');
+  })();
+</script>
+
+<%- include('../partials/admin-footer') %>

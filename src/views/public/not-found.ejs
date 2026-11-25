@@ -1,0 +1,17 @@
+<%- include('../partials/public-header') %>
+
+<section class="bg-canvas py-20">
+  <div class="mx-auto max-w-[560px] px-4 text-center">
+    <div class="rounded-lg border border-line bg-white p-10 shadow-card">
+      <p class="text-[12px] font-bold uppercase tracking-widest text-brand">404</p>
+      <h1 class="mt-2 text-[22px] font-extrabold text-ink-primary"><%= title || t('Không tìm thấy nội dung', 'Page Not Found') %></h1>
+      <p class="mt-2 text-[14px] text-ink-secondary"><%= t('Trang bạn yêu cầu không tồn tại, đã được di chuyển hoặc bạn không có quyền truy cập tài nguyên này.', 'The page you requested does not exist, has moved, or requires authorization.') %></p>
+      <div class="mt-6 flex items-center justify-center gap-3">
+        <a href="/" class="rounded-md bg-brand px-4 py-2 text-[13px] font-semibold text-white hover:bg-brand-hover transition-colors"><%= t('Về trang chủ', 'Back to Home') %></a>
+        <a href="/tours" class="rounded-md border border-line bg-white px-4 py-2 text-[13px] font-semibold text-ink-primary hover:border-brand hover:text-brand transition-colors"><%= t('Xem danh sách tour', 'Browse Tours') %></a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<%- include('../partials/public-footer') %>
