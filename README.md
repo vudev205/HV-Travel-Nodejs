@@ -1,50 +1,254 @@
-# HV Travel — Node.js Enterprise Web Platform (Express + EJS + MongoDB Atlas)
+# HV-Travel Node.js — Enterprise Travel & E-Ticketing Platform
 
-Phiên bản **Node.js Full-Stack** tương đương hệ thống **HV Travel ASP.NET Core**, phục vụ đồ án môn **Ngôn ngữ kịch bản**, sử dụng chung cơ sở dữ liệu **MongoDB Atlas (`HV-Travel`)** và tối ưu triển khai **Vercel Serverless**.
+> **Nền tảng đặt tour du lịch, xuất vé điện tử (E-Ticket), hóa đơn VAT và cổng điều hành doanh nghiệp (Backoffice)** xây dựng bằng **Node.js, Express, EJS SSR, Tailwind CSS & MongoDB Atlas**, dùng chung cơ sở dữ liệu thời gian thực với hệ thống **HV-Travel ASP.NET Core** và tối ưu triển khai trên **Vercel Serverless**.
 
-## Kiến trúc & Công nghệ
+[![Node.js](https://img.shields.io/badge/Node.js-20%2B-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
+[![Express](https://img.shields.io/badge/Express-4.x-000000?logo=express&logoColor=white)](https://expressjs.com/)
+[![MongoDB Atlas](https://img.shields.io/badge/MongoDB-Atlas%20(HV--Travel)-47A248?logo=mongodb&logoColor=white)](https://www.mongodb.com/atlas)
+[![OWASP Top 10](https://img.shields.io/badge/Security-OWASP%20Top%2010-0052CC)](https://owasp.org/www-project-top-ten/)
+[![Deploy with Vercel](https://img.shields.io/badge/Vercel-Serverless%20Ready-000000?logo=vercel&logoColor=white)](https://vercel.com/)
 
-- **Runtime & Framework:** Node.js 20+, Express 4, EJS Server-Side Rendering (SSR), Tailwind CSS, Chart.js.
-- **Database:** MongoDB Atlas (`mongodb` Official Driver v6) kết nối chung database `HV-Travel` với hệ thống ASP.NET Core (`Tours`, `Bookings`, `Customers`, `Users`, `Payments`, `Promotions`, `Reviews`, `TravelArticles`, `ContactMessages`, `AuditLogs`).
-- **Bảo mật OWASP Top 10:**
-  - `helmet` với Content-Security-Policy (CSP) & HTTP security headers.
-  - Double-Submit Signed HMAC CSRF (`hv_csrf`) trên toàn bộ POST form.
-  - Stateless `HttpOnly` JWT session (`hv_node_admin`, `hv_node_customer`) tương thích hash BCrypt hiện có trong `Users` & `Customers`.
-  - Anti-IDOR HMAC booking proof cookie bảo vệ thanh toán, vé điện tử và hóa đơn VAT.
-  - Tính giá tour & kiểm tra mã giảm giá hoàn toàn phía máy chủ (Server-Side Authoritative Pricing).
-  - Lọc HTML đầu ra bằng `sanitize-html` chống XSS và ghi nhận `AuditLogs`.
-  - Giới hạn tốc độ yêu cầu (`express-rate-limit`) và khóa tạm tài khoản quản trị khi đăng nhập sai 5 lần.
+---
 
-## Phân hệ chức năng
+## Mục lục
 
-1. **Cổng khách hàng (Public Storefront):** Trang chủ, Danh sách & lọc tour đa điều kiện, Chi tiết tour, Điểm đến theo vùng miền, Mã ưu đãi, Cẩm nang du lịch, Tra cứu đặt chỗ công khai, Đặt tour trực tuyến → Thanh toán → Vé điện tử (E-Ticket) & Hóa đơn VAT, Cổng thành viên (`/portal`), Chuyển đổi ngôn ngữ VI/EN.
-2. **Cổng quản trị (Admin Backoffice `/admin`):** Bảng điều khiển KPI + Biểu đồ doanh thu (`Chart.js`), CRUD Sản phẩm Tour, Quản lý & cập nhật trạng thái Đơn đặt chỗ, Khách hàng, Đối soát thanh toán, Khuyến mãi, Kiểm duyệt đánh giá, Trung tâm Bảo mật & Nhật ký kiểm toán.
-3. **JSON REST API:** `/api/health`, `/api/tours`, `/api/tours/:idOrSlug`, `/api/dashboard/revenue`.
+1. [Giới thiệu dự án](#1-giới-thiệu-dự-án)
+2. [Kiến trúc hệ thống](#2-kiến-trúc-hệ-thống)
+3. [Tính năng nổi bật](#3-tính-năng-nổi-bật)
+4. [Bảo mật theo chuẩn OWASP Top 10](#4-bảo-mật-theo-chuẩn-owasp-top-10)
+5. [Cấu trúc thư mục](#5-cấu-trúc-thư-mục)
+6. [Đồng bộ cơ sở dữ liệu MongoDB Atlas](#6-đồng-bộ-cơ-sở-dữ-liệu-mongodb-atlas)
+7. [Danh mục tuyến đường & REST API](#7-danh-mục-tuyến-đường--rest-api)
+8. [Hướng dẫn cài đặt & chạy cục bộ](#8-hướng-dẫn-cài-đặt--chạy-cục-bộ)
+9. [Hướng dẫn triển khai lên Vercel](#9-hướng-dẫn-triển-khai-lên-vercel)
+10. [Kiểm thử tự động](#10-kiểm-thử-tự-động)
 
-## Chạy cục bộ (Local Development)
+---
+
+## 1. Giới thiệu dự án
+
+**HV-Travel Node.js** là phiên bản viết lại toàn diện (Full-Stack SSR + REST API) bằng **JavaScript / Node.js** cho đồ án môn **Ngôn ngữ kịch bản**, đáp ứng đầy đủ nghiệp vụ tương đương hệ thống lữ hành doanh nghiệp **ASP.NET Core HV-Travel**:
+
+- **Khả năng tương thích dữ liệu 100%:** Kết nối thẳng vào cơ sở dữ liệu **MongoDB Atlas (`HV-Travel`)** hiện có mà không phá vỡ cấu trúc tài liệu, tự động chuyển đổi `Decimal128`, tương thích trực tiếp mã băm mật khẩu `BCrypt` từ hệ thống ASP.NET Core.
+- **Thiết kế chuẩn doanh nghiệp OTA & Backoffice:**
+  - Cổng khách hàng lấy cảm hứng từ hệ sinh thái OTA chuyên nghiệp (Traveloka / Vietravel), bố cục sạch, hỗ trợ chuyển đổi ngôn ngữ **Tiếng Việt / English** tức thì.
+  - Cổng quản trị `/admin` thiết kế phẳng theo chuẩn **Stripe / Booking Partner Extranet** (sidebar sáng `#F8F9FB`, đường viền hairline `#E3E8EE`, nội dung căn trái tối ưu không gian bảng dữ liệu lớn).
+- **Sẵn sàng cho Cloud Serverless:** Kết nối MongoDB Atlas được cache trên `global` cho môi trường serverless, phiên đăng nhập và CSRF hoàn toàn **stateless** (không phụ thuộc RAM server) giúp vận hành mượt mà trên **Vercel Functions**.
+
+---
+
+## 2. Kiến trúc hệ thống
+
+```mermaid
+flowchart LR
+    Client["Trình duyệt Khách / Quản trị"] -->|"HTTPS + Cookie (HttpOnly JWT / CSRF / Lang)"| Vercel["Vercel Serverless / Express App"]
+    subgraph App["HV-Travel Node.js (src/app.js)"]
+        Sec["Security Layer\nHelmet CSP · Double-Submit CSRF · Rate Limit"]
+        Auth["Auth Middleware\nStateless JWT (Admin & Customer)"]
+        Routes["Express Routers\nPublic · Booking · Customer · Admin · REST API"]
+        Views["EJS Server-Side Views\n24 Public Views + 12 Admin Views"]
+        Sec --> Auth --> Routes --> Views
+    end
+    Vercel --> Sec
+    Routes <-->|"MongoDB Official Driver v6\n(Serverless Connection Pool)"| Atlas[("MongoDB Atlas\nDatabase: HV-Travel\n(Dùng chung ASP.NET Core)")]
+```
+
+---
+
+## 3. Tính năng nổi bật
+
+### Cổng khách hàng (Public Storefront & Customer Portal)
+- **Trang chủ & Tìm kiếm tour:** Thanh tìm kiếm nhanh theo điểm đến/vùng miền, khu vực tour nổi bật, mã khuyến mãi và cẩm nang du lịch.
+- **Danh mục & Bộ lọc đa điều kiện (`/tours`):** Lọc theo từ khóa, vùng miền, khoảng giá, chính sách hủy miễn phí, sắp xếp theo giá/đánh giá và phân trang.
+- **Chi tiết tour (`/tours/:idOrSlug`):** Thư viện ảnh an toàn có dự phòng tự động, lịch trình chi tiết từng ngày, hạng mục bao gồm/không bao gồm, chính sách hủy, đánh giá đã kiểm duyệt và giá khởi hành.
+- **Luồng đặt tour khép kín (`/booking/*`):**
+  1. Tính tạm tính trực tiếp trên giao diện, nhưng **máy chủ tính lại toàn bộ đơn giá và xác thực mã giảm giá (`Promotions`)**.
+  2. Chọn phương thức thanh toán (**VNPAY-QR**, **MoMo**, **Thẻ quốc tế Visa/Mastercard/JCB**, **Chuyển khoản ngân hàng**).
+  3. Tự động ghi nhận giao dịch vào `Payments`, cập nhật trạng thái `Bookings` và xuất **Vé điện tử (E-Ticket)** cùng **Hóa đơn VAT 8%** chuẩn in PDF.
+- **Tra cứu đặt chỗ công khai (`/lookup`):** Xác thực bằng cặp **Mã đơn hàng + Email/Số điện thoại**, cấp cookie ký số HMAC tạm thời để xem vé và hóa đơn an toàn.
+- **Cổng thành viên (`/portal`):** Đăng ký/đăng nhập, quản lý hồ sơ, xem lịch sử đơn đặt chỗ, gửi yêu cầu hủy tour và viết đánh giá xác thực từ đơn hàng đã mua.
+- **Đa ngôn ngữ VI / EN (`/lang/:code`):** Lưu lựa chọn qua cookie `hv_lang`.
+
+### Cổng quản trị doanh nghiệp (`/admin`)
+- **Bảng điều khiển tổng quan (`/admin`):** Dải chỉ số KPI doanh thu/đơn hàng/khách hàng/sản phẩm đồng bộ thời gian thực, **biểu đồ doanh thu tương tác `Chart.js`** (lọc 7 ngày / Tháng / Năm) và bảng đơn đặt gần nhất.
+- **Quản lý sản phẩm tour (`/admin/tours`):** Tìm kiếm, lọc trạng thái, thêm mới, chỉnh sửa và xóa mềm (`status: Deleted`).
+- **Quản lý đơn đặt tour (`/admin/bookings`):** Thống kê theo trạng thái, tìm kiếm, phân trang, xem chi tiết lịch sử thay đổi và cập nhật trạng thái điều hành (`Pending`, `Confirmed`, `Paid`, `Completed`, `Cancelled`, `Refunded`).
+- **Khách hàng, Thanh toán & Khuyến mãi:** Danh bạ khách hàng (đã lược bỏ trường mật khẩu ở tầng query), đối soát giao dịch cổng thanh toán và quản lý mã giảm giá.
+- **Kiểm duyệt đánh giá (`/admin/reviews`):** Phê duyệt hoặc từ chối nhận xét khách hàng ngay trên bảng quản trị.
+- **Trung tâm Bảo mật & Nhật ký kiểm toán (`/admin/security`):** Giám sát nhật ký `AuditLogs` cho các hành động đăng nhập, tạo/cập nhật đơn hàng, chỉnh sửa tour và kiểm duyệt.
+
+---
+
+## 4. Bảo mật theo chuẩn OWASP Top 10
+
+| Hạng mục OWASP | Biện pháp triển khai thực tế trong dự án | Tệp nguồn |
+|---|---|---|
+| **A01 — Broken Access Control** | Phân tách phiên `hv_node_admin` và `hv_node_customer`, kiểm tra RBAC (`Admin`/`Manager`/`Staff`), chống **IDOR** trên thanh toán/vé/hóa đơn bằng chữ ký **HMAC-SHA256** (`hv_bk_<id>`), chặn đánh giá giả mạo bằng xác minh sở hữu đơn hàng phía server. | [src/middlewares/auth.js](src/middlewares/auth.js), [src/routes/booking.routes.js](src/routes/booking.routes.js) |
+| **A02 — Cryptographic Failures** | Mật khẩu băm **BCrypt** tương thích ASP.NET Core, JWT ký số lưu trong cookie `HttpOnly` + `SameSite=Lax` + `Secure` (production), so sánh chữ ký theo thời gian hằng `crypto.timingSafeEqual`. | [src/middlewares/auth.js](src/middlewares/auth.js), [src/services/dataHelpers.js](src/services/dataHelpers.js) |
+| **A03 — Injection & XSS** | Truy vấn tham số hóa hoàn toàn với MongoDB Driver, escape regex khi tìm kiếm, tự động escape đầu ra EJS và lọc nội dung HTML giàu định dạng qua `sanitize-html` allowlist. | [src/services/dataHelpers.js](src/services/dataHelpers.js) |
+| **A04 — Insecure Design** | Tính toán giá tour, khấu trừ mã ưu đãi và giới hạn số lượng hành khách **100% ở phía máy chủ** (không tin cậy tổng tiền gửi từ trình duyệt). | [src/routes/booking.routes.js](src/routes/booking.routes.js) |
+| **A05 — Security Misconfiguration** | Thiết lập **Helmet** với **Content-Security-Policy (CSP)**, `X-Content-Type-Options: nosniff`, `frame-ancestors 'self'`, ẩn stack trace chi tiết ở môi trường production. | [src/middlewares/security.js](src/middlewares/security.js), [src/app.js](src/app.js) |
+| **A07 — Auth Failures & CSRF** | Bảo vệ **Double-Submit Signed HMAC CSRF** (`hv_csrf`) cho mọi yêu cầu ghi dữ liệu, giới hạn tần suất (`express-rate-limit`), khóa tài khoản quản trị 15 phút sau 5 lần đăng nhập sai, chặn Open Redirect bằng `isSafeLocalUrl()`. | [src/middlewares/security.js](src/middlewares/security.js), [src/routes/admin.routes.js](src/routes/admin.routes.js) |
+| **A09 — Logging & Monitoring** | Ghi nhật ký kiểm toán tập trung vào collection `AuditLogs` (đăng nhập thành công/thất bại, tạo đơn, thanh toán, CRUD tour, kiểm duyệt đánh giá). | [src/middlewares/security.js](src/middlewares/security.js) |
+
+---
+
+## 5. Cấu trúc thư mục
+
+```text
+HV-Travel-Nodejs/
+├── api/
+│   └── index.js                # Entrypoint cho Vercel Serverless Function
+├── src/
+│   ├── app.js                  # Cấu hình Express, Helmet, CSRF, Auth, Routes & Error Handler
+│   ├── server.js               # Khởi chạy HTTP server cục bộ (Local Dev)
+│   ├── config/
+│   │   └── db.js               # MongoClient serverless connection pool & ObjectId helper
+│   ├── middlewares/
+│   │   ├── auth.js             # Quản lý phiên JWT HttpOnly (Admin & Customer) + RBAC
+│   │   ├── i18n.js             # Đa ngôn ngữ VI / EN qua cookie hv_lang
+│   │   └── security.js         # Helmet CSP, HMAC CSRF, Rate Limiter, AuditLogs
+│   ├── services/
+│   │   └── dataHelpers.js      # Decimal128, định dạng VND/ngày, sanitize-html, HMAC booking token
+│   ├── routes/
+│   │   ├── public.routes.js    # Trang chủ, tour, điểm đến, khuyến mãi, cẩm nang, tra cứu, liên hệ
+│   │   ├── booking.routes.js   # Tạo đơn, tính giá server, thanh toán, vé điện tử, hóa đơn VAT
+│   │   ├── customer.routes.js  # Đăng nhập/đăng ký khách hàng & cổng thành viên /portal
+│   │   ├── admin.routes.js     # Bảng điều khiển & toàn bộ nghiệp vụ quản trị /admin
+│   │   └── api.routes.js       # JSON REST API (/api/health, /api/tours, /api/dashboard/revenue)
+│   └── views/
+│       ├── partials/           # Header, Footer, Tour Card, Payment Partner SVG Logos
+│       ├── public/             # 20 giao diện khách hàng, đặt tour, E-Ticket, VAT Invoice, Portal
+│       └── admin/              # 10 giao diện quản trị chuẩn doanh nghiệp
+├── tests/
+│   └── app.test.mjs            # Bộ kiểm thử tích hợp & bảo mật OWASP (Node Test Runner)
+├── .env.example                # Mẫu biến môi trường (không chứa thông tin nhạy cảm)
+├── package.json
+└── vercel.json                 # Cấu hình rewrite & includeFiles cho Vercel Serverless
+```
+
+---
+
+## 6. Đồng bộ cơ sở dữ liệu MongoDB Atlas
+
+Hệ thống đọc/ghi trực tiếp trên database **`HV-Travel`** dùng chung với nền tảng ASP.NET Core:
+
+| Collection | Vai trò nghiệp vụ |
+|---|---|
+| `Tours` | Danh mục tour, lịch trình từng ngày, điểm đến, giá theo độ tuổi (`Decimal128`), chỗ trống |
+| `Bookings` | Đơn đặt tour, thông tin hành khách, nhật ký sự kiện (`events`, `historyLog`), giao dịch thanh toán |
+| `Customers` | Tài khoản khách hàng (BCrypt `password` / `passwordHash`), điểm thưởng & phân khúc |
+| `Users` | Tài khoản quản trị (`Admin`, `Manager`, `Staff`), trạng thái khóa đăng nhập sai |
+| `Payments` | Lịch sử giao dịch VNPAY, MoMo, thẻ quốc tế và chuyển khoản ngân hàng |
+| `Promotions` | Chiến dịch khuyến mãi, hạn mức lượt dùng (`usageCount` / `usageLimit`) và đơn tối thiểu |
+| `Reviews` | Đánh giá xác thực từ đơn hàng và trạng thái kiểm duyệt (`Pending` / `Approved` / `Rejected`) |
+| `TravelArticles` | Bài viết cẩm nang du lịch |
+| `ContactMessages` | Yêu cầu tư vấn & báo giá đoàn từ trang Liên hệ |
+| `AuditLogs` | Nhật ký kiểm toán bảo mật đa nền tảng (`ASP.NET` & `NodeJS-Web`) |
+
+---
+
+## 7. Danh mục tuyến đường & REST API
+
+### JSON REST API
+| Method | Endpoint | Quyền truy cập | Mô tả |
+|---|---|---|---|
+| `GET` | `/api/health` | Công khai | Kiểm tra trạng thái server và ping MongoDB Atlas |
+| `GET` | `/api/tours?limit=20` | Công khai | Danh sách tour mở bán kèm giá và ảnh chuẩn hóa |
+| `GET` | `/api/tours/:idOrSlug` | Công khai | Chi tiết đầy đủ một sản phẩm tour |
+| `GET` | `/api/dashboard/revenue?range=week\|month\|year` | Admin JWT | Dữ liệu doanh thu tổng hợp cho biểu đồ `Chart.js` |
+
+### Tuyến đường giao diện chính
+- **Khách hàng:** `/`, `/tours`, `/tours/:idOrSlug`, `/destinations`, `/promotions`, `/inspiration`, `/inspiration/:slug`, `/lookup`, `/about`, `/contact`, `/auth/login`, `/auth/register`, `/portal`
+- **Đặt chỗ & Chứng từ:** `/booking/create/:tourId`, `/booking/payment/:id`, `/booking/success/:id`, `/booking/eticket/:id`, `/booking/invoice/:id`
+- **Quản trị:** `/admin/login`, `/admin`, `/admin/tours`, `/admin/tours/create`, `/admin/tours/:id/edit`, `/admin/bookings`, `/admin/bookings/:id`, `/admin/customers`, `/admin/payments`, `/admin/promotions`, `/admin/reviews`, `/admin/security`
+
+---
+
+## 8. Hướng dẫn cài đặt & chạy cục bộ
+
+### Yêu cầu môi trường
+- **Node.js** `>= 18.0.0` (khuyến nghị Node.js 20+ / 24 LTS)
+- Chuỗi kết nối **MongoDB Atlas** (`MONGODB_URI`) tới database `HV-Travel`
+
+### Các bước thực hiện
 
 ```bash
-cp .env.example .env
-# Điền MONGODB_URI, MONGODB_DB=HV-Travel, JWT_SECRET, CSRF_SECRET vào .env
+# 1. Clone repository
+git clone https://github.com/vudev205/HV-Travel-Nodejs.git
+cd HV-Travel-Nodejs
+
+# 2. Cài đặt thư viện
 npm install
-npm test
+
+# 3. Tạo tệp cấu hình môi trường
+cp .env.example .env
+```
+
+Cập nhật các biến môi trường trong tệp `.env`:
+
+```env
+MONGODB_URI=mongodb+srv://<username>:<password>@<cluster>.mongodb.net/HV-Travel?retryWrites=true&w=majority
+MONGODB_DB=HV-Travel
+JWT_SECRET=<chuoi-ngau-nhien-toi-thieu-32-ky-tu>
+CSRF_SECRET=<chuoi-ngau-nhien-toi-thieu-32-ky-tu>
+PORT=3000
+NODE_ENV=development
+```
+
+Khởi chạy ứng dụng:
+
+```bash
+# Chạy chế độ phát triển (tự động tải lại khi sửa mã nguồn)
+npm run dev
+
+# Hoặc chạy tiêu chuẩn
 npm start
 ```
 
-Mở trình duyệt tại `http://localhost:3000` (trang khách) hoặc `http://localhost:3000/admin` (quản trị).
+Truy cập:
+- Trang khách hàng: `http://localhost:3000`
+- Cổng quản trị: `http://localhost:3000/admin`
+- Kiểm tra kết nối DB: `http://localhost:3000/api/health`
 
-## Triển khai lên Vercel
+---
 
-Dự án đã cấu hình sẵn `vercel.json` và Serverless entry `api/index.js`.
+## 9. Hướng dẫn triển khai lên Vercel
+
+Dự án đã được cấu hình sẵn cho **Vercel Serverless** với [vercel.json](vercel.json) và [api/index.js](api/index.js) (bao gồm `includeFiles: "src/views/**"` để đóng gói đầy đủ template EJS).
+
+### Triển khai trực tiếp từ Vercel Dashboard
+1. Truy cập [vercel.com/new](https://vercel.com/new) và chọn **Import Git Repository** -> chọn repo **`HV-Travel-Nodejs`**.
+2. Giữ nguyên **Framework Preset: Other** và **Root Directory: `./`**.
+3. Mở mục **Environment Variables** và thêm 5 biến sau:
+   - `MONGODB_URI`: Chuỗi kết nối MongoDB Atlas (đảm bảo đã mở Network Access `0.0.0.0/0` trên MongoDB Atlas để Vercel Serverless kết nối được).
+   - `MONGODB_DB`: `HV-Travel`
+   - `JWT_SECRET`: Chuỗi bí mật ngẫu nhiên (64 ký tự hex)
+   - `CSRF_SECRET`: Chuỗi bí mật ngẫu nhiên (64 ký tự hex)
+   - `NODE_ENV`: `production`
+4. Nhấn **Deploy** và kiểm tra endpoint `/api/health` sau khi build hoàn tất.
+
+---
+
+## 10. Kiểm thử tự động
+
+Chạy bộ kiểm thử tích hợp & bảo mật OWASP bằng **Node.js Built-in Test Runner** (không cần thư viện test ngoài):
 
 ```bash
-npx vercel login
-npx vercel --prod
+npm test
 ```
 
-Thiết lập các biến môi trường trên **Vercel Project Settings -> Environment Variables**:
-- `MONGODB_URI`
-- `MONGODB_DB` = `HV-Travel`
-- `JWT_SECRET`
-- `CSRF_SECRET`
-- `NODE_ENV` = `production`
+Phạm vi kiểm thử (`tests/app.test.mjs` — **9/9 test cases**):
+- Kết nối thực tế tới MongoDB Atlas `HV-Travel` qua `/api/health` và `/api/tours`
+- Kiểm tra HTTP security headers (`Content-Security-Policy`, `X-Content-Type-Options`)
+- Render HTTP 200 cho toàn bộ 10 trang công khai và trang chi tiết tour thật từ database
+- Bảo vệ xác thực quản trị (`/admin` chuyển hướng `302`, `/api/dashboard/revenue` trả `401`)
+- Chặn tấn công **IDOR** trên `/booking/eticket/:id` (`403`)
+- Chặn tấn công **CSRF** khi `POST /contact` thiếu token (`403`)
+- Luồng đăng nhập quản trị đầy đủ kèm CSRF và xác minh render HTTP 200 cho toàn bộ 9 trang `/admin/*` + API doanh thu 12 tháng
+
+---
+
+## Giấy phép & Học thuật
+
+Dự án được phát triển phục vụ học phần **Ngôn ngữ kịch bản** (HV-Travel Full-Stack Node.js Edition).
