@@ -8,9 +8,16 @@ const express = require('express');
 const ejs = require('ejs');
 const cookieParser = require('cookie-parser');
 
-const { securityHeaders, noSqlSanitize, csrfProtection } = require('./middlewares/security');
+const {
+  securityHeaders,
+  antiAiScraperGuard,
+  globalDdosLimiter,
+  noSqlSanitize,
+  csrfProtection
+} = require('./middlewares/security');
 const { i18nMiddleware } = require('./middlewares/i18n');
 const { attachAuthUsers } = require('./middlewares/auth');
+const { attachCmsLocals, DEFAULT_SITE_CONFIG, makeCmsSectionAccessor } = require('./services/cmsService');
 const helpers = require('./services/dataHelpers');
 
 const publicRoutes = require('./routes/public.routes');
@@ -34,10 +41,21 @@ app.set('view engine', 'ejs');
 app.set('views', viewsDir);
 
 app.use(securityHeaders());
+app.use(antiAiScraperGuard);
+app.use(globalDdosLimiter);
 app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 app.use(express.json({ limit: '2mb' }));
 app.use(cookieParser());
 app.use(noSqlSanitize);
+
+// Serve robots.txt cleanly on both local Node and Vercel Serverless
+app.get('/robots.txt', (req, res) => {
+  const robotsPath = path.join(__dirname, '..', 'public', 'robots.txt');
+  if (fs.existsSync(robotsPath)) {
+    return res.type('text/plain; charset=utf-8').sendFile(robotsPath);
+  }
+  return res.type('text/plain; charset=utf-8').send('User-agent: GPTBot\nDisallow: /\nUser-agent: CCBot\nDisallow: /\nUser-agent: ClaudeBot\nDisallow: /\nUser-agent: *\nAllow: /\nDisallow: /admin/\nDisallow: /portal/\n');
+});
 
 const publicDir = path.join(__dirname, '..', 'public');
 if (fs.existsSync(publicDir)) {
@@ -46,6 +64,7 @@ if (fs.existsSync(publicDir)) {
 
 app.use(i18nMiddleware);
 app.use(attachAuthUsers);
+app.use(attachCmsLocals);
 app.use(csrfProtection);
 
 // Expose formatting/sanitization helpers to every EJS template
@@ -87,6 +106,8 @@ app.use((err, req, res, next) => {
   if (!res.locals.csrfToken) res.locals.csrfToken = '';
   if (!res.locals.currentUrl) res.locals.currentUrl = req.originalUrl || '/';
   if (typeof res.locals.customerUser === 'undefined') res.locals.customerUser = null;
+  if (!res.locals.siteConfig) res.locals.siteConfig = { ...DEFAULT_SITE_CONFIG };
+  if (!res.locals.cmsSection) res.locals.cmsSection = makeCmsSectionAccessor(null, false);
 
   const displayMsg = process.env.NODE_ENV === 'production'
     ? 'Hệ thống tạm thời gặp sự cố kết nối cơ sở dữ liệu. Vui lòng kiểm tra biến môi trường MONGODB_URI và Network Access (0.0.0.0/0) trên MongoDB Atlas.'

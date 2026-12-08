@@ -1,13 +1,16 @@
 <%- include('../partials/public-header') %>
 <%
-  const adultPrice = h.getTourStartingPrice(tour);
-  const childPrice = h.toNumber(tour.price?.child, Math.round(adultPrice * 0.7));
-  const defaultDateObj = tour.departures?.[0]?.startDate ? new Date(tour.departures[0].startDate) : new Date(Date.now() + 7 * 86400000);
-  const defaultDateStr = Number.isNaN(defaultDateObj.getTime()) ? '' : defaultDateObj.toISOString().slice(0, 10);
+  const depList = Array.isArray(departures) ? departures : [];
+  const activeDep = depList.find((d) => d.dateIso === selectedDate) || depList[0] || null;
+  const adultPrice = activeDep ? activeDep.adultPrice : h.getTourStartingPrice(tour);
+  const childPrice = activeDep ? activeDep.childPrice : h.toNumber(tour.price?.child, Math.round(adultPrice * 0.7));
+  const infantPrice = activeDep ? activeDep.infantPrice : h.toNumber(tour.price?.infant, Math.round(adultPrice * 0.2));
+  const singleSupplementUnit = activeDep ? activeDep.singleSupplement : h.toNumber(tour.price?.singleSupplement, Math.round(adultPrice * 0.25));
+  const defaultDateStr = activeDep ? activeDep.dateIso : new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
 %>
 
 <div class="border-b border-line bg-canvas py-3">
-  <div class="mx-auto max-w-[1100px] px-4 sm:px-6 text-[13px] text-ink-muted flex items-center gap-2">
+  <div class="mx-auto max-w-[1140px] px-4 sm:px-6 text-[13px] text-ink-muted flex items-center gap-2">
     <a href="/" class="hover:text-brand"><%= t('Trang chủ', 'Home') %></a>
     <span>/</span>
     <a href="/tours/<%= tour.slug || tour._id %>" class="hover:text-brand truncate max-w-[300px]"><%= tour.name %></a>
@@ -18,15 +21,15 @@
 
 <!-- Stepper -->
 <div class="border-b border-line bg-white">
-  <div class="mx-auto flex max-w-[1100px] items-center gap-6 px-4 py-3.5 sm:px-6 text-[13px] font-semibold">
+  <div class="mx-auto flex max-w-[1140px] items-center gap-6 px-4 py-3.5 sm:px-6 text-[13px] font-semibold">
     <div class="flex items-center gap-2 text-brand">
       <span class="flex size-6 items-center justify-center rounded bg-brand text-[12px] text-white tabular-nums">1</span>
-      <span><%= t('Thông tin đặt chỗ', 'Traveler Details') %></span>
+      <span><%= t('Lịch khởi hành & Hành khách', 'Schedule & Travelers') %></span>
     </div>
     <span class="h-px flex-1 bg-line"></span>
     <div class="flex items-center gap-2 text-ink-muted">
       <span class="flex size-6 items-center justify-center rounded border border-line bg-canvas text-[12px] tabular-nums">2</span>
-      <span><%= t('Thanh toán', 'Payment') %></span>
+      <span><%= t('Cọc 30% / Thanh toán', 'Deposit / Payment') %></span>
     </div>
     <span class="h-px flex-1 bg-line"></span>
     <div class="flex items-center gap-2 text-ink-muted">
@@ -37,77 +40,187 @@
 </div>
 
 <section class="bg-canvas py-8">
-  <div class="mx-auto grid max-w-[1100px] grid-cols-1 gap-6 px-4 sm:px-6 lg:grid-cols-12">
+  <div class="mx-auto grid max-w-[1140px] grid-cols-1 gap-6 px-4 sm:px-6 lg:grid-cols-12">
     <div class="lg:col-span-8">
       <div class="rounded-lg border border-line bg-white p-6 shadow-card">
-        <h1 class="text-[20px] font-bold text-ink-primary"><%= t('Thông tin liên hệ & Hành khách', 'Contact & Passenger Information') %></h1>
+        <h1 class="text-[20px] font-bold text-ink-primary"><%= t('Chọn ngày khởi hành, hình thức đoàn & thông tin khách', 'Departure Schedule, Group Option & Traveler Info') %></h1>
         <p class="mt-1 text-[13px] text-ink-muted"><%= t('Vé điện tử và hóa đơn VAT sẽ được gửi về email liên hệ bên dưới.', 'Your e-ticket and VAT invoice will be linked to the contact email below.') %></p>
 
         <% if (error) { %>
           <div class="mt-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-[13px] font-medium text-red-700"><%= error %></div>
         <% } %>
 
-        <form method="post" action="/booking/create" class="mt-5 space-y-5" id="booking-form">
+        <form method="post" action="/booking/create" class="mt-5 space-y-6" id="booking-form">
           <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
           <input type="hidden" name="tourId" value="<%= tour._id %>" />
 
-          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label for="contactName" class="block text-[13px] font-semibold text-ink-primary"><%= t('Họ tên người liên hệ', 'Contact Full Name') %> <span class="text-red-600">*</span></label>
-              <input id="contactName" name="contactName" type="text" required value="<%= customerUser ? customerUser.fullName : '' %>" placeholder="Nguyễn Văn A" class="mt-1.5 w-full rounded-md border border-line px-3.5 py-2 text-[14px] focus:border-brand focus:ring-1 focus:ring-brand" />
+          <!-- 1. Departure Schedule & Group-Join Selector -->
+          <div>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <label class="text-[13.5px] font-bold text-ink-primary"><%= t('1. Chọn ngày khởi hành', '1. Select Departure Date') %></label>
+              <span class="text-[11.5px] text-ink-muted">Đoàn tối thiểu <%= activeDep ? activeDep.minGroupSize : 6 %> khách để chắc chắn khởi hành</span>
             </div>
-            <div>
-              <label for="contactPhone" class="block text-[13px] font-semibold text-ink-primary"><%= t('Số điện thoại', 'Phone Number') %> <span class="text-red-600">*</span></label>
-              <input id="contactPhone" name="contactPhone" type="tel" required placeholder="0901234567" class="mt-1.5 w-full rounded-md border border-line px-3.5 py-2 text-[14px] focus:border-brand focus:ring-1 focus:ring-brand" />
+
+            <% if (depList.length > 0) { %>
+              <div class="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3" id="dep-cards">
+                <% depList.forEach((dep) => {
+                  const isSelected = dep.dateIso === defaultDateStr;
+                  const isGuaranteed = dep.poolStatus === 'Guaranteed';
+                  const isSoldOut = dep.poolStatus === 'SoldOut';
+                %>
+                  <button
+                    type="button"
+                    data-dep-card
+                    data-date="<%= dep.dateIso %>"
+                    data-display="<%= dep.dateDisplay %>"
+                    data-status="<%= dep.poolStatus %>"
+                    data-enrolled="<%= dep.enrolledCount %>"
+                    data-min="<%= dep.minGroupSize %>"
+                    data-needed="<%= dep.neededForGuarantee %>"
+                    data-remaining="<%= dep.remainingSeats %>"
+                    data-adult-price="<%= dep.adultPrice %>"
+                    data-child-price="<%= dep.childPrice %>"
+                    data-infant-price="<%= dep.infantPrice %>"
+                    data-single-price="<%= dep.singleSupplement %>"
+                    <%= isSoldOut ? 'disabled' : '' %>
+                    class="rounded-lg border p-3 text-left transition-colors <%= isSoldOut ? 'cursor-not-allowed border-line bg-slate-50 opacity-60' : (isSelected ? 'border-brand bg-brand-tint ring-1 ring-brand' : 'border-line bg-white hover:border-brand/60') %>">
+                    <div class="flex items-center justify-between gap-1.5">
+                      <span class="text-[13.5px] font-bold text-ink-primary tabular-nums"><%= dep.dateDisplay %></span>
+                      <% if (isSoldOut) { %>
+                        <span class="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">Hết chỗ</span>
+                      <% } else if (isGuaranteed) { %>
+                        <span class="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">Đủ đoàn</span>
+                      <% } else { %>
+                        <span class="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">Ghép đoàn</span>
+                      <% } %>
+                    </div>
+                    <p class="mt-0.5 text-[11px] text-ink-muted"><%= dep.weekdayVi %> · Còn <strong class="tabular-nums text-ink-secondary"><%= dep.remainingSeats %></strong> chỗ</p>
+                    <p class="mt-1 text-[12.5px] font-bold text-cta tabular-nums"><%= h.formatVnd(dep.adultPrice) %></p>
+                  </button>
+                <% }) %>
+              </div>
+            <% } %>
+
+            <div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label for="startDate" class="block text-[12px] font-semibold text-ink-secondary"><%= t('Hoặc chọn ngày khởi hành cụ thể', 'Or pick custom date') %></label>
+                <input id="startDate" name="startDate" type="date" value="<%= defaultDateStr %>" class="mt-1 w-full rounded-md border border-line px-3 py-2 text-[13.5px] tabular-nums focus:border-brand focus:ring-1 focus:ring-brand" />
+              </div>
+              <div>
+                <label for="joinMode" class="block text-[12px] font-semibold text-ink-secondary"><%= t('Hình thức ghép đoàn', 'Group-Join Preference') %></label>
+                <select id="joinMode" name="joinMode" class="mt-1 w-full rounded-md border border-line bg-white px-3 py-2 text-[13.5px] focus:border-brand focus:ring-1 focus:ring-brand">
+                  <option value="GroupJoin" <%= activeDep && activeDep.poolStatus === 'Pooling' ? 'selected' : '' %>>Ghép đoàn linh hoạt (giữ ngày đã chọn, ghép cùng khách khác)</option>
+                  <option value="JoinGuaranteed" <%= !activeDep || activeDep.poolStatus === 'Guaranteed' ? 'selected' : '' %>>Ưu tiên đoàn đã đủ khách — Chắc chắn khởi hành</option>
+                  <option value="PrivateRequest">Khởi hành đoàn riêng theo ngày của gia đình/công ty</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Live Group-Join Pool Banner -->
+            <div id="pool-status-banner" class="mt-3 rounded-lg border px-4 py-3 text-[12.5px]"></div>
+          </div>
+
+          <!-- 2. Contact Details -->
+          <div class="border-t border-line pt-5">
+            <p class="text-[13.5px] font-bold text-ink-primary"><%= t('2. Thông tin người liên hệ nhận vé', '2. Lead Contact Information') %></p>
+            <div class="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div>
+                <label for="contactName" class="block text-[12.5px] font-semibold text-ink-primary"><%= t('Họ và tên', 'Full Name') %> <span class="text-red-600">*</span></label>
+                <input id="contactName" name="contactName" type="text" required value="<%= customerUser ? customerUser.fullName : '' %>" placeholder="Nguyễn Văn A" class="mt-1 w-full rounded-md border border-line px-3 py-2 text-[13.5px] focus:border-brand focus:ring-1 focus:ring-brand" />
+              </div>
+              <div>
+                <label for="contactPhone" class="block text-[12.5px] font-semibold text-ink-primary"><%= t('Số điện thoại', 'Phone') %> <span class="text-red-600">*</span></label>
+                <input id="contactPhone" name="contactPhone" type="tel" required placeholder="0901234567" class="mt-1 w-full rounded-md border border-line px-3 py-2 text-[13.5px] focus:border-brand focus:ring-1 focus:ring-brand" />
+              </div>
+              <div>
+                <label for="contactEmail" class="block text-[12.5px] font-semibold text-ink-primary"><%= t('Email nhận vé', 'Email') %> <span class="text-red-600">*</span></label>
+                <input id="contactEmail" name="contactEmail" type="email" required value="<%= customerUser ? customerUser.email : '' %>" placeholder="email@domain.com" class="mt-1 w-full rounded-md border border-line px-3 py-2 text-[13.5px] focus:border-brand focus:ring-1 focus:ring-brand" />
+              </div>
             </div>
           </div>
 
-          <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label for="contactEmail" class="block text-[13px] font-semibold text-ink-primary"><%= t('Email nhận vé', 'Email Address') %> <span class="text-red-600">*</span></label>
-              <input id="contactEmail" name="contactEmail" type="email" required value="<%= customerUser ? customerUser.email : '' %>" placeholder="email@domain.com" class="mt-1.5 w-full rounded-md border border-line px-3.5 py-2 text-[14px] focus:border-brand focus:ring-1 focus:ring-brand" />
+          <!-- 3. Guest Counts + Single Room Supplement -->
+          <div class="border-t border-line pt-5">
+            <p class="text-[13.5px] font-bold text-ink-primary"><%= t('3. Số lượng hành khách & Yêu cầu phòng đơn', '3. Guests & Rooming') %></p>
+            <div class="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div>
+                <label for="adults" class="block text-[12.5px] font-semibold text-ink-primary"><%= t('Người lớn (>12t)', 'Adults (12+)') %></label>
+                <p id="unit-adult-label" class="text-[11.5px] text-ink-muted tabular-nums"><%= h.formatVnd(adultPrice) %></p>
+                <input id="adults" name="adults" type="number" min="1" max="30" value="2" class="mt-1 w-full rounded-md border border-line px-3 py-2 text-[14px] tabular-nums focus:border-brand focus:ring-1 focus:ring-brand" />
+              </div>
+              <div>
+                <label for="children" class="block text-[12.5px] font-semibold text-ink-primary"><%= t('Trẻ em (2–11t)', 'Children (2–11)') %></label>
+                <p id="unit-child-label" class="text-[11.5px] text-ink-muted tabular-nums"><%= h.formatVnd(childPrice) %></p>
+                <input id="children" name="children" type="number" min="0" max="20" value="0" class="mt-1 w-full rounded-md border border-line px-3 py-2 text-[14px] tabular-nums focus:border-brand focus:ring-1 focus:ring-brand" />
+              </div>
+              <div>
+                <label for="infants" class="block text-[12.5px] font-semibold text-ink-primary"><%= t('Em bé (<2 tuổi)', 'Infants (<2)') %></label>
+                <p id="unit-infant-label" class="text-[11.5px] text-ink-muted tabular-nums"><%= h.formatVnd(infantPrice) %></p>
+                <input id="infants" name="infants" type="number" min="0" max="10" value="0" class="mt-1 w-full rounded-md border border-line px-3 py-2 text-[14px] tabular-nums focus:border-brand focus:ring-1 focus:ring-brand" />
+              </div>
+              <div>
+                <label for="singleRooms" class="block text-[12.5px] font-semibold text-ink-primary"><%= t('Phòng đơn', 'Single Rooms') %></label>
+                <p id="unit-single-label" class="text-[11.5px] text-ink-muted tabular-nums">+<%= h.formatVnd(singleSupplementUnit) %>/phòng</p>
+                <input id="singleRooms" name="singleRooms" type="number" min="0" max="30" value="0" class="mt-1 w-full rounded-md border border-line px-3 py-2 text-[14px] tabular-nums focus:border-brand focus:ring-1 focus:ring-brand" />
+              </div>
             </div>
-            <div>
-              <label for="startDate" class="block text-[13px] font-semibold text-ink-primary"><%= t('Ngày khởi hành dự kiến', 'Preferred Departure Date') %></label>
-              <input id="startDate" name="startDate" type="date" value="<%= defaultDateStr %>" class="mt-1.5 w-full rounded-md border border-line px-3.5 py-2 text-[14px] tabular-nums focus:border-brand focus:ring-1 focus:ring-brand" />
+            <p id="single-room-hint" class="mt-2 hidden text-[12px] text-amber-800">Lưu ý: Đi lẻ 1 người lớn nếu không ghép phòng cùng đoàn vui lòng chọn 1 phòng đơn để khách sạn bố trí phòng riêng.</p>
+          </div>
+
+          <!-- 4. Passenger Manifest (for Insurance & Hotel Check-in) -->
+          <div class="border-t border-line pt-5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p class="text-[13.5px] font-bold text-ink-primary"><%= t('4. Danh sách hành khách (xuất bảo hiểm du lịch & nhận phòng)', '4. Passenger Manifest (Travel Insurance & Rooming)') %></p>
+                <p class="text-[11.5px] text-ink-muted">Bạn có thể nhập trước danh sách hoặc bổ sung sau khi giữ chỗ (tối thiểu người đại diện).</p>
+              </div>
+              <button type="button" id="add-pax-btn" class="rounded border border-brand bg-brand-light px-2.5 py-1 text-[12px] font-semibold text-brand hover:bg-brand hover:text-white">+ Thêm hành khách</button>
+            </div>
+            <div id="pax-rows" class="mt-3 space-y-2">
+              <div class="grid grid-cols-1 gap-2 rounded-md border border-line bg-canvas p-2.5 sm:grid-cols-12">
+                <input name="passengerName" type="text" placeholder="Họ và tên khách 1 (trùng CCCD/Hộ chiếu)" value="<%= customerUser ? customerUser.fullName : '' %>" class="sm:col-span-5 rounded border border-line bg-white px-2.5 py-1.5 text-[12.5px]" />
+                <select name="passengerType" class="sm:col-span-2 rounded border border-line bg-white px-2 py-1.5 text-[12.5px]">
+                  <option value="Adult">Người lớn</option>
+                  <option value="Child">Trẻ em</option>
+                  <option value="Infant">Em bé</option>
+                </select>
+                <select name="passengerGender" class="sm:col-span-2 rounded border border-line bg-white px-2 py-1.5 text-[12.5px]">
+                  <option value="Other">Giới tính</option>
+                  <option value="Male">Nam</option>
+                  <option value="Female">Nữ</option>
+                </select>
+                <input name="passengerId" type="text" placeholder="CCCD / Hộ chiếu" class="sm:col-span-3 rounded border border-line bg-white px-2.5 py-1.5 text-[12.5px] tabular-nums" />
+              </div>
             </div>
           </div>
 
-          <div class="grid grid-cols-1 gap-4 border-t border-line pt-5 sm:grid-cols-2">
-            <div>
-              <label for="adults" class="block text-[13px] font-semibold text-ink-primary"><%= t('Người lớn (> 12 tuổi)', 'Adults (12+)') %></label>
-              <p class="text-[12px] text-ink-muted tabular-nums"><%= h.formatVnd(adultPrice) %> / <%= t('khách', 'guest') %></p>
-              <input id="adults" name="adults" type="number" min="1" max="30" value="2" class="mt-1.5 w-full rounded-md border border-line px-3.5 py-2 text-[14px] tabular-nums focus:border-brand focus:ring-1 focus:ring-brand" />
-            </div>
-            <div>
-              <label for="children" class="block text-[13px] font-semibold text-ink-primary"><%= t('Trẻ em (2–11 tuổi)', 'Children (2–11)') %></label>
-              <p class="text-[12px] text-ink-muted tabular-nums"><%= h.formatVnd(childPrice) %> / <%= t('khách', 'guest') %></p>
-              <input id="children" name="children" type="number" min="0" max="20" value="0" class="mt-1.5 w-full rounded-md border border-line px-3.5 py-2 text-[14px] tabular-nums focus:border-brand focus:ring-1 focus:ring-brand" />
-            </div>
-          </div>
-
+          <!-- 5. Promo Code (Live Check) & Notes -->
           <div class="grid grid-cols-1 gap-4 border-t border-line pt-5 sm:grid-cols-2">
             <div>
               <label for="couponCode" class="block text-[13px] font-semibold text-ink-primary"><%= t('Mã khuyến mãi (nếu có)', 'Promo / Voucher Code') %></label>
-              <input id="couponCode" name="couponCode" type="text" placeholder="VD: SUMMER2026" class="mt-1.5 w-full rounded-md border border-line px-3.5 py-2 text-[14px] uppercase focus:border-brand focus:ring-1 focus:ring-brand" />
-              <p class="mt-1 text-[11px] text-ink-muted"><%= t('Hệ thống sẽ kiểm tra điều kiện và tự động khấu trừ khi xác nhận đơn hàng.', 'Automatically verified and applied at checkout.') %></p>
+              <div class="mt-1.5 flex gap-2">
+                <input id="couponCode" name="couponCode" type="text" placeholder="VD: HVSUMMER20" class="flex-1 rounded-md border border-line px-3 py-2 text-[13.5px] uppercase focus:border-brand focus:ring-1 focus:ring-brand" />
+                <button type="button" id="apply-coupon-btn" class="rounded-md border border-brand bg-brand-light px-3.5 py-2 text-[13px] font-semibold text-brand hover:bg-brand hover:text-white transition-colors">Áp dụng</button>
+              </div>
+              <p id="coupon-feedback" class="mt-1.5 text-[12px] text-ink-muted"><%= t('Nhập mã và bấm Áp dụng để xem mức giảm ngay lập tức.', 'Enter a voucher code and click Apply to preview discount.') %></p>
             </div>
             <div>
               <label for="notes" class="block text-[13px] font-semibold text-ink-primary"><%= t('Ghi chú đặc biệt', 'Special Requests') %></label>
-              <input id="notes" name="notes" type="text" maxlength="500" placeholder="<%= t('Ăn chay, ghép phòng, đón sân bay...', 'Dietary needs, airport transfer...') %>" class="mt-1.5 w-full rounded-md border border-line px-3.5 py-2 text-[14px] focus:border-brand focus:ring-1 focus:ring-brand" />
+              <input id="notes" name="notes" type="text" maxlength="500" placeholder="<%= t('Ăn chay, ghép phòng, đón sân bay, xuất hóa đơn công ty...', 'Dietary needs, airport pickup, corporate VAT...') %>" class="mt-1.5 w-full rounded-md border border-line px-3 py-2 text-[13.5px] focus:border-brand focus:ring-1 focus:ring-brand" />
             </div>
           </div>
 
           <div class="flex items-center justify-between border-t border-line pt-5">
             <a href="/tours/<%= tour.slug || tour._id %>" class="text-[13px] font-semibold text-ink-secondary hover:text-brand"><%= t('Quay lại chi tiết tour', 'Back to Tour') %></a>
             <button type="submit" class="rounded-md bg-cta px-6 py-2.5 text-[14px] font-bold text-white hover:bg-cta-hover transition-colors">
-              <%= t('Tiếp tục sang thanh toán', 'Continue to Payment') %>
+              <%= t('Tiếp tục chọn Cọc 30% / Thanh toán', 'Continue to Payment') %>
             </button>
           </div>
         </form>
       </div>
     </div>
 
+    <!-- Sticky Order Breakdown Sidebar -->
     <aside class="lg:col-span-4">
       <div class="sticky top-24 rounded-lg border border-line bg-white p-5 shadow-card">
         <p class="text-[11px] font-bold uppercase tracking-wider text-ink-muted"><%= t('Tóm tắt hành trình', 'Itinerary Summary') %></p>
@@ -115,7 +228,7 @@
           <img src="<%= h.getTourCover(tour, 0) %>" alt="<%= tour.name %>" class="h-16 w-20 shrink-0 rounded-md object-cover border border-line" />
           <div class="min-w-0">
             <h2 class="line-clamp-2 text-[14px] font-bold text-ink-primary"><%= tour.name %></h2>
-            <p class="mt-0.5 text-[12px] text-ink-muted"><%= tour.destination?.city || 'Việt Nam' %> • <%= h.getTourDurationText(tour) %></p>
+            <p class="mt-0.5 text-[12px] text-ink-muted"><%= tour.destination?.city || 'Việt Nam' %> · <%= h.getTourDurationText(tour) %></p>
           </div>
         </div>
 
@@ -128,14 +241,30 @@
             <dt class="text-ink-secondary"><%= t('Trẻ em', 'Children') %> (<span id="sum-children" class="tabular-nums">0</span>)</dt>
             <dd id="sum-children-price" class="font-semibold text-ink-primary tabular-nums">0 ₫</dd>
           </div>
+          <div id="row-infants" class="hidden flex justify-between">
+            <dt class="text-ink-secondary"><%= t('Em bé (<2t)', 'Infants') %> (<span id="sum-infants" class="tabular-nums">0</span>)</dt>
+            <dd id="sum-infants-price" class="font-semibold text-ink-primary tabular-nums">0 ₫</dd>
+          </div>
+          <div id="row-single" class="hidden flex justify-between">
+            <dt class="text-ink-secondary"><%= t('Phụ thu phòng đơn', 'Single Room') %> (<span id="sum-single" class="tabular-nums">0</span>)</dt>
+            <dd id="sum-single-price" class="font-semibold text-ink-primary tabular-nums">0 ₫</dd>
+          </div>
+          <div id="row-discount" class="hidden flex justify-between text-emerald-700">
+            <dt><%= t('Giảm giá mã', 'Discount') %> <span id="sum-coupon-code" class="font-mono font-semibold"></span></dt>
+            <dd id="sum-discount-price" class="font-semibold tabular-nums">-0 ₫</dd>
+          </div>
           <div class="flex justify-between border-t border-line pt-3 text-[15px]">
-            <dt class="font-bold text-ink-primary"><%= t('Tạm tính', 'Estimated Total') %></dt>
+            <dt class="font-bold text-ink-primary"><%= t('Tổng tạm tính', 'Estimated Total') %></dt>
             <dd id="sum-total" class="font-extrabold text-cta tabular-nums"><%= h.formatVnd(adultPrice * 2) %></dd>
+          </div>
+          <div class="flex justify-between rounded bg-brand-tint px-2.5 py-2 text-[12px] text-brand">
+            <dt class="font-semibold">Hoặc đặt cọc giữ chỗ 30%</dt>
+            <dd id="sum-deposit" class="font-bold tabular-nums"><%= h.formatVnd(Math.round((adultPrice * 2 * 0.3) / 1000) * 1000) %></dd>
           </div>
         </dl>
 
         <div class="mt-4 rounded-md border border-emerald-200 bg-emerald-50 p-3 text-[12px] text-emerald-800">
-          <%= t('Xác nhận giữ chỗ tức thì. Chính sách miễn phí đổi/hủy trước 48 giờ khởi hành.', 'Instant reservation confirmation. Free cancellation up to 48 hours prior to departure.') %>
+          <%= t('Xác nhận giữ chỗ tức thì. Hỗ trợ miễn phí đổi ngày hoặc hoàn hủy trước 48 giờ khởi hành.', 'Instant confirmation. Free schedule change or cancellation up to 48 hours before departure.') %>
         </div>
       </div>
     </aside>
@@ -144,22 +273,197 @@
 
 <script>
   (function () {
-    const adultUnit = <%= adultPrice %>;
-    const childUnit = <%= childPrice %>;
-    const fmt = (n) => new Intl.NumberFormat('vi-VN').format(Math.round(n)) + ' ₫';
+    const depCards = Array.from(document.querySelectorAll('[data-dep-card]'));
+    const nearestGuaranteed = <%- JSON.stringify(nearestGuaranteed || null).replace(/</g, '\\u003c') %>;
+    let adultUnit = <%= adultPrice %>;
+    let childUnit = <%= childPrice %>;
+    let infantUnit = <%= infantPrice %>;
+    let singleUnit = <%= singleSupplementUnit %>;
+    let appliedDiscount = 0;
+    let appliedCode = '';
+
+    const fmt = (n) => new Intl.NumberFormat('vi-VN').format(Math.round(Number(n) || 0)) + ' ₫';
     const adultsEl = document.getElementById('adults');
     const childrenEl = document.getElementById('children');
-    function recalc() {
+    const infantsEl = document.getElementById('infants');
+    const singleEl = document.getElementById('singleRooms');
+    const startDateEl = document.getElementById('startDate');
+    const joinModeEl = document.getElementById('joinMode');
+    const poolBanner = document.getElementById('pool-status-banner');
+    const singleHint = document.getElementById('single-room-hint');
+
+    function currentSubtotal() {
       const a = Math.max(1, parseInt(adultsEl.value, 10) || 1);
       const c = Math.max(0, parseInt(childrenEl.value, 10) || 0);
+      const inf = Math.max(0, parseInt(infantsEl.value, 10) || 0);
+      const s = Math.max(0, Math.min(a, parseInt(singleEl.value, 10) || 0));
+      return { a, c, inf, s, subtotal: a * adultUnit + c * childUnit + inf * infantUnit + s * singleUnit };
+    }
+
+    function recalc() {
+      const { a, c, inf, s, subtotal } = currentSubtotal();
+      singleHint.classList.toggle('hidden', !(a === 1 && s === 0));
+
       document.getElementById('sum-adults').textContent = a;
       document.getElementById('sum-children').textContent = c;
       document.getElementById('sum-adults-price').textContent = fmt(a * adultUnit);
       document.getElementById('sum-children-price').textContent = fmt(c * childUnit);
-      document.getElementById('sum-total').textContent = fmt(a * adultUnit + c * childUnit);
+
+      document.getElementById('row-infants').classList.toggle('hidden', inf === 0);
+      document.getElementById('sum-infants').textContent = inf;
+      document.getElementById('sum-infants-price').textContent = fmt(inf * infantUnit);
+
+      document.getElementById('row-single').classList.toggle('hidden', s === 0);
+      document.getElementById('sum-single').textContent = s;
+      document.getElementById('sum-single-price').textContent = fmt(s * singleUnit);
+
+      const safeDisc = Math.min(subtotal, appliedDiscount);
+      document.getElementById('row-discount').classList.toggle('hidden', safeDisc <= 0);
+      document.getElementById('sum-coupon-code').textContent = appliedCode ? '(' + appliedCode + ')' : '';
+      document.getElementById('sum-discount-price').textContent = '-' + fmt(safeDisc);
+
+      const total = Math.max(0, subtotal - safeDisc);
+      const dep30 = Math.round((total * 0.3) / 1000) * 1000;
+      document.getElementById('sum-total').textContent = fmt(total);
+      document.getElementById('sum-deposit').textContent = fmt(dep30);
     }
-    adultsEl.addEventListener('input', recalc);
-    childrenEl.addEventListener('input', recalc);
+
+    function updatePoolBanner(card) {
+      if (!poolBanner) return;
+      if (!card) {
+        poolBanner.className = 'mt-3 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-[12.5px] text-blue-900';
+        poolBanner.innerHTML = 'Bạn đang chọn ngày khởi hành tùy chỉnh. HV Travel sẽ tự động ghép vào đoàn phù hợp hoặc liên hệ tư vấn lịch khởi hành gần nhất.';
+        return;
+      }
+      const status = card.dataset.status;
+      const display = card.dataset.display;
+      const enrolled = card.dataset.enrolled;
+      const min = card.dataset.min;
+      const needed = card.dataset.needed;
+
+      if (status === 'Guaranteed') {
+        poolBanner.className = 'mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-[12.5px] text-emerald-900';
+        poolBanner.innerHTML = '<strong>Đã đủ đoàn — Chắc chắn khởi hành!</strong> Ngày <strong>' + display + '</strong> hiện đã có <strong>' + enrolled + ' khách</strong> đăng ký. Bạn hoàn toàn yên tâm giữ chỗ.';
+      } else {
+        const guaranteedBtn = nearestGuaranteed
+          ? '<button type="button" id="switch-guaranteed-btn" class="mt-2 inline-flex rounded bg-brand px-3 py-1 text-[12px] font-semibold text-white hover:bg-brand-hover">Chuyển sang ngày đã đủ đoàn (' + nearestGuaranteed.dateDisplay + ')</button>'
+          : '';
+        poolBanner.className = 'mt-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-[12.5px] text-amber-950';
+        poolBanner.innerHTML = '<strong>Đang mở ghép đoàn:</strong> Ngày <strong>' + display + '</strong> hiện mới có <strong>' + enrolled + '/' + min + ' khách</strong> (cần thêm ' + needed + ' khách để đủ đoàn). Bạn có thể giữ ngày này để ghép đoàn linh hoạt, yêu cầu đi đoàn riêng, hoặc chuyển sang ngày gần nhất đã đủ khách.' + (guaranteedBtn ? '<div>' + guaranteedBtn + '</div>' : '');
+
+        const swBtn = document.getElementById('switch-guaranteed-btn');
+        if (swBtn && nearestGuaranteed) {
+          swBtn.addEventListener('click', () => {
+            const targetCard = depCards.find((c) => c.dataset.date === nearestGuaranteed.dateIso);
+            if (targetCard) selectDepartureCard(targetCard);
+            joinModeEl.value = 'JoinGuaranteed';
+          });
+        }
+      }
+    }
+
+    function selectDepartureCard(card) {
+      depCards.forEach((c) => {
+        if (c.disabled) return;
+        c.className = 'rounded-lg border p-3 text-left transition-colors border-line bg-white hover:border-brand/60';
+      });
+      card.className = 'rounded-lg border p-3 text-left transition-colors border-brand bg-brand-tint ring-1 ring-brand';
+      startDateEl.value = card.dataset.date;
+      adultUnit = Number(card.dataset.adultPrice) || adultUnit;
+      childUnit = Number(card.dataset.childPrice) || childUnit;
+      infantUnit = Number(card.dataset.infantPrice) || infantUnit;
+      singleUnit = Number(card.dataset.singlePrice) || singleUnit;
+      document.getElementById('unit-adult-label').textContent = fmt(adultUnit);
+      document.getElementById('unit-child-label').textContent = fmt(childUnit);
+      document.getElementById('unit-infant-label').textContent = fmt(infantUnit);
+      document.getElementById('unit-single-label').textContent = '+' + fmt(singleUnit) + '/phòng';
+      if (card.dataset.status === 'Guaranteed' && joinModeEl.value === 'GroupJoin') {
+        joinModeEl.value = 'JoinGuaranteed';
+      } else if (card.dataset.status === 'Pooling' && joinModeEl.value === 'JoinGuaranteed') {
+        joinModeEl.value = 'GroupJoin';
+      }
+      updatePoolBanner(card);
+      recalc();
+    }
+
+    depCards.forEach((card) => {
+      if (!card.disabled) {
+        card.addEventListener('click', () => selectDepartureCard(card));
+      }
+    });
+
+    startDateEl.addEventListener('change', () => {
+      const match = depCards.find((c) => c.dataset.date === startDateEl.value && !c.disabled);
+      if (match) selectDepartureCard(match);
+      else updatePoolBanner(null);
+    });
+
+    const initialCard = depCards.find((c) => c.dataset.date === startDateEl.value) || depCards.find((c) => !c.disabled);
+    updatePoolBanner(initialCard || null);
+
+    // Dynamic passenger rows
+    const paxContainer = document.getElementById('pax-rows');
+    document.getElementById('add-pax-btn').addEventListener('click', () => {
+      const idx = paxContainer.children.length + 1;
+      if (idx > 25) return;
+      const row = document.createElement('div');
+      row.className = 'grid grid-cols-1 gap-2 rounded-md border border-line bg-canvas p-2.5 sm:grid-cols-12';
+      row.innerHTML = ''
+        + '<input name="passengerName" type="text" placeholder="Họ và tên khách ' + idx + '" class="sm:col-span-5 rounded border border-line bg-white px-2.5 py-1.5 text-[12.5px]" />'
+        + '<select name="passengerType" class="sm:col-span-2 rounded border border-line bg-white px-2 py-1.5 text-[12.5px]"><option value="Adult">Người lớn</option><option value="Child">Trẻ em</option><option value="Infant">Em bé</option></select>'
+        + '<select name="passengerGender" class="sm:col-span-2 rounded border border-line bg-white px-2 py-1.5 text-[12.5px]"><option value="Other">Giới tính</option><option value="Male">Nam</option><option value="Female">Nữ</option></select>'
+        + '<div class="sm:col-span-3 flex gap-1.5"><input name="passengerId" type="text" placeholder="CCCD / Hộ chiếu" class="w-full rounded border border-line bg-white px-2.5 py-1.5 text-[12.5px] tabular-nums" /><button type="button" class="hv-rm-pax rounded border border-red-200 bg-white px-2 text-[12px] font-semibold text-red-600 hover:bg-red-50">×</button></div>';
+      row.querySelector('.hv-rm-pax').addEventListener('click', () => row.remove());
+      paxContainer.appendChild(row);
+    });
+
+    // Live coupon validation
+    const applyBtn = document.getElementById('apply-coupon-btn');
+    const couponInput = document.getElementById('couponCode');
+    const feedbackEl = document.getElementById('coupon-feedback');
+    applyBtn.addEventListener('click', async () => {
+      const code = couponInput.value.trim().toUpperCase();
+      if (!code) {
+        appliedDiscount = 0;
+        appliedCode = '';
+        feedbackEl.className = 'mt-1.5 text-[12px] text-amber-700';
+        feedbackEl.textContent = 'Vui lòng nhập mã giảm giá trước khi bấm Áp dụng.';
+        recalc();
+        return;
+      }
+      applyBtn.disabled = true;
+      applyBtn.textContent = 'Đang kiểm tra...';
+      const csrf = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+      try {
+        const { subtotal } = currentSubtotal();
+        const res = await fetch('/booking/validate-coupon', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-csrf-token': csrf },
+          body: JSON.stringify({ code, subtotal })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.valid) {
+          appliedDiscount = Number(data.discountAmount) || 0;
+          appliedCode = data.code || code;
+          feedbackEl.className = 'mt-1.5 text-[12px] font-semibold text-emerald-700';
+          feedbackEl.textContent = data.message || 'Áp dụng mã thành công.';
+        } else {
+          appliedDiscount = 0;
+          appliedCode = '';
+          feedbackEl.className = 'mt-1.5 text-[12px] font-medium text-red-600';
+          feedbackEl.textContent = data.message || 'Mã giảm giá không hợp lệ.';
+        }
+        recalc();
+      } catch {
+        feedbackEl.className = 'mt-1.5 text-[12px] text-red-600';
+        feedbackEl.textContent = 'Không thể kiểm tra mã lúc này. Vui lòng thử lại.';
+      } finally {
+        applyBtn.disabled = false;
+        applyBtn.textContent = 'Áp dụng';
+      }
+    });
+
+    [adultsEl, childrenEl, infantsEl, singleEl].forEach((el) => el.addEventListener('input', recalc));
     recalc();
   })();
 </script>

@@ -11,6 +11,19 @@
   <div class="mb-4 rounded border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-[12.5px] font-medium text-emerald-800">
     Đã mở khóa tài khoản quản trị và đặt lại số lần đăng nhập sai về 0.
   </div>
+<% } else if (notice === '2fa_enabled') { %>
+  <div class="mb-4 rounded border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-[12.5px] font-medium text-emerald-800">
+    Đã kích hoạt Xác thực 2 lớp (2FA TOTP) thành công! Hãy lưu ngay 6 mã dự phòng bên dưới ở nơi an toàn (chỉ hiển thị 1 lần).
+  </div>
+<% } else if (notice === '2fa_disabled') { %>
+  <div class="mb-4 rounded border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-[12.5px] font-medium text-amber-800">
+    Đã tắt Xác thực 2 lớp (2FA) cho tài khoản của bạn.
+  </div>
+<% } %>
+<% if (typeof error !== 'undefined' && error) { %>
+  <div class="mb-4 rounded border border-red-200 bg-red-50 px-3.5 py-2.5 text-[12.5px] font-medium text-red-700">
+    <%= error === '2fa_invalid_code' ? 'Mã xác thực 6 chữ số không đúng. Vui lòng kiểm tra lại đồng hồ thiết bị và thử lại.' : (error === '2fa_wrong_password' ? 'Mật khẩu xác nhận không chính xác — không thể tắt 2FA.' : 'Vui lòng bắt đầu thiết lập 2FA trước khi xác nhận.') %>
+  </div>
 <% } %>
 
 <% if (verifyResult) { %>
@@ -137,6 +150,81 @@
       </table>
     </div>
   </div>
+</section>
+
+<!-- 2FA TOTP Management Card -->
+<section class="mb-5 rounded border border-hairline bg-white p-4">
+  <div class="flex flex-wrap items-start justify-between gap-4">
+    <div>
+      <div class="flex items-center gap-2">
+        <h2 class="text-[14px] font-semibold text-ink">Xác thực 2 lớp (2FA · Google Authenticator / Authy)</h2>
+        <% if (twoFa && twoFa.enabled) { %>
+          <span class="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">Đang bật</span>
+        <% } else { %>
+          <span class="rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">Chưa bật</span>
+        <% } %>
+      </div>
+      <p class="mt-0.5 text-[12px] text-ink-muted">Bảo vệ tài khoản quản trị <strong><%= adminUser.email %></strong> bằng mã TOTP 6 chữ số (RFC 6238, đổi mới mỗi 30 giây) cùng 6 mã khôi phục dự phòng dùng 1 lần.</p>
+    </div>
+
+    <% if (!twoFa || (!twoFa.enabled && !twoFa.pendingSecret)) { %>
+      <form method="post" action="/admin/security/2fa/start">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+        <button type="submit" class="rounded bg-[#0052CC] px-3.5 py-2 text-[12px] font-semibold text-white hover:bg-[#0747A6]">Thiết lập 2FA ngay</button>
+      </form>
+    <% } %>
+  </div>
+
+  <% if (twoFa && twoFa.newRecoveryCodes && twoFa.newRecoveryCodes.length > 0) { %>
+    <div class="mt-4 rounded border border-amber-200 bg-amber-50 p-3.5">
+      <p class="text-[12px] font-bold text-amber-900">6 Mã khôi phục dự phòng (lưu lại ngay — mỗi mã dùng được 1 lần nếu mất điện thoại):</p>
+      <div class="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+        <% twoFa.newRecoveryCodes.forEach((rc) => { %>
+          <code class="rounded border border-amber-300 bg-white px-2.5 py-1.5 text-center font-mono text-[12.5px] font-bold text-ink"><%= rc %></code>
+        <% }) %>
+      </div>
+    </div>
+  <% } %>
+
+  <% if (twoFa && !twoFa.enabled && twoFa.pendingSecret) { %>
+    <div class="mt-4 grid grid-cols-1 gap-5 border-t border-hairline pt-4 md:grid-cols-[190px_minmax(0,1fr)]">
+      <div class="flex flex-col items-center justify-center rounded border border-hairline bg-surface-rail p-3">
+        <% if (twoFa.qrSvg) { %>
+          <div class="bg-white p-1.5 rounded border border-hairline"><%- twoFa.qrSvg %></div>
+        <% } %>
+        <p class="mt-2 text-center text-[11px] text-ink-muted">Quét mã QR bằng Google Authenticator</p>
+      </div>
+      <div class="space-y-3">
+        <div>
+          <p class="text-[12px] font-semibold text-ink">Bước 1: Quét mã QR hoặc nhập thủ công khóa bí mật:</p>
+          <code class="mt-1 inline-block rounded border border-hairline bg-surface-rail px-3 py-1.5 font-mono text-[13px] font-bold tracking-wider text-[#0052CC]"><%= twoFa.pendingSecret %></code>
+        </div>
+        <form method="post" action="/admin/security/2fa/enable" class="flex flex-wrap items-end gap-2.5">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+          <div>
+            <label class="block text-[12px] font-semibold text-ink">Bước 2: Nhập mã 6 số hiển thị trên ứng dụng để kích hoạt</label>
+            <input name="totpCode" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="000000" class="mt-1 w-[180px] rounded border border-[#D5DCE4] px-3 py-1.5 font-mono text-[15px] font-bold tracking-[0.25em]" />
+          </div>
+          <button type="submit" class="rounded bg-emerald-600 px-4 py-2 text-[12px] font-semibold text-white hover:bg-emerald-700">Kích hoạt 2FA</button>
+        </form>
+        <form method="post" action="/admin/security/2fa/cancel" class="inline">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+          <button type="submit" class="text-[12px] text-ink-muted hover:text-ink underline">Hủy thiết lập</button>
+        </form>
+      </div>
+    </div>
+  <% } %>
+
+  <% if (twoFa && twoFa.enabled) { %>
+    <div class="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-hairline pt-3.5">
+      <p class="text-[12px] text-ink-secondary">Số mã khôi phục dự phòng còn lại: <strong class="text-ink tabular-nums"><%= twoFa.remainingRecoveryCount %> / 6</strong></p>
+      <form method="post" action="/admin/security/2fa/disable" class="flex flex-wrap items-center gap-2" onsubmit="return confirm('Xác nhận tắt bảo vệ 2FA cho tài khoản quản trị này?')">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+        <input name="adminPassword" type="password" required placeholder="Nhập mật khẩu Admin để tắt 2FA" class="w-[230px] rounded border border-[#D5DCE4] px-2.5 py-1.5 text-[12px]" />
+        <button type="submit" class="rounded border border-red-200 bg-white px-3 py-1.5 text-[12px] font-semibold text-red-600 hover:bg-red-50">Tắt 2FA</button>
+      </form>
+    </div>
+  <% } %>
 </section>
 
 <!-- OWASP Top 10 (2021) Active Defenses Matrix -->

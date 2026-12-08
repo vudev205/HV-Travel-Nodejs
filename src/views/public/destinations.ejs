@@ -1,10 +1,15 @@
 <%- include('../partials/public-header') %>
 
+<% const destHero = cmsSection('destinations', 'hero', {
+  eyecatch: t('Bản đồ điểm đến', 'Destination Directory'),
+  title: t('Khám phá điểm đến theo vùng miền', 'Explore Destinations by Region'),
+  description: t('Chọn vùng miền yêu thích để xem các hành trình khởi hành định kỳ hàng tuần cùng dịch vụ tiêu chuẩn 4–5 sao.', 'Browse scheduled weekly departures across Vietnam regions with verified 4–5 star hospitality.')
+}); %>
 <section class="border-b border-line bg-[#0A2540] py-10 text-white">
   <div class="mx-auto max-w-[1200px] px-4 sm:px-6">
-    <p class="text-[12px] font-semibold uppercase tracking-wider text-sky-400"><%= t('Bản đồ điểm đến', 'Destination Directory') %></p>
-    <h1 class="mt-1.5 text-[28px] font-extrabold tracking-tight sm:text-[32px]"><%= t('Khám phá điểm đến theo vùng miền', 'Explore Destinations by Region') %></h1>
-    <p class="mt-2 max-w-2xl text-[14px] text-slate-300"><%= t('Chọn vùng miền yêu thích để xem các hành trình khởi hành định kỳ hàng tuần cùng dịch vụ tiêu chuẩn 4–5 sao.', 'Browse scheduled weekly departures across Vietnam regions with verified 4–5 star hospitality.') %></p>
+    <p class="text-[12px] font-semibold uppercase tracking-wider text-sky-400"><%= destHero.eyecatch %></p>
+    <h1 class="mt-1.5 text-[28px] font-extrabold tracking-tight sm:text-[32px]"><%= destHero.title %></h1>
+    <p class="mt-2 max-w-2xl text-[14px] text-slate-300"><%= destHero.description %></p>
   </div>
 </section>
 

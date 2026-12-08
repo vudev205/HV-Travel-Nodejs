@@ -1,12 +1,34 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
+const QRCode = require('qrcode');
 const { getDb, tryObjectId } = require('../config/db');
-const { signAdminSession, clearAdminSession, invalidateAuthTokenCache, requireAdmin, requireRole } = require('../middlewares/auth');
+const {
+  signAdminSession,
+  clearAdminSession,
+  signPending2faSession,
+  readPending2faSession,
+  clearPending2faSession,
+  invalidateAuthTokenCache,
+  requireAdmin,
+  requireRole
+} = require('../middlewares/auth');
 const { authRateLimiter, noStoreHeaders, isSafeLocalUrl, isSafeExternalHttpsUrl, writeAuditLog } = require('../middlewares/security');
 const { toNumber, slugify, FALLBACK_IMAGES } = require('../services/dataHelpers');
 const cache = require('../services/cache');
 const { getOrTrainModel, trainSvdModel, getLatentSimilarTours } = require('../services/svdRecommender');
 const { exportBackupSnapshot, verifyBackupSnapshot } = require('../services/backupService');
+const {
+  generateTotpSecret,
+  verifyTotpCode,
+  buildOtpAuthUri,
+  generateRecoveryCodes,
+  hashRecoveryCode
+} = require('../services/totpService');
+const {
+  CMS_PAGE_OPTIONS,
+  DEFAULT_PAGE_SECTIONS,
+  getSiteConfig
+} = require('../services/cmsService');
 
 const router = express.Router();
 
@@ -77,6 +99,13 @@ router.post('/login', authRateLimiter, async (req, res, next) => {
       { $set: { failedLoginAttempts: 0, lockoutEnd: null, lastLogin: new Date(), lastLoginIp: req.ip } }
     );
 
+    // If 2FA TOTP is enabled on this admin account, require second factor before issuing full session
+    if (user.twoFactorEnabled && user.twoFactorSecret) {
+      signPending2faSession(res, user, returnUrl);
+      await writeAuditLog({ action: 'ADMIN_2FA_CHALLENGE', category: 'Auth', actor: user.email, ip: req.ip });
+      return res.redirect('/admin/login/2fa');
+    }
+
     signAdminSession(res, user);
     await writeAuditLog({ action: 'ADMIN_LOGIN_SUCCESS', category: 'Auth', actor: user.email, ip: req.ip });
     return res.redirect(returnUrl);
@@ -85,7 +114,74 @@ router.post('/login', authRateLimiter, async (req, res, next) => {
   }
 });
 
+router.get('/login/2fa', (req, res) => {
+  if (req.adminUser) return res.redirect('/admin');
+  const pending = readPending2faSession(req);
+  if (!pending) return res.redirect('/admin/login');
+  res.render('admin/login-2fa', {
+    title: 'Xác thực 2 lớp (2FA)',
+    email: pending.email,
+    error: null
+  });
+});
+
+router.post('/login/2fa', authRateLimiter, async (req, res, next) => {
+  try {
+    const pending = readPending2faSession(req);
+    if (!pending) return res.redirect('/admin/login');
+
+    const code = String(req.body.code || '').trim();
+    const db = await getDb();
+    const oid = tryObjectId(pending.sub);
+    const user = oid ? await db.collection('Users').findOne({ _id: oid }) : null;
+    if (!user || !user.twoFactorEnabled || !user.twoFactorSecret) {
+      clearPending2faSession(res);
+      return res.redirect('/admin/login');
+    }
+
+    let ok = verifyTotpCode(user.twoFactorSecret, code, 1);
+    let usedRecoveryHash = null;
+    if (!ok && Array.isArray(user.twoFactorRecoveryHashes) && user.twoFactorRecoveryHashes.length > 0) {
+      const candidateHash = hashRecoveryCode(code);
+      if (user.twoFactorRecoveryHashes.includes(candidateHash)) {
+        ok = true;
+        usedRecoveryHash = candidateHash;
+      }
+    }
+
+    if (!ok) {
+      await writeAuditLog({ action: 'ADMIN_2FA_FAILED', category: 'Auth', severity: 'Warning', actor: user.email, ip: req.ip, success: false });
+      return res.render('admin/login-2fa', {
+        title: 'Xác thực 2 lớp (2FA)',
+        email: pending.email,
+        error: 'Mã xác thực 6 số hoặc mã dự phòng không đúng / đã hết hạn.'
+      });
+    }
+
+    if (usedRecoveryHash) {
+      await db.collection('Users').updateOne(
+        { _id: user._id },
+        { $pull: { twoFactorRecoveryHashes: usedRecoveryHash } }
+      );
+    }
+
+    clearPending2faSession(res);
+    signAdminSession(res, user);
+    await writeAuditLog({
+      action: 'ADMIN_2FA_VERIFIED',
+      category: 'Auth',
+      actor: user.email,
+      ip: req.ip,
+      details: usedRecoveryHash ? 'Verified with one-time recovery code' : 'Verified with TOTP'
+    });
+    return res.redirect(isSafeLocalUrl(pending.returnUrl) ? pending.returnUrl : '/admin');
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.post('/logout', (req, res) => {
+  clearPending2faSession(res);
   clearAdminSession(res);
   res.redirect('/admin/login');
 });
@@ -589,14 +685,22 @@ router.get('/security', requireRole('admin'), async (req, res, next) => {
     const filter = ['all', 'warnings', 'auth', 'backup'].includes(req.query.filter) ? req.query.filter : 'all';
     const search = String(req.query.search || '').trim().toLowerCase();
 
-    const [allLogs, adminUsers, usersCount, toursCount, bookingsCount, customersCount] = await Promise.all([
+    const [allLogs, adminUsers, currentAdminDoc, usersCount, toursCount, bookingsCount, customersCount] = await Promise.all([
       db.collection('AuditLogs').find({}).sort({ timestamp: -1, createdAt: -1 }).limit(300).toArray(),
-      db.collection('Users').find({}, { projection: { passwordHash: 0, password: 0 } }).sort({ role: 1, email: 1 }).toArray(),
+      db.collection('Users').find({}, { projection: { passwordHash: 0, password: 0, twoFactorSecret: 0, twoFactorPendingSecret: 0, twoFactorRecoveryHashes: 0 } }).sort({ role: 1, email: 1 }).toArray(),
+      db.collection('Users').findOne({ _id: tryObjectId(req.adminUser.sub) }, { projection: { email: 1, twoFactorEnabled: 1, twoFactorPendingSecret: 1, twoFactorRecoveryHashes: 1 } }),
       db.collection('Users').countDocuments(),
       db.collection('Tours').countDocuments(),
       db.collection('Bookings').countDocuments(),
       db.collection('Customers').countDocuments()
     ]);
+
+    let twoFaQrSvg = null;
+    const pendingSecret = currentAdminDoc?.twoFactorPendingSecret || null;
+    if (pendingSecret && !currentAdminDoc?.twoFactorEnabled) {
+      const otpUri = buildOtpAuthUri({ secret: pendingSecret, accountName: req.adminUser.email });
+      twoFaQrSvg = await QRCode.toString(otpUri, { type: 'svg', margin: 1, width: 170 });
+    }
 
     const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
     const failedLogins24h = allLogs.filter((l) => {
@@ -627,11 +731,19 @@ router.get('/security', requireRole('admin'), async (req, res, next) => {
       adminSection: 'security',
       logs: pg.items,
       adminUsers,
+      twoFa: {
+        enabled: Boolean(currentAdminDoc?.twoFactorEnabled),
+        pendingSecret,
+        qrSvg: twoFaQrSvg,
+        remainingRecoveryCount: Array.isArray(currentAdminDoc?.twoFactorRecoveryHashes) ? currentAdminDoc.twoFactorRecoveryHashes.length : 0,
+        newRecoveryCodes: null
+      },
       failedLogins24h,
       lockedUsersCount,
       lastBackupLog,
       verifyResult: null,
       notice: req.query.msg || null,
+      error: req.query.err || null,
       filter,
       search: req.query.search || '',
       page: pg.page,
@@ -687,14 +799,22 @@ router.post('/security/backup/verify', requireRole('admin'), async (req, res, ne
     });
 
     const db = await getDb();
-    const [allLogs, adminUsers, usersCount, toursCount, bookingsCount, customersCount] = await Promise.all([
+    const [allLogs, adminUsers, currentAdminDoc, usersCount, toursCount, bookingsCount, customersCount] = await Promise.all([
       db.collection('AuditLogs').find({}).sort({ timestamp: -1, createdAt: -1 }).limit(300).toArray(),
-      db.collection('Users').find({}, { projection: { passwordHash: 0, password: 0 } }).sort({ role: 1, email: 1 }).toArray(),
+      db.collection('Users').find({}, { projection: { passwordHash: 0, password: 0, twoFactorSecret: 0, twoFactorPendingSecret: 0, twoFactorRecoveryHashes: 0 } }).sort({ role: 1, email: 1 }).toArray(),
+      db.collection('Users').findOne({ _id: tryObjectId(req.adminUser.sub) }, { projection: { email: 1, twoFactorEnabled: 1, twoFactorPendingSecret: 1, twoFactorRecoveryHashes: 1 } }),
       db.collection('Users').countDocuments(),
       db.collection('Tours').countDocuments(),
       db.collection('Bookings').countDocuments(),
       db.collection('Customers').countDocuments()
     ]);
+
+    let twoFaQrSvg = null;
+    const pendingSecret = currentAdminDoc?.twoFactorPendingSecret || null;
+    if (pendingSecret && !currentAdminDoc?.twoFactorEnabled) {
+      const otpUri = buildOtpAuthUri({ secret: pendingSecret, accountName: req.adminUser.email });
+      twoFaQrSvg = await QRCode.toString(otpUri, { type: 'svg', margin: 1, width: 170 });
+    }
 
     const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
     const failedLogins24h = allLogs.filter((l) => {
@@ -710,11 +830,19 @@ router.post('/security/backup/verify', requireRole('admin'), async (req, res, ne
       adminSection: 'security',
       logs: pg.items,
       adminUsers,
+      twoFa: {
+        enabled: Boolean(currentAdminDoc?.twoFactorEnabled),
+        pendingSecret,
+        qrSvg: twoFaQrSvg,
+        remainingRecoveryCount: Array.isArray(currentAdminDoc?.twoFactorRecoveryHashes) ? currentAdminDoc.twoFactorRecoveryHashes.length : 0,
+        newRecoveryCodes: null
+      },
       failedLogins24h,
       lockedUsersCount,
       lastBackupLog,
       verifyResult,
       notice: null,
+      error: null,
       filter: 'all',
       search: '',
       page: pg.page,
@@ -724,6 +852,130 @@ router.post('/security/backup/verify', requireRole('admin'), async (req, res, ne
       queryString: '',
       stats: { usersCount, toursCount, bookingsCount, customersCount }
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/security/2fa/start', requireRole('admin'), async (req, res, next) => {
+  try {
+    const db = await getDb();
+    const oid = tryObjectId(req.adminUser.sub);
+    if (!oid) return res.redirect('/admin/security');
+    const secret = generateTotpSecret();
+    await db.collection('Users').updateOne(
+      { _id: oid },
+      { $set: { twoFactorPendingSecret: secret, updatedAt: new Date() } }
+    );
+    return res.redirect('/admin/security?msg=2fa_started');
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/security/2fa/cancel', requireRole('admin'), async (req, res, next) => {
+  try {
+    const db = await getDb();
+    const oid = tryObjectId(req.adminUser.sub);
+    if (oid) {
+      await db.collection('Users').updateOne({ _id: oid }, { $set: { twoFactorPendingSecret: null } });
+    }
+    return res.redirect('/admin/security');
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/security/2fa/enable', requireRole('admin'), async (req, res, next) => {
+  try {
+    const db = await getDb();
+    const oid = tryObjectId(req.adminUser.sub);
+    const code = String(req.body.totpCode || '').trim();
+    const user = oid ? await db.collection('Users').findOne({ _id: oid }) : null;
+    if (!user || !user.twoFactorPendingSecret) {
+      return res.redirect('/admin/security?err=2fa_not_started');
+    }
+    if (!verifyTotpCode(user.twoFactorPendingSecret, code, 1)) {
+      return res.redirect('/admin/security?err=2fa_invalid_code');
+    }
+
+    const recoveryCodes = generateRecoveryCodes(6);
+    const recoveryHashes = recoveryCodes.map((c) => hashRecoveryCode(c));
+
+    await db.collection('Users').updateOne(
+      { _id: oid },
+      {
+        $set: {
+          twoFactorEnabled: true,
+          twoFactorSecret: user.twoFactorPendingSecret,
+          twoFactorPendingSecret: null,
+          twoFactorRecoveryHashes: recoveryHashes,
+          updatedAt: new Date()
+        }
+      }
+    );
+
+    await writeAuditLog({ action: 'ADMIN_2FA_ENABLED', category: 'Auth', actor: req.adminUser.email, ip: req.ip, details: 'Enabled TOTP 2FA with 6 recovery codes' });
+
+    const [allLogs, adminUsers, usersCount, toursCount, bookingsCount, customersCount] = await Promise.all([
+      db.collection('AuditLogs').find({}).sort({ timestamp: -1, createdAt: -1 }).limit(300).toArray(),
+      db.collection('Users').find({}, { projection: { passwordHash: 0, password: 0, twoFactorSecret: 0, twoFactorPendingSecret: 0, twoFactorRecoveryHashes: 0 } }).sort({ role: 1, email: 1 }).toArray(),
+      db.collection('Users').countDocuments(),
+      db.collection('Tours').countDocuments(),
+      db.collection('Bookings').countDocuments(),
+      db.collection('Customers').countDocuments()
+    ]);
+    const pg = paginateList(allLogs, 1, 20);
+    return res.render('admin/security', {
+      title: 'Bảo mật, Sao lưu & Kiểm toán',
+      adminSection: 'security',
+      logs: pg.items,
+      adminUsers,
+      twoFa: { enabled: true, pendingSecret: null, qrSvg: null, remainingRecoveryCount: 6, newRecoveryCodes: recoveryCodes },
+      failedLogins24h: 0,
+      lockedUsersCount: 0,
+      lastBackupLog: null,
+      verifyResult: null,
+      notice: '2fa_enabled',
+      error: null,
+      filter: 'all',
+      search: '',
+      page: pg.page,
+      pageSize: pg.pageSize,
+      totalItems: pg.totalItems,
+      totalPages: pg.totalPages,
+      queryString: '',
+      stats: { usersCount, toursCount, bookingsCount, customersCount }
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/security/2fa/disable', requireRole('admin'), async (req, res, next) => {
+  try {
+    const db = await getDb();
+    const oid = tryObjectId(req.adminUser.sub);
+    const adminPassword = String(req.body.adminPassword || '');
+    const user = oid ? await db.collection('Users').findOne({ _id: oid }) : null;
+    if (!user || !user.passwordHash || !bcrypt.compareSync(adminPassword, String(user.passwordHash))) {
+      return res.redirect('/admin/security?err=2fa_wrong_password');
+    }
+
+    await db.collection('Users').updateOne(
+      { _id: oid },
+      {
+        $set: {
+          twoFactorEnabled: false,
+          twoFactorSecret: null,
+          twoFactorPendingSecret: null,
+          twoFactorRecoveryHashes: [],
+          updatedAt: new Date()
+        }
+      }
+    );
+    await writeAuditLog({ action: 'ADMIN_2FA_DISABLED', category: 'Auth', severity: 'Warning', actor: req.adminUser.email, ip: req.ip });
+    return res.redirect('/admin/security?msg=2fa_disabled');
   } catch (err) {
     next(err);
   }
@@ -753,13 +1005,14 @@ router.post('/security/users/:id/unlock', requireRole('admin'), async (req, res,
   }
 });
 
-// CMS Management (TravelArticles + contentSections + ContactMessages)
+// CMS Management (TravelArticles + contentSections + siteSettings + ContactMessages)
 router.get('/cms', async (req, res, next) => {
   try {
-    const tab = ['articles', 'sections', 'contacts'].includes(req.query.tab) ? req.query.tab : 'articles';
+    const tab = ['articles', 'sections', 'settings', 'contacts'].includes(req.query.tab) ? req.query.tab : 'articles';
     const search = String(req.query.search || '').trim().toLowerCase();
+    const pageFilter = String(req.query.pageKey || '').trim().toLowerCase();
 
-    const [articles, sections, contacts] = await Promise.all([
+    const [articles, sections, contacts, siteSettings] = await Promise.all([
       cache.getOrSet('admin:cms_articles', 20000, async () => {
         const db = await getDb();
         return db.collection('TravelArticles').find({}).sort({ publishedAt: -1, createdAt: -1 }).toArray();
@@ -771,16 +1024,22 @@ router.get('/cms', async (req, res, next) => {
       cache.getOrSet('admin:cms_contacts', 20000, async () => {
         const db = await getDb();
         return db.collection('ContactMessages').find({}).sort({ createdAt: -1 }).toArray();
-      })
+      }),
+      getSiteConfig()
     ]);
 
     let sourceList = articles;
-    if (tab === 'sections') sourceList = sections;
+    if (tab === 'sections') {
+      sourceList = pageFilter
+        ? sections.filter((s) => String(s.pageKey || '').toLowerCase() === pageFilter)
+        : sections;
+    }
     if (tab === 'contacts') sourceList = contacts;
+    if (tab === 'settings') sourceList = [];
 
-    const filtered = search
+    const filtered = search && tab !== 'settings'
       ? sourceList.filter((item) => {
-        const hay = `${item.title || ''} ${item.category || ''} ${item.pageKey || ''} ${item.sectionKey || ''} ${item.fullName || ''} ${item.email || ''} ${item.subject || ''}`.toLowerCase();
+        const hay = `${item.title || ''} ${item.category || ''} ${item.pageKey || ''} ${item.sectionKey || ''} ${item.eyecatch || ''} ${item.fullName || ''} ${item.email || ''} ${item.subject || ''}`.toLowerCase();
         return hay.includes(search);
       })
       : sourceList;
@@ -788,12 +1047,16 @@ router.get('/cms', async (req, res, next) => {
     const pg = paginateList(filtered, req.query.page, 12);
     const qs = new URLSearchParams({ tab });
     if (req.query.search) qs.set('search', req.query.search);
+    if (pageFilter && tab === 'sections') qs.set('pageKey', pageFilter);
 
     res.render('admin/cms', {
       title: 'Quản trị nội dung (CMS)',
       adminSection: 'cms',
       tab,
       items: pg.items,
+      siteSettings,
+      pageOptions: CMS_PAGE_OPTIONS,
+      pageFilter,
       counts: {
         articles: articles.length,
         sections: sections.length,
@@ -955,22 +1218,161 @@ router.post('/cms/articles/:id/delete', requireRole('admin'), async (req, res, n
   }
 });
 
+router.post('/cms/sections/seed-defaults', async (req, res, next) => {
+  try {
+    const db = await getDb();
+    const now = new Date();
+    let createdCount = 0;
+    for (const def of DEFAULT_PAGE_SECTIONS) {
+      const existing = await db.collection('contentSections').findOne({
+        pageKey: def.pageKey,
+        sectionKey: def.sectionKey
+      });
+      if (!existing) {
+        await db.collection('contentSections').insertOne({
+          ...def,
+          isPublished: true,
+          isEnabled: true,
+          createdAt: now,
+          updatedAt: now
+        });
+        createdCount += 1;
+      }
+    }
+    clearAllCaches();
+    await writeAuditLog({ action: 'CMS_SECTIONS_SEEDED', category: 'CMS', actor: req.adminUser.email, ip: req.ip, details: `Seeded ${createdCount} default page section(s)` });
+    return res.redirect('/admin/cms?tab=sections&msg=seeded');
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/cms/sections/create', async (req, res, next) => {
+  try {
+    const db = await getDb();
+    const pageKey = String(req.body.pageKey || 'home').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'home';
+    const sectionKey = String(req.body.sectionKey || 'hero').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'hero';
+    const eyecatch = String(req.body.eyecatch || '').trim().slice(0, 120);
+    const title = String(req.body.title || '').trim().slice(0, 220);
+    const description = String(req.body.description || '').trim().slice(0, 600);
+    const ctaLabel = String(req.body.ctaLabel || '').trim().slice(0, 80);
+    const rawCtaUrl = String(req.body.ctaUrl || '').trim();
+    const ctaUrl = isSafeLocalUrl(rawCtaUrl) ? rawCtaUrl : '';
+    const rawHero = String(req.body.heroImageUrl || '').trim();
+    const heroImageUrl = (rawHero && isSafeExternalHttpsUrl(rawHero)) ? rawHero : '';
+    const isPublished = req.body.isPublished === 'true' || req.body.isPublished === 'on';
+    const now = new Date();
+
+    await db.collection('contentSections').updateOne(
+      { pageKey, sectionKey },
+      {
+        $set: {
+          pageKey,
+          sectionKey,
+          eyecatch,
+          title,
+          description,
+          ctaLabel,
+          ctaUrl,
+          heroImageUrl,
+          isPublished,
+          isEnabled: isPublished,
+          updatedAt: now
+        },
+        $setOnInsert: { displayOrder: 1, createdAt: now }
+      },
+      { upsert: true }
+    );
+    clearAllCaches();
+    await writeAuditLog({ action: 'CMS_SECTION_SAVED', category: 'CMS', actor: req.adminUser.email, ip: req.ip, details: `${pageKey}:${sectionKey} (${title})` });
+    return res.redirect(`/admin/cms?tab=sections&pageKey=${encodeURIComponent(pageKey)}&msg=updated`);
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.post('/cms/sections/:id/edit', async (req, res, next) => {
   try {
     const db = await getDb();
     const oid = tryObjectId(req.params.id);
     if (oid) {
-      const title = String(req.body.title || '').trim();
-      const description = String(req.body.description || '').trim();
+      const eyecatch = String(req.body.eyecatch || '').trim().slice(0, 120);
+      const title = String(req.body.title || '').trim().slice(0, 220);
+      const description = String(req.body.description || '').trim().slice(0, 600);
+      const ctaLabel = String(req.body.ctaLabel || '').trim().slice(0, 80);
+      const rawCtaUrl = String(req.body.ctaUrl || '').trim();
+      const ctaUrl = isSafeLocalUrl(rawCtaUrl) ? rawCtaUrl : '';
+      const rawHero = String(req.body.heroImageUrl || '').trim();
+      const heroImageUrl = (rawHero && isSafeExternalHttpsUrl(rawHero)) ? rawHero : '';
       const isPublished = req.body.isPublished === 'true' || req.body.isPublished === 'on';
       await db.collection('contentSections').updateOne(
         { _id: oid },
-        { $set: { title, description, isPublished, isEnabled: isPublished, updatedAt: new Date() } }
+        {
+          $set: {
+            eyecatch,
+            title,
+            description,
+            ctaLabel,
+            ctaUrl,
+            heroImageUrl,
+            isPublished,
+            isEnabled: isPublished,
+            updatedAt: new Date()
+          }
+        }
       );
       clearAllCaches();
       await writeAuditLog({ action: 'CMS_SECTION_UPDATED', category: 'CMS', actor: req.adminUser.email, ip: req.ip, details: `${oid} (${title})` });
     }
-    return res.redirect('/admin/cms?tab=sections&msg=updated');
+    const pageKey = String(req.body.returnPageKey || '').trim();
+    return res.redirect(`/admin/cms?tab=sections${pageKey ? '&pageKey=' + encodeURIComponent(pageKey) : ''}&msg=updated`);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/cms/sections/:id/delete', requireRole('admin'), async (req, res, next) => {
+  try {
+    const db = await getDb();
+    const oid = tryObjectId(req.params.id);
+    if (oid) {
+      await db.collection('contentSections').deleteOne({ _id: oid });
+      clearAllCaches();
+      await writeAuditLog({ action: 'CMS_SECTION_DELETED', category: 'CMS', severity: 'Warning', actor: req.adminUser.email, ip: req.ip, details: String(oid) });
+    }
+    return res.redirect('/admin/cms?tab=sections&msg=deleted');
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/cms/settings', async (req, res, next) => {
+  try {
+    const db = await getDb();
+    const rawAnnUrl = String(req.body.announcementUrl || '').trim();
+    const payload = {
+      settingsKey: 'hv_node_global',
+      brandName: String(req.body.brandName || 'HV Travel').trim().slice(0, 60),
+      brandTagline: String(req.body.brandTagline || '').trim().slice(0, 80),
+      hotline: String(req.body.hotline || '').trim().slice(0, 40),
+      secondaryPhone: String(req.body.secondaryPhone || '').trim().slice(0, 40),
+      supportEmail: String(req.body.supportEmail || '').trim().slice(0, 120),
+      officeAddress: String(req.body.officeAddress || '').trim().slice(0, 240),
+      businessHours: String(req.body.businessHours || '').trim().slice(0, 120),
+      announcementBar: String(req.body.announcementBar || '').trim().slice(0, 240),
+      announcementUrl: isSafeLocalUrl(rawAnnUrl) ? rawAnnUrl : '/promotions',
+      footerAbout: String(req.body.footerAbout || '').trim().slice(0, 500),
+      updatedAt: new Date()
+    };
+
+    await db.collection('siteSettings').updateOne(
+      { settingsKey: 'hv_node_global' },
+      { $set: payload, $setOnInsert: { createdAt: new Date() } },
+      { upsert: true }
+    );
+    clearAllCaches();
+    await writeAuditLog({ action: 'CMS_SITE_SETTINGS_UPDATED', category: 'CMS', actor: req.adminUser.email, ip: req.ip, details: `Hotline=${payload.hotline}, Announcement=${payload.announcementBar ? 'ON' : 'OFF'}` });
+    return res.redirect('/admin/cms?tab=settings&msg=settings_saved');
   } catch (err) {
     next(err);
   }

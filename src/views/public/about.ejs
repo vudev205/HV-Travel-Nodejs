@@ -1,10 +1,15 @@
 <%- include('../partials/public-header') %>
 
+<% const aboutHero = cmsSection('about', 'hero', {
+  eyecatch: t('Hồ sơ năng lực', 'Corporate Profile'),
+  title: t('HV Travel — Nền tảng lữ hành chuẩn doanh nghiệp', 'HV Travel — Enterprise Digital Travel Platform'),
+  description: t('Kết nối hệ sinh thái khách sạn 4–5 sao, hãng hàng không nội địa và đội ngũ hướng dẫn viên chuyên nghiệp tại 63 tỉnh thành Việt Nam.', 'Connecting verified 4–5 star hotels, domestic airlines, and licensed tour guides across Vietnam.')
+}); %>
 <section class="border-b border-line bg-[#0A2540] py-12 text-white">
   <div class="mx-auto max-w-[1100px] px-4 sm:px-6">
-    <p class="text-[12px] font-semibold uppercase tracking-wider text-sky-400"><%= t('Hồ sơ năng lực', 'Corporate Profile') %></p>
-    <h1 class="mt-2 text-[30px] font-extrabold tracking-tight sm:text-[36px]"><%= t('HV Travel — Nền tảng lữ hành số chuẩn doanh nghiệp', 'HV Travel — Enterprise Digital Travel Platform') %></h1>
-    <p class="mt-3 max-w-2xl text-[15px] leading-relaxed text-slate-300"><%= t('Kết nối hệ sinh thái khách sạn 4–5 sao, hãng hàng không nội địa và đội ngũ hướng dẫn viên chuyên nghiệp tại 63 tỉnh thành Việt Nam.', 'Connecting verified 4–5 star hotels, domestic airlines, and licensed tour guides across Vietnam.') %></p>
+    <p class="text-[12px] font-semibold uppercase tracking-wider text-sky-400"><%= aboutHero.eyecatch %></p>
+    <h1 class="mt-2 text-[30px] font-extrabold tracking-tight sm:text-[36px]"><%= aboutHero.title %></h1>
+    <p class="mt-3 max-w-2xl text-[15px] leading-relaxed text-slate-300"><%= aboutHero.description %></p>
   </div>
 </section>
 

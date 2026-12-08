@@ -49,16 +49,26 @@
   </style>
 </head>
 <body class="min-h-screen flex flex-col bg-white text-ink-primary">
+  <% if (siteConfig && siteConfig.announcementBar) { %>
+    <div class="bg-[#0052AD] text-white text-[12px]">
+      <div class="mx-auto flex min-h-8 max-w-[1200px] items-center justify-center gap-2 px-4 py-1 text-center sm:px-6">
+        <span><%= siteConfig.announcementBar %></span>
+        <% if (siteConfig.announcementUrl) { %>
+          <a href="<%= siteConfig.announcementUrl %>" class="font-semibold underline hover:text-sky-200"><%= t('Xem ngay', 'View') %></a>
+        <% } %>
+      </div>
+    </div>
+  <% } %>
   <!-- 36px Corporate Navy Utility Bar -->
   <div class="bg-[#0A2540] text-slate-300 text-[12px]">
     <div class="mx-auto flex h-9 max-w-[1200px] items-center justify-between px-4 sm:px-6">
       <div class="flex items-center gap-4">
-        <a href="tel:19001808" class="inline-flex items-center gap-1.5 hover:text-white tabular-nums">
+        <a href="tel:<%= String(siteConfig?.hotline || '19001808').replace(/\s+/g, '') %>" class="inline-flex items-center gap-1.5 hover:text-white tabular-nums">
           <svg class="size-3.5 text-sky-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 6.75c0 8.284 6.716 15 15 15h2.25a2.25 2.25 0 002.25-2.25v-1.372c0-.516-.351-.966-.852-1.091l-4.423-1.106c-.44-.11-.902.055-1.173.417l-.97 1.293c-.282.376-.769.542-1.21.38a12.035 12.035 0 01-7.143-7.143c-.162-.441.004-.928.38-1.21l1.293-.97c.363-.271.527-.734.417-1.173L6.963 3.102a1.125 1.125 0 00-1.091-.852H4.5A2.25 2.25 0 002.25 4.5v2.25z"/></svg>
-          <span>Hotline 24/7: <strong class="text-white">1900 1808</strong></span>
+          <span>Hotline 24/7: <strong class="text-white"><%= siteConfig?.hotline || '1900 1808' %></strong></span>
         </a>
         <span class="hidden sm:inline text-white/20">|</span>
-        <span class="hidden sm:inline">cskh@hvtravel.vn</span>
+        <span class="hidden sm:inline"><%= siteConfig?.supportEmail || 'cskh@hvtravel.vn' %></span>
       </div>
       <div class="flex items-center gap-3">
         <a href="/contact" class="hidden sm:inline hover:text-white"><%= t('Hỗ trợ', 'Support') %></a>
@@ -80,7 +90,7 @@
         </span>
         <div>
           <span class="block text-[18px] font-extrabold leading-none tracking-tight text-[#0A2540]">HV<span class="text-brand">Travel</span></span>
-          <span class="mt-0.5 block text-[10px] font-semibold uppercase tracking-wider text-ink-muted"><%= t('Lữ hành & Vé trực tuyến', 'Tours & E-Tickets') %></span>
+          <span class="mt-0.5 block text-[10px] font-semibold uppercase tracking-wider text-ink-muted"><%= t(siteConfig?.brandTagline || 'Lữ hành & Vé trực tuyến', 'Tours & E-Tickets') %></span>
         </div>
       </a>
 

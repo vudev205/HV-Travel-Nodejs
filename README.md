@@ -60,27 +60,27 @@ flowchart LR
 ### Cổng khách hàng (Public Storefront & Customer Portal)
 - **Trang chủ & Tìm kiếm tour:** Thanh tìm kiếm nhanh theo điểm đến/vùng miền, khu vực tour nổi bật, mã khuyến mãi và cẩm nang du lịch.
 - **Danh mục & Bộ lọc đa điều kiện (`/tours`):** Lọc theo từ khóa, vùng miền, khoảng giá, chính sách hủy miễn phí, sắp xếp theo giá/đánh giá và phân trang.
-- **Chi tiết tour (`/tours/:idOrSlug`):** Thư viện ảnh an toàn có dự phòng tự động, lịch trình chi tiết từng ngày, hạng mục bao gồm/không bao gồm, chính sách hủy, đánh giá đã kiểm duyệt và giá khởi hành.
-- **Luồng đặt tour khép kín (`/booking/*`):**
-  1. Tính tạm tính trực tiếp trên giao diện, nhưng **máy chủ tính lại toàn bộ đơn giá và xác thực mã giảm giá (`Promotions`)**.
-  2. Chọn phương thức thanh toán (**VNPAY-QR**, **MoMo**, **Thẻ quốc tế Visa/Mastercard/JCB**, **Chuyển khoản ngân hàng**).
-  3. Tự động ghi nhận giao dịch vào `Payments`, cập nhật trạng thái `Bookings` và xuất **Vé điện tử (E-Ticket)** cùng **Hóa đơn VAT 8%** chuẩn in PDF.
-- **Tra cứu đặt chỗ công khai (`/lookup`):** Xác thực bằng cặp **Mã đơn hàng + Email/Số điện thoại**, cấp cookie ký số HMAC tạm thời để xem vé và hóa đơn an toàn.
-- **Cổng thành viên (`/portal`) & Quên mật khẩu qua SMTP OTP:** Đăng ký/đăng nhập, **Quên mật khẩu & đặt lại mật khẩu bằng mã OTP 6 số gửi qua Gmail/SMTP (`nodemailer` + collection `otp_verifications`, hết hạn 5 phút, tối đa 5 lần thử, chống dò email OWASP)**, quản lý hồ sơ, xem lịch sử đơn đặt chỗ, gửi yêu cầu hủy tour và viết đánh giá xác thực.
+- **Chi tiết tour (`/tours/:idOrSlug`):** Thư viện ảnh an toàn có dự phòng tự động, **lịch khởi hành & trạng thái ghép đoàn trực tiếp** (`Đã đủ đoàn — Chắc chắn khởi hành` vs `Đang mở ghép đoàn · Cần thêm X khách`), lịch trình chi tiết từng ngày, hạng mục bao gồm/không bao gồm, chính sách hủy, đánh giá đã kiểm duyệt và bảng giá Người lớn / Trẻ em / Em bé / Phụ thu phòng đơn.
+- **Luồng đặt tour nghiệp vụ lữ hành đầy đủ (`/booking/*`):**
+  1. Chọn ngày khởi hành & **hình thức ghép đoàn** (ghép đoàn linh hoạt, chuyển nhanh 1 chạm sang ngày gần nhất đã đủ đoàn nếu ngày đang chọn ít khách, hoặc đặt đoàn riêng), nhập số **Người lớn / Trẻ em / Em bé (<2 tuổi) / Phòng đơn**, lập **Danh sách hành khách** (xuất bảo hiểm du lịch & nhận phòng) và bấm **Áp dụng mã giảm giá trực tiếp (`POST /booking/validate-coupon`)** với đơn giá tính lại **100% ở phía máy chủ**.
+  2. Chọn **Đặt cọc giữ chỗ 30%** hoặc **Thanh toán toàn bộ 100%** qua **VNPAY-QR**, **MoMo**, **Thẻ quốc tế**, hoặc **Chuyển khoản ngân hàng (giữ chỗ 24 giờ)**.
+  3. Tự động ghi nhận giao dịch vào `Payments`, cập nhật trạng thái `Bookings` và xuất **Vé điện tử (E-Ticket)** có **mã QR thực** + bảng danh sách hành khách cùng **Hóa đơn VAT 8%** chuẩn in PDF.
+- **Tra cứu đặt chỗ công khai (`/lookup`):** Xác thực bằng cặp **Mã đơn hàng + Email/Số điện thoại**, bảo vệ bằng `paymentRateLimiter`, cấp cookie ký số HMAC tạm thời để xem vé và hóa đơn an toàn.
+- **Cổng thành viên (`/portal`) & Quên mật khẩu qua OTP:** Đăng ký/đăng nhập, quên mật khẩu bằng mã OTP 6 số (`nodemailer` + collection `otp_verifications`, hết hạn 5 phút, tối đa 5 lần thử, chống dò email OWASP), giao diện chia 3 tab (Chuyến đi & checklist chuẩn bị khởi hành, Đánh giá, Hồ sơ cá nhân).
 - **Mô hình Học máy Gợi ý Tour (`Biased SVD Matrix Factorization`):** Huấn luyện thật ngay trong Node.js trên dữ liệu `Bookings` + `Reviews` thực tế của MongoDB Atlas (chia 80/20 Train/Validation, tối ưu SGD có điều chuẩn L2 & early-stopping checkpoint, lưu trọng số vào collection `MlModels`), hỗ trợ **Fold-in** cho khách vãng lai qua lịch sử click xem tour và trang theo dõi `/admin/ml` có biểu đồ RMSE theo Epoch + nút Retrain trực tiếp.
-- **Trợ lý AI Groq (`POST /api/ai/chat`):** Khung chat nổi chuẩn doanh nghiệp kết nối **Groq API (`openai/gpt-oss-120b`)**, nạp dữ liệu thật từ MongoDB (`Tours`, `Promotions` + ngữ cảnh tour đang xem) để tư vấn hành trình và hướng dẫn sử dụng website; hỗ trợ fallback thông minh khi chưa cấu hình API key.
+- **Trợ lý tư vấn & Đặt tour trực tiếp trong chat (`POST /api/ai/chat`, `POST /api/ai/book`):** Kết nối **Groq API (`openai/gpt-oss-120b`)**, nạp dữ liệu thật từ MongoDB (`Tours`, `Promotions`, ngữ cảnh tour đang xem), tự động hiển thị **Phiếu đặt chỗ nhanh ngay trong khung chat** để khách xác nhận tạo đơn và chuyển thẳng sang trang thanh toán; tích hợp **3 lớp chống bào token** (burst 6 req/phút, 35 req/giờ, chống spam trùng câu trong 20s, giới hạn 500 ký tự và trần token ngày `AI_DAILY_TOKEN_CAP`).
 - **Đa ngôn ngữ VI / EN (`/lang/:code`):** Lưu lựa chọn qua cookie `hv_lang`.
-- **Tối ưu hiệu năng (Multi-Layer Cache & Shimmer Skeleton):** Cache RAM TTL có single-flight coalescing cho cả trang khách và toàn bộ tab `/admin/*` (tự động xóa cache khi cập nhật dữ liệu), kết hợp `Cache-Control` (`s-maxage` + `stale-while-revalidate`) cho Vercel Edge CDN và hiệu ứng Shimmer Skeleton khi tải ảnh, chuyển trang/tab, tải biểu đồ `Chart.js` và chờ AI phản hồi.
+- **Tối ưu hiệu năng (Multi-Layer Cache & Solid Route-Aware Skeleton):** Cache RAM TTL có single-flight coalescing cho cả trang khách và toàn bộ tab `/admin/*`, kết hợp `Cache-Control` (`s-maxage` + `stale-while-revalidate`) cho Vercel Edge CDN và hiệu ứng Skeleton đồng bộ theo tuyến đường.
 
 ### Cổng quản trị doanh nghiệp (`/admin`)
 - **Bảng điều khiển tổng quan (`/admin`):** Dải chỉ số KPI doanh thu/đơn hàng/khách hàng/sản phẩm đồng bộ thời gian thực, **biểu đồ doanh thu tương tác `Chart.js`** (lọc 7 ngày / Tháng / Năm) và bảng đơn đặt gần nhất.
 - **Quản lý sản phẩm tour (`/admin/tours`):** Tìm kiếm, lọc trạng thái, thêm mới, chỉnh sửa và xóa mềm (`status: Deleted`).
 - **Quản lý đơn đặt tour (`/admin/bookings`):** Thống kê theo trạng thái, tìm kiếm, phân trang, xem chi tiết lịch sử thay đổi và cập nhật trạng thái điều hành (`Pending`, `Confirmed`, `Paid`, `Completed`, `Cancelled`, `Refunded`).
 - **Khách hàng, Thanh toán & Khuyến mãi:** Danh bạ khách hàng (đã lược bỏ trường mật khẩu ở tầng query), đối soát giao dịch cổng thanh toán và quản lý mã giảm giá.
-- **Quản trị nội dung CMS (`/admin/cms`):** Quản lý 3 phân hệ dùng chung trực tiếp với ASP.NET Core gồm **Bài viết Cẩm nang (`TravelArticles` — CRUD đầy đủ)**, **Khối nội dung trang (`contentSections`)** và **Hộp thư liên hệ (`ContactMessages`)**.
+- **Quản trị nội dung CMS đầy đủ theo từng trang (`/admin/cms`):** 4 phân hệ đồng bộ trực tiếp ra giao diện công khai: **Bài viết Cẩm nang (`TravelArticles`)**, **Nội dung từng trang (`contentSections` — lọc & tạo/chỉnh sửa trực tiếp Hero cho cả 7 trang `home`, `tours`, `destinations`, `promotions`, `inspiration`, `about`, `contact`)**, **Cấu hình chung Website (`siteSettings` — Hotline, Email, Địa chỉ, Giờ làm việc, Thanh thông báo đầu trang, Footer)** và **Hộp thư liên hệ (`ContactMessages`)**.
 - **Phân trang chuẩn hóa toàn bộ bảng quản trị:** Phân trang đánh số (`Trước / 1 2 3 ... / Sau`) kèm bộ lọc & đếm tổng số bản ghi trên tất cả phân hệ `/admin/tours`, `/admin/bookings`, `/admin/customers`, `/admin/payments`, `/admin/promotions`, `/admin/reviews`, `/admin/cms`, `/admin/security`.
 - **Kiểm duyệt đánh giá (`/admin/reviews`):** Phê duyệt hoặc từ chối nhận xét khách hàng ngay trên bảng quản trị.
-- **Trung tâm Bảo mật & Nhật ký kiểm toán (`/admin/security`):** Giám sát nhật ký `AuditLogs` cho các hành động đăng nhập, tạo/cập nhật đơn hàng, chỉnh sửa tour và kiểm duyệt.
+- **Trung tâm Bảo mật, 2FA & Sao lưu (`/admin/security`):** Xác thực hai lớp **Admin 2FA TOTP (RFC 6238 + mã QR + 6 mã khôi phục dùng một lần)**, sao lưu & kiểm tra toàn vẹn CSDL JSON bằng chữ ký **SHA-256**, mở khóa tài khoản bị khóa và giám sát nhật ký `AuditLogs`.
 
 ---
 
@@ -94,7 +94,7 @@ flowchart LR
 | **A04 — Insecure Design** | Tính toán giá tour, khấu trừ mã ưu đãi và giới hạn số lượng hành khách **100% ở phía máy chủ** (không tin cậy tổng tiền gửi từ trình duyệt). | [src/routes/booking.routes.js](src/routes/booking.routes.js) |
 | **A05 — Security Misconfiguration** | Thiết lập **Helmet** với **Content-Security-Policy (CSP)**, `Referrer-Policy`, `Cache-Control: no-store` cho mọi trang `/admin/*` & `/portal`, ẩn stack trace chi tiết ở môi trường production. | [src/middlewares/security.js](src/middlewares/security.js), [src/app.js](src/app.js) |
 | **A06 — Vulnerable Components** | Sử dụng thư viện phiên bản hiện hành thuần CommonJS, không phụ thuộc gói cũ bị lỗ hổng đã biết. | [package.json](package.json) |
-| **A07 — Auth Failures & CSRF** | Bảo vệ **Double-Submit Signed HMAC CSRF** (`hv_csrf`), giới hạn tần suất (`express-rate-limit`), khóa tài khoản quản trị 15 phút sau 5 lần sai + mở khóa bởi Admin, thu hồi ngay phiên JWT cũ bằng **`tokenVersion`** khi đổi/reset mật khẩu, chặn Open Redirect bằng `isSafeLocalUrl()`. | [src/middlewares/security.js](src/middlewares/security.js), [src/middlewares/auth.js](src/middlewares/auth.js) |
+| **A07 — Auth Failures, 2FA, Anti-DDoS & Anti-Scraper** | Xác thực hai lớp **Admin 2FA TOTP (RFC 6238)** + mã dự phòng, **Double-Submit Signed HMAC CSRF** (`hv_csrf`), **giới hạn tần suất đa tầng** (toàn site 180 req/phút chống DDoS, thanh toán/đặt chỗ/tra cứu 15 req/15p, bot AI 6 req/phút + 35 req/giờ + trần token ngày), chặn AI crawler/scraper (`robots.txt` + `X-Robots-Tag: noai, noimageai` + 403 cho GPTBot/ClaudeBot/CCBot/Bytespider...), khóa tài khoản 15p sau 5 lần sai, thu hồi JWT bằng `tokenVersion`. | [src/middlewares/security.js](src/middlewares/security.js), [src/services/totpService.js](src/services/totpService.js), [public/robots.txt](public/robots.txt) |
 | **A08 — Data Integrity & Backup DR** | Sao lưu CSDL JSON toàn bộ 10 collection kèm chữ ký **SHA-256 checksum** (`POST /admin/security/backup/download` & `npm run backup`) + công cụ xác minh toàn vẹn (`POST /admin/security/backup/verify`) phát hiện mọi chỉnh sửa trái phép. | [src/services/backupService.js](src/services/backupService.js), [scripts/backup-db.js](scripts/backup-db.js) |
 | **A09 — Logging & Monitoring** | Ghi nhật ký kiểm toán tập trung vào collection `AuditLogs`, thống kê cảnh báo/đăng nhập sai 24h và lọc theo phân loại trên `/admin/security`. | [src/middlewares/security.js](src/middlewares/security.js), [src/views/admin/security.ejs](src/views/admin/security.ejs) |
 | **A10 — SSRF Defense** | Hàm `isSafeExternalHttpsUrl()` chặn giao thức không phải `https://`, `localhost`, dải IP nội bộ RFC1918 & metadata cloud (`169.254.169.254`), khóa host gọi AI vào allowlist `api.groq.com`. | [src/middlewares/security.js](src/middlewares/security.js), [src/services/groqAi.js](src/services/groqAi.js) |
@@ -165,7 +165,9 @@ Hệ thống đọc/ghi trực tiếp trên database **`HV-Travel`** dùng chung
 | `GET` | `/api/health` | Công khai | Kiểm tra trạng thái server và ping MongoDB Atlas |
 | `GET` | `/api/tours?limit=20` | Công khai | Danh sách tour mở bán kèm giá và ảnh chuẩn hóa (có Vercel Edge Cache) |
 | `GET` | `/api/tours/:idOrSlug` | Công khai | Chi tiết đầy đủ một sản phẩm tour |
-| `POST` | `/api/ai/chat` | Công khai (CSRF + Rate Limit) | Trợ lý AI Groq tư vấn tour thật từ MongoDB & hướng dẫn sử dụng website |
+| `POST` | `/api/ai/chat` | Công khai (CSRF + AI Burst/Hourly/Token Guard) | Trợ lý tư vấn tour thật từ MongoDB, hỗ trợ trả về phiếu đặt chỗ nhanh |
+| `POST` | `/api/ai/book` | Công khai (CSRF + Payment Rate Limit) | Tạo đơn đặt tour trực tiếp ngay từ khung chat trợ lý và cấp quyền thanh toán |
+| `POST` | `/booking/validate-coupon` | Công khai (CSRF + Payment Rate Limit) | Kiểm tra mã khuyến mãi trực tiếp và tính mức giảm giá từ máy chủ |
 | `GET` | `/api/ml/status` | Công khai | Trạng thái phiên bản, siêu tham số và chỉ số RMSE/MAE/HitRate@4 của mô hình SVD |
 | `POST` | `/api/ml/recommend` | Công khai (CSRF) | Suy luận Top tour gợi ý cá nhân hóa (SVD User Vector + Session Fold-in) |
 | `GET` | `/api/dashboard/revenue?range=week\|month\|year` | Admin JWT | Dữ liệu doanh thu tổng hợp cho biểu đồ `Chart.js` |
@@ -253,14 +255,12 @@ Chạy bộ kiểm thử tích hợp & bảo mật OWASP bằng **Node.js Built-
 npm test
 ```
 
-Phạm vi kiểm thử (`tests/app.test.mjs` — **9/9 test cases**):
-- Kết nối thực tế tới MongoDB Atlas `HV-Travel` qua `/api/health` và `/api/tours`
-- Kiểm tra HTTP security headers (`Content-Security-Policy`, `X-Content-Type-Options`)
-- Render HTTP 200 cho toàn bộ 10 trang công khai và trang chi tiết tour thật từ database
-- Bảo vệ xác thực quản trị (`/admin` chuyển hướng `302`, `/api/dashboard/revenue` trả `401`)
-- Chặn tấn công **IDOR** trên `/booking/eticket/:id` (`403`)
-- Chặn tấn công **CSRF** khi `POST /contact` thiếu token (`403`)
-- Luồng đăng nhập quản trị đầy đủ kèm CSRF và xác minh render HTTP 200 cho toàn bộ 9 trang `/admin/*` + API doanh thu 12 tháng
+Phạm vi kiểm thử (`tests/app.test.mjs` — **17/17 test cases**):
+- Kết nối thực tế tới MongoDB Atlas `HV-Travel`, kiểm tra HTTP security headers (`CSP`, `X-Content-Type-Options`, `X-Robots-Tag: noai`) và render HTTP 200 cho toàn bộ trang công khai + chi tiết tour
+- Chặn tấn công **OWASP Top 10**: IDOR (`403`), CSRF (`403`), NoSQL injection sanitizer, SSRF URL allowlist, Admin `no-store`, sao lưu JSON + phát hiện giả mạo chữ ký **SHA-256**
+- Kiểm thử **Admin 2FA TOTP (RFC 6238)** + mã dự phòng, **Anti-AI-Scraper** (`/robots.txt` + chặn `GPTBot` `403`), **chống bào token AI** (>500 ký tự `400`, chống lặp `429`) và **đặt tour trực tiếp qua bot** (`POST /api/ai/book`)
+- Kiểm thử **nghiệp vụ lữ hành cốt lõi**: lịch khởi hành & gợi ý ghép đoàn, tính giá Người lớn/Trẻ em/Em bé/Phòng đơn/Cọc 30%, kiểm tra mã khuyến mãi trực tiếp (`POST /booking/validate-coupon`)
+- Kiểm thử luồng đăng nhập Admin & render HTTP 200 toàn bộ 21 tuyến quản trị (bao gồm `/admin/cms?tab=settings`, `/admin/ml`, `/admin/security`) + API doanh thu + mô hình Biased SVD ML + Quên mật khẩu OTP
 
 ---
 

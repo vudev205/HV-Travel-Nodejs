@@ -172,22 +172,145 @@ const authRateLimiter = rateLimit({
   message: 'Quá nhiều yêu cầu xác thực. Vui lòng thử lại sau 15 phút.'
 });
 
+// Global site-wide anti-DDoS rate limiter
+const globalDdosLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 180,
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: false,
+  skip: (req) => req.path === '/api/health' || req.path === '/api/ping',
+  handler: (req, res) => {
+    writeAuditLog({
+      action: 'DDOS_RATE_LIMIT_TRIGGERED',
+      category: 'Security',
+      severity: 'Warning',
+      actor: req.adminUser?.email || req.customerUser?.email || 'anonymous',
+      ip: req.ip,
+      details: `Exceeded global 180 req/min limit on ${req.originalUrl}`,
+      success: false
+    });
+    if ((req.originalUrl || '').startsWith('/api')) {
+      return res.status(429).json({ error: 'Hệ thống nhận quá nhiều yêu cầu từ địa chỉ của bạn. Vui lòng thử lại sau 1 phút.' });
+    }
+    return res.status(429).send('Bạn đang gửi yêu cầu quá nhanh. Vui lòng chờ 1 phút rồi tải lại trang.');
+  }
+});
+
+// Dedicated strict rate limiter for booking creation, payment submission, and booking lookup
+const paymentRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 15,
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: false,
+  handler: (req, res) => {
+    writeAuditLog({
+      action: 'PAYMENT_RATE_LIMIT_TRIGGERED',
+      category: 'Payment',
+      severity: 'Warning',
+      actor: req.customerUser?.email || 'guest',
+      ip: req.ip,
+      details: `Exceeded payment/booking limit on ${req.originalUrl}`,
+      success: false
+    });
+    if ((req.originalUrl || '').startsWith('/api')) {
+      return res.status(429).json({ error: 'Bạn thao tác đặt chỗ/thanh toán quá nhanh. Vui lòng thử lại sau 15 phút.' });
+    }
+    return res.status(429).send('Bạn đang gửi quá nhiều yêu cầu đặt chỗ/thanh toán. Vui lòng thử lại sau 15 phút.');
+  }
+});
+
 const apiRateLimiter = rateLimit({
   windowMs: 60 * 1000,
-  max: 120,
+  max: 100,
   standardHeaders: true,
   legacyHeaders: false,
   validate: false
 });
 
-const aiRateLimiter = rateLimit({
-  windowMs: 5 * 60 * 1000,
-  max: 25,
+// Two-tier AI bot anti-token-drain protection (burst + hourly)
+const aiBurstLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 6,
   standardHeaders: true,
   legacyHeaders: false,
   validate: false,
-  message: { error: 'Bạn đang gửi câu hỏi hơi nhanh. Vui lòng chờ ít phút rồi thử lại.' }
+  message: { error: 'Bạn đang gửi tin nhắn hơi nhanh (tối đa 6 câu/phút). Vui lòng đợi vài giây.' }
 });
+
+const aiRateLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 35,
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: false,
+  message: { error: 'Bạn đã dùng hết hạn mức hỏi trợ lý trong giờ này. Vui lòng thử lại sau hoặc gọi 1900 1808.' }
+});
+
+// Duplicate spam throttle & daily Groq token budget guard (prevents bot token drain)
+if (!global._hvAiQuota) {
+  global._hvAiQuota = { day: new Date().toISOString().slice(0, 10), tokensUsed: 0, lastByIp: new Map() };
+}
+
+function checkAiTokenGuard(req, res, next) {
+  const ip = req.ip || 'unknown';
+  const msg = String(req.body?.message || '').trim();
+  if (msg.length > 500) {
+    return res.status(400).json({ error: 'Câu hỏi quá dài (tối đa 500 ký tự). Vui lòng rút gọn nội dung.' });
+  }
+
+  const today = new Date().toISOString().slice(0, 10);
+  if (global._hvAiQuota.day !== today) {
+    global._hvAiQuota.day = today;
+    global._hvAiQuota.tokensUsed = 0;
+    global._hvAiQuota.lastByIp.clear();
+  }
+
+  const prev = global._hvAiQuota.lastByIp.get(ip);
+  const now = Date.now();
+  if (prev && prev.msg === msg.toLowerCase() && now - prev.at < 20000) {
+    return res.status(429).json({ error: 'Vui lòng chờ giây lát trước khi gửi lại cùng một câu hỏi.' });
+  }
+  global._hvAiQuota.lastByIp.set(ip, { msg: msg.toLowerCase(), at: now });
+  if (global._hvAiQuota.lastByIp.size > 500) {
+    global._hvAiQuota.lastByIp.clear();
+  }
+
+  const dailyCap = parseInt(process.env.AI_DAILY_TOKEN_CAP, 10) || 120000;
+  req.aiBudgetExceeded = global._hvAiQuota.tokensUsed >= dailyCap;
+  return next();
+}
+
+function recordAiTokens(tokens = 600) {
+  const today = new Date().toISOString().slice(0, 10);
+  if (global._hvAiQuota.day !== today) {
+    global._hvAiQuota.day = today;
+    global._hvAiQuota.tokensUsed = 0;
+  }
+  global._hvAiQuota.tokensUsed += Math.max(0, Number(tokens) || 0);
+}
+
+// Anti-AI-Scraper & Automated Bot Guard
+const BLOCKED_BOT_REGEX = /(GPTBot|ChatGPT-User|OAI-SearchBot|CCBot|ClaudeBot|anthropic-ai|Bytespider|Google-Extended|PerplexityBot|Meta-ExternalAgent|Diffbot|Amazonbot|Applebot-Extended|Scrapy|AhrefsBot|SemrushBot|MJ12bot|DotBot|DataForSeoBot|PetalBot|HTTrack|sqlmap|nikto|nmap|masscan)/i;
+
+function antiAiScraperGuard(req, res, next) {
+  res.set('X-Robots-Tag', 'noai, noimageai');
+  const ua = String(req.get('user-agent') || '');
+  if (ua && BLOCKED_BOT_REGEX.test(ua)) {
+    writeAuditLog({
+      action: 'AI_SCRAPER_BLOCKED',
+      category: 'Security',
+      severity: 'Warning',
+      actor: 'bot',
+      ip: req.ip,
+      details: `Blocked crawler UA: ${ua.slice(0, 100)} on ${req.originalUrl}`,
+      success: false
+    });
+    return res.status(403).type('text/plain; charset=utf-8').send('Automated scraping and AI crawling are not permitted on HV Travel.');
+  }
+  return next();
+}
 
 function isSafeLocalUrl(url) {
   if (!url || typeof url !== 'string') return false;
@@ -220,10 +343,16 @@ module.exports = {
   noSqlSanitize,
   stripUnsafeKeys,
   isSafeExternalHttpsUrl,
+  antiAiScraperGuard,
   csrfProtection,
+  globalDdosLimiter,
+  paymentRateLimiter,
   authRateLimiter,
   apiRateLimiter,
+  aiBurstLimiter,
   aiRateLimiter,
+  checkAiTokenGuard,
+  recordAiTokens,
   isSafeLocalUrl,
   writeAuditLog
 };

@@ -1,6 +1,6 @@
 const express = require('express');
 const { getDb, tryObjectId } = require('../config/db');
-const { isSafeLocalUrl, writeAuditLog } = require('../middlewares/security');
+const { isSafeLocalUrl, paymentRateLimiter, writeAuditLog } = require('../middlewares/security');
 const cache = require('../services/cache');
 const {
   toNumber,
@@ -9,6 +9,7 @@ const {
   getTourRemainingSpots,
   signBookingAccessToken
 } = require('../services/dataHelpers');
+const { getTourDepartures } = require('../services/departureService');
 
 const router = express.Router();
 
@@ -143,7 +144,7 @@ router.get('/tours/:idOrSlug', async (req, res, next) => {
     }
 
     const tourIdStr = String(tour._id);
-    const [reviews, relatedTours] = await Promise.all([
+    const [reviews, relatedTours, departures] = await Promise.all([
       db.collection('Reviews').find({
         $or: [{ tourId: tourIdStr }, { tourId: tour._id }],
         moderationStatus: { $ne: 'Rejected' }
@@ -151,7 +152,8 @@ router.get('/tours/:idOrSlug', async (req, res, next) => {
       db.collection('Tours').find({
         _id: { $ne: tour._id },
         status: { $ne: 'Deleted' }
-      }).limit(4).toArray()
+      }).limit(4).toArray(),
+      getTourDepartures(tour)
     ]);
 
     res.render('public/tour-detail', {
@@ -159,7 +161,8 @@ router.get('/tours/:idOrSlug', async (req, res, next) => {
       activePage: 'tours',
       tour,
       reviews,
-      relatedTours
+      relatedTours,
+      departures
     });
   } catch (err) {
     next(err);
@@ -281,7 +284,7 @@ router.get('/lookup', (req, res) => {
   });
 });
 
-router.post('/lookup', async (req, res, next) => {
+router.post('/lookup', paymentRateLimiter, async (req, res, next) => {
   try {
     const db = await getDb();
     const bookingCode = String(req.body.bookingCode || '').trim();

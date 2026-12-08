@@ -3,8 +3,22 @@ const path = require('path');
 const express = require('express');
 const { getDb, tryObjectId } = require('../config/db');
 const { requireAdmin } = require('../middlewares/auth');
-const { apiRateLimiter, aiRateLimiter } = require('../middlewares/security');
-const { toNumber, getTourStartingPrice, getTourCover, getTourDurationText } = require('../services/dataHelpers');
+const {
+  apiRateLimiter,
+  aiBurstLimiter,
+  aiRateLimiter,
+  checkAiTokenGuard,
+  paymentRateLimiter,
+  writeAuditLog
+} = require('../middlewares/security');
+const {
+  toNumber,
+  getTourStartingPrice,
+  getTourCover,
+  getTourDurationText,
+  generateBookingCode,
+  signBookingAccessToken
+} = require('../services/dataHelpers');
 const cache = require('../services/cache');
 const { askGroqAssistant } = require('../services/groqAi');
 const { recommendTours, getOrTrainModel } = require('../services/svdRecommender');
@@ -30,7 +44,7 @@ router.get('/ping', (req, res) => {
   });
 });
 
-router.post('/ai/chat', aiRateLimiter, async (req, res) => {
+router.post('/ai/chat', aiBurstLimiter, aiRateLimiter, checkAiTokenGuard, async (req, res) => {
   try {
     const message = String(req.body?.message || '').trim();
     if (!message) {
@@ -40,12 +54,171 @@ router.post('/ai/chat', aiRateLimiter, async (req, res) => {
       message,
       history: req.body?.history,
       currentPath: req.body?.currentPath,
-      lang: req.lang || 'vi'
+      lang: req.lang || 'vi',
+      budgetExceeded: Boolean(req.aiBudgetExceeded),
+      customerUser: req.customerUser || null
     });
     return res.json(result);
   } catch (err) {
     console.error('[HV-Travel /api/ai/chat Error]', err);
-    return res.status(500).json({ error: 'Trợ lý AI tạm thời gặp sự cố. Vui lòng thử lại sau.' });
+    return res.status(500).json({ error: 'Trợ lý tư vấn tạm thời bận. Vui lòng thử lại sau ít phút hoặc gọi 1900 1808.' });
+  }
+});
+
+// Direct Tour Booking via Virtual Assistant (server-side authoritative pricing + anti-IDOR HMAC cookie + payment rate limit)
+router.post('/ai/book', paymentRateLimiter, async (req, res) => {
+  try {
+    const db = await getDb();
+    const tourOid = tryObjectId(req.body?.tourId);
+    const tour = tourOid ? await db.collection('Tours').findOne({ _id: tourOid, status: { $ne: 'Deleted' } }) : null;
+    if (!tour) {
+      return res.status(404).json({ error: 'Không tìm thấy tour phù hợp để tạo đơn.' });
+    }
+
+    const contactName = String(req.body?.contactName || '').trim().slice(0, 100);
+    const contactEmail = String(req.body?.contactEmail || '').trim().toLowerCase().slice(0, 140);
+    const contactPhone = String(req.body?.contactPhone || '').trim().slice(0, 24);
+    const adults = Math.max(1, Math.min(30, parseInt(req.body?.adults, 10) || 1));
+    const children = Math.max(0, Math.min(20, parseInt(req.body?.children, 10) || 0));
+    const infants = Math.max(0, Math.min(10, parseInt(req.body?.infants, 10) || 0));
+    const couponCode = String(req.body?.couponCode || '').trim().toUpperCase().slice(0, 32);
+    const joinMode = ['GroupJoin', 'JoinGuaranteed', 'PrivateRequest'].includes(req.body?.joinMode)
+      ? req.body.joinMode
+      : 'GroupJoin';
+    const startDateRaw = String(req.body?.startDate || '').trim();
+    const notes = String(req.body?.notes || '').trim().slice(0, 400);
+
+    if (!contactName || contactName.length < 2) {
+      return res.status(400).json({ error: 'Vui lòng nhập họ và tên người liên hệ.' });
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)) {
+      return res.status(400).json({ error: 'Địa chỉ email liên hệ không hợp lệ.' });
+    }
+    if (contactPhone.replace(/\D/g, '').length < 8) {
+      return res.status(400).json({ error: 'Vui lòng nhập số điện thoại liên hệ hợp lệ (tối thiểu 8 chữ số).' });
+    }
+
+    const adultPrice = getTourStartingPrice(tour);
+    const childPrice = toNumber(tour.price?.child, Math.round(adultPrice * 0.7));
+    const infantPrice = toNumber(tour.price?.infant, Math.round(adultPrice * 0.2));
+    const subtotal = adults * adultPrice + children * childPrice + infants * infantPrice;
+
+    let discountAmount = 0;
+    let appliedCode = null;
+    if (couponCode) {
+      const now = new Date();
+      const promo = await db.collection('Promotions').findOne({
+        code: couponCode,
+        isActive: true,
+        validFrom: { $lte: now },
+        validTo: { $gte: now }
+      });
+      if (promo && subtotal >= toNumber(promo.minimumSpend, 0) && toNumber(promo.usageCount, 0) < toNumber(promo.usageLimit, 999999)) {
+        const pct = toNumber(promo.discountPercentage, 0);
+        const flat = toNumber(promo.discountValue, 0);
+        if (pct > 0) {
+          discountAmount = Math.round((subtotal * pct) / 100);
+          if (flat > 0) discountAmount = Math.min(discountAmount, flat);
+        } else if (flat > 0) {
+          discountAmount = flat;
+        }
+        appliedCode = promo.code;
+        await db.collection('Promotions').updateOne({ _id: promo._id }, { $inc: { usageCount: 1 } });
+      }
+    }
+
+    const totalAmount = Math.max(0, subtotal - discountAmount);
+    const bookingCode = generateBookingCode();
+    const parsedDate = startDateRaw ? new Date(startDateRaw) : null;
+    const startDate = parsedDate && !Number.isNaN(parsedDate.getTime())
+      ? parsedDate
+      : (tour.departures?.[0]?.startDate || new Date(Date.now() + 7 * 86400000));
+    const now = new Date();
+    const joinModeLabel = joinMode === 'PrivateRequest'
+      ? 'Đoàn riêng theo yêu cầu'
+      : (joinMode === 'JoinGuaranteed' ? 'Ghép đoàn đã đủ khách khởi hành' : 'Ghép đoàn linh hoạt');
+
+    const doc = {
+      bookingCode,
+      tourId: String(tour._id),
+      tourSnapshot: {
+        code: tour.code || '',
+        name: tour.name || '',
+        startDate,
+        duration: getTourDurationText(tour)
+      },
+      customerId: req.customerUser ? String(req.customerUser.sub) : null,
+      bookingDate: now,
+      totalAmount,
+      subtotalAmount: subtotal,
+      discountAmount,
+      couponCode: appliedCode,
+      paidAmount: 0,
+      balanceDue: totalAmount,
+      paymentPlan: 'Full100',
+      joinMode,
+      status: 'Pending',
+      paymentStatus: 'Unpaid',
+      participantsCount: adults + children + infants,
+      paxBreakdown: { adults, children, infants },
+      singleRoomCount: 0,
+      singleSupplementTotal: 0,
+      passengers: [
+        { fullName: contactName, type: 'Adult', gender: 'Other', passportNumber: '' }
+      ],
+      contactInfo: {
+        name: contactName,
+        email: contactEmail,
+        phone: contactPhone
+      },
+      notes: notes || `Đặt nhanh qua Trợ lý tư vấn (${joinModeLabel})`,
+      receiptNumber: `HVT-${bookingCode}`,
+      publicLookupEnabled: true,
+      historyLog: [
+        { action: 'Created', timestamp: now, user: contactEmail, note: `Đặt tour qua Trợ lý tư vấn HV Travel (${joinModeLabel})` }
+      ],
+      events: [
+        { type: 'BookingCreated', title: 'Tạo đơn đặt chỗ qua trợ lý tư vấn', description: `Mã đơn ${bookingCode} — ${joinModeLabel}.`, occurredAt: now, actor: contactEmail, visibleToCustomer: true }
+      ],
+      paymentTransactions: [],
+      isDeleted: false,
+      createdAt: now,
+      updatedAt: now
+    };
+
+    const result = await db.collection('Bookings').insertOne(doc);
+    cache.invalidatePrefix('admin:');
+    cache.invalidatePrefix('departures:');
+    const insertedId = String(result.insertedId);
+
+    const token = signBookingAccessToken(insertedId);
+    res.cookie(`hv_bk_${insertedId}`, token, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: process.env.NODE_ENV === 'production',
+      maxAge: 1000 * 60 * 60 * 6
+    });
+
+    await writeAuditLog({
+      action: 'AI_BOOKING_CREATED',
+      category: 'Booking',
+      actor: contactEmail,
+      ip: req.ip,
+      details: `Assistant created ${bookingCode} (${totalAmount} VND, ${joinMode})`
+    });
+
+    return res.status(201).json({
+      ok: true,
+      bookingId: insertedId,
+      bookingCode,
+      totalAmount,
+      discountAmount,
+      appliedCode,
+      paymentUrl: `/booking/payment/${insertedId}`
+    });
+  } catch (err) {
+    console.error('[HV-Travel /api/ai/book Error]', err);
+    return res.status(500).json({ error: 'Không thể tạo đơn lúc này. Vui lòng thử lại hoặc đặt trực tiếp trên trang tour.' });
   }
 });
 

@@ -1,10 +1,14 @@
 <%- include('../partials/public-header') %>
 
+<% const toursHero = cmsSection('tours', 'hero', {
+  title: t('Danh sách Tour du lịch Việt Nam', 'Vietnam Tour Catalog'),
+  description: t('Lọc nhanh theo khu vực, ngân sách và chính sách hoàn hủy linh hoạt.', 'Filter by region, budget, and flexible cancellation policy.')
+}); %>
 <section class="border-b border-line bg-[#0A2540] py-8 text-white">
   <div class="mx-auto max-w-[1200px] px-4 sm:px-6">
     <nav class="mb-2 text-[12px] text-slate-300"><a href="/" class="hover:text-white"><%= t('Trang chủ', 'Home') %></a> / <span class="text-white font-medium"><%= t('Tour du lịch', 'Tours') %></span></nav>
-    <h1 class="text-[26px] font-bold tracking-tight"><%= t('Danh sách Tour du lịch Việt Nam', 'Vietnam Tour Catalog') %></h1>
-    <p class="mt-1 text-[13.5px] text-slate-300"><%= t('Lọc nhanh theo khu vực, ngân sách và chính sách hoàn hủy linh hoạt.', 'Filter by region, budget, and flexible cancellation policy.') %></p>
+    <h1 class="text-[26px] font-bold tracking-tight"><%= toursHero.title %></h1>
+    <p class="mt-1 text-[13.5px] text-slate-300"><%= toursHero.description %></p>
   </div>
 </section>
 

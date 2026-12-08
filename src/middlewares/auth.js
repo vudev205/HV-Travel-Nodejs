@@ -3,6 +3,7 @@ const { getDb, tryObjectId } = require('../config/db');
 const cache = require('../services/cache');
 
 const ADMIN_COOKIE = 'hv_node_admin';
+const ADMIN_PENDING_2FA_COOKIE = 'hv_node_admin_2fa';
 const CUSTOMER_COOKIE = 'hv_node_customer';
 
 function getJwtSecret() {
@@ -33,6 +34,32 @@ function signAdminSession(res, user) {
 
 function clearAdminSession(res) {
   res.clearCookie(ADMIN_COOKIE);
+}
+
+function signPending2faSession(res, user, returnUrl = '/admin') {
+  const payload = {
+    sub: String(user._id),
+    email: user.email,
+    returnUrl,
+    kind: 'admin_2fa_pending'
+  };
+  const token = jwt.sign(payload, getJwtSecret(), { expiresIn: '5m' });
+  res.cookie(ADMIN_PENDING_2FA_COOKIE, token, cookieOptions(1000 * 60 * 5));
+}
+
+function readPending2faSession(req) {
+  const token = req.cookies && req.cookies[ADMIN_PENDING_2FA_COOKIE];
+  if (!token) return null;
+  try {
+    const decoded = jwt.verify(token, getJwtSecret());
+    return decoded && decoded.kind === 'admin_2fa_pending' ? decoded : null;
+  } catch {
+    return null;
+  }
+}
+
+function clearPending2faSession(res) {
+  res.clearCookie(ADMIN_PENDING_2FA_COOKIE);
 }
 
 function signCustomerSession(res, customer) {
@@ -159,6 +186,9 @@ function requireCustomer(req, res, next) {
 module.exports = {
   signAdminSession,
   clearAdminSession,
+  signPending2faSession,
+  readPending2faSession,
+  clearPending2faSession,
   signCustomerSession,
   clearCustomerSession,
   invalidateAuthTokenCache,

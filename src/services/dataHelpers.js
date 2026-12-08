@@ -166,6 +166,15 @@ function tourStatusVi(status) {
   return map[String(status || '').toLowerCase()] || status || 'Mở bán';
 }
 
+function joinModeVi(mode) {
+  const map = {
+    joinguaranteed: 'Đoàn đã đủ khách — Chắc chắn khởi hành',
+    groupjoin: 'Ghép đoàn linh hoạt theo ngày',
+    privaterequest: 'Yêu cầu khởi hành đoàn riêng'
+  };
+  return map[String(mode || '').toLowerCase()] || 'Ghép đoàn linh hoạt theo ngày';
+}
+
 function generateBookingCode() {
   const now = new Date();
   const stamp = [
@@ -220,6 +229,7 @@ module.exports = {
   bookingStatusVi,
   paymentStatusVi,
   tourStatusVi,
+  joinModeVi,
   generateBookingCode,
   signBookingAccessToken,
   verifyBookingAccessToken,

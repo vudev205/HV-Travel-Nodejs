@@ -1,10 +1,15 @@
 <%- include('../partials/public-header') %>
 
+<% const promoHero = cmsSection('promotions', 'hero', {
+  eyecatch: t('Chương trình ưu đãi', 'Exclusive Campaigns'),
+  title: t('Mã giảm giá & Ưu đãi đặt tour trực tuyến', 'Vouchers & Online Booking Deals'),
+  description: t('Sao chép mã ưu đãi bên dưới và nhập tại bước xác nhận đặt tour để được trừ trực tiếp vào tổng giá trị đơn.', 'Copy a valid voucher code below and apply it at checkout for an instant discount.')
+}); %>
 <section class="border-b border-line bg-[#0A2540] py-10 text-white">
   <div class="mx-auto max-w-[1200px] px-4 sm:px-6">
-    <p class="text-[12px] font-semibold uppercase tracking-wider text-sky-400"><%= t('Chương trình ưu đãi', 'Exclusive Campaigns') %></p>
-    <h1 class="mt-1.5 text-[28px] font-extrabold tracking-tight sm:text-[32px]"><%= t('Mã giảm giá & Ưu đãi đặt tour trực tuyến', 'Vouchers & Online Booking Deals') %></h1>
-    <p class="mt-2 max-w-2xl text-[14px] text-slate-300"><%= t('Sao chép mã ưu đãi bên dưới và nhập tại bước xác nhận đặt tour để được trừ trực tiếp vào tổng giá trị đơn.', 'Copy a valid voucher code below and apply it at checkout for an instant discount.') %></p>
+    <p class="text-[12px] font-semibold uppercase tracking-wider text-sky-400"><%= promoHero.eyecatch %></p>
+    <h1 class="mt-1.5 text-[28px] font-extrabold tracking-tight sm:text-[32px]"><%= promoHero.title %></h1>
+    <p class="mt-2 max-w-2xl text-[14px] text-slate-300"><%= promoHero.description %></p>
   </div>
 </section>
 

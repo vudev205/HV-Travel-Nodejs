@@ -3,9 +3,12 @@
   const cover = h.getTourCover(tour, 0);
   const price = h.getTourStartingPrice(tour);
   const childPrice = h.toNumber(tour.price?.child, Math.round(price * 0.7));
+  const infantPrice = h.toNumber(tour.price?.infant, Math.round(price * 0.2));
+  const singleSupplement = h.toNumber(tour.price?.singleSupplement, Math.round(price * 0.25));
   const duration = h.getTourDurationText(tour);
   const city = tour.destination?.city || 'Việt Nam';
   const region = mapRegion(tour.destination?.region || 'Việt Nam');
+  const depList = Array.isArray(departures) ? departures : [];
 %>
 
 <section class="border-b border-line bg-white py-6">
@@ -46,6 +49,62 @@
           <%- h.sanitizeRichHtml(tour.description || tour.shortDescription || '') %>
         </div>
       </div>
+
+      <!-- Upcoming Departures & Group-Join Status -->
+      <% if (depList.length > 0) { %>
+      <div class="rounded-xl border border-line bg-white p-6 shadow-card">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-3.5">
+          <div>
+            <h2 class="text-[18px] font-bold text-ink-primary"><%= t('Lịch khởi hành & Trạng thái ghép đoàn', 'Upcoming Departures & Group Status') %></h2>
+            <p class="mt-0.5 text-[12.5px] text-ink-muted"><%= t('Chọn ngày đã đủ đoàn để chắc chắn khởi hành, hoặc đăng ký ghép đoàn linh hoạt theo lịch của bạn.', 'Pick a guaranteed departure or join a flexible shared group.') %></p>
+          </div>
+          <span class="rounded bg-brand-light px-2.5 py-1 text-[11.5px] font-semibold text-brand"><%= t('Hỗ trợ cọc 30% giữ chỗ', '30% Deposit Available') %></span>
+        </div>
+
+        <div class="mt-4 grid gap-3 sm:grid-cols-2">
+          <% depList.slice(0, 6).forEach((dep) => {
+            const isGuaranteed = dep.poolStatus === 'Guaranteed';
+            const isSoldOut = dep.poolStatus === 'SoldOut';
+          %>
+            <div class="flex flex-col justify-between rounded-lg border <%= isGuaranteed ? 'border-emerald-200 bg-emerald-50/30' : 'border-line bg-white' %> p-4">
+              <div>
+                <div class="flex items-start justify-between gap-2">
+                  <div>
+                    <p class="text-[14.5px] font-bold text-ink-primary tabular-nums"><%= dep.dateDisplay %></p>
+                    <p class="text-[12px] text-ink-muted"><%= dep.weekdayVi %> · Còn <strong class="text-ink-primary tabular-nums"><%= dep.remainingSeats %></strong>/<%= dep.maxSeats %> chỗ</p>
+                  </div>
+                  <% if (isSoldOut) { %>
+                    <span class="rounded border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">Hết chỗ</span>
+                  <% } else if (isGuaranteed) { %>
+                    <span class="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">Đã đủ đoàn</span>
+                  <% } else { %>
+                    <span class="rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">Đang mở ghép đoàn</span>
+                  <% } %>
+                </div>
+                <p class="mt-2 text-[12px] <%= isGuaranteed ? 'text-emerald-800' : 'text-ink-secondary' %>">
+                  <% if (isSoldOut) { %>
+                    Chuyến này đã kín chỗ. Vui lòng chọn ngày khởi hành gần nhất khác.
+                  <% } else if (isGuaranteed) { %>
+                    Đã có <strong class="tabular-nums"><%= dep.enrolledCount %></strong> khách đăng ký — <strong>Chắc chắn khởi hành</strong>.
+                  <% } else { %>
+                    Hiện có <strong class="tabular-nums"><%= dep.enrolledCount %>/<%= dep.minGroupSize %></strong> khách (cần thêm <strong class="tabular-nums"><%= dep.neededForGuarantee %></strong> khách) — hỗ trợ ghép đoàn hoặc đổi ngày đủ khách.
+                  <% } %>
+                </p>
+              </div>
+
+              <div class="mt-3.5 flex items-center justify-between border-t border-line/80 pt-3">
+                <span class="text-[15px] font-extrabold text-cta tabular-nums"><%= h.formatVnd(dep.adultPrice) %></span>
+                <% if (!isSoldOut) { %>
+                  <a href="/booking/create/<%= encodeURIComponent(String(tour._id)) %>?date=<%= encodeURIComponent(dep.dateIso) %>" class="rounded-md <%= isGuaranteed ? 'bg-brand text-white hover:bg-brand-hover' : 'border border-brand text-brand hover:bg-brand hover:text-white' %> px-3 py-1.5 text-[12px] font-semibold transition-colors">
+                    <%= t('Chọn ngày này', 'Select Date') %>
+                  </a>
+                <% } %>
+              </div>
+            </div>
+          <% }) %>
+        </div>
+      </div>
+      <% } %>
 
       <!-- Highlights -->
       <% if (Array.isArray(tour.highlights) && tour.highlights.length) { %>
@@ -138,12 +197,16 @@
     <aside class="rounded-xl border border-line bg-white p-5 shadow-card lg:sticky lg:top-20">
       <p class="text-[12px] text-ink-muted"><%= t('Giá trọn gói từ', 'Package price from') %></p>
       <p class="mt-1 text-[26px] font-extrabold text-cta tabular-nums"><%= h.formatVnd(price) %> <span class="text-[12.5px] font-normal text-ink-muted">/ <%= t('người lớn', 'adult') %></span></p>
-      <p class="mt-0.5 text-[12.5px] text-ink-muted"><%= t('Trẻ em:', 'Child:') %> <strong class="text-ink-primary tabular-nums"><%= h.formatVnd(childPrice) %></strong></p>
+      <div class="mt-1.5 space-y-0.5 text-[12px] text-ink-muted">
+        <p><%= t('Trẻ em (2–11 tuổi):', 'Child (2–11):') %> <strong class="text-ink-primary tabular-nums"><%= h.formatVnd(childPrice) %></strong></p>
+        <p><%= t('Em bé (< 2 tuổi):', 'Infant (< 2):') %> <strong class="text-ink-primary tabular-nums"><%= h.formatVnd(infantPrice) %></strong></p>
+        <p><%= t('Phụ thu phòng đơn:', 'Single room:') %> <strong class="text-ink-primary tabular-nums"><%= h.formatVnd(singleSupplement) %></strong></p>
+      </div>
 
       <div class="mt-4 space-y-2 border-y border-line py-3.5 text-[13px] text-ink-secondary">
         <div class="flex justify-between"><span><%= t('Thời lượng', 'Duration') %></span><strong class="text-ink-primary"><%= duration %></strong></div>
         <div class="flex justify-between"><span><%= t('Điểm đến', 'Destination') %></span><strong class="text-ink-primary"><%= city %></strong></div>
-        <div class="flex justify-between"><span><%= t('Xác nhận', 'Confirmation') %></span><strong class="text-emerald-700"><%= t('Tức thì', 'Instant') %></strong></div>
+        <div class="flex justify-between"><span><%= t('Thanh toán linh hoạt', 'Flexible Payment') %></span><strong class="text-emerald-700"><%= t('Cọc 30% hoặc 100%', '30% Deposit / Full') %></strong></div>
       </div>
 
       <p class="mt-3 text-[12px] leading-relaxed text-emerald-700">
@@ -151,11 +214,11 @@
       </p>
 
       <a href="/booking/create/<%= encodeURIComponent(String(tour._id)) %>" class="mt-4 block w-full rounded-lg bg-cta py-3 text-center text-[14px] font-semibold text-white hover:bg-cta-hover transition-colors">
-        <%= t('Đặt tour ngay', 'Book This Tour') %>
+        <%= t('Chọn ngày & Đặt tour', 'Select Date & Book') %>
       </a>
-      <button type="button" onclick="window.openHvAiChat && window.openHvAiChat()" class="mt-2.5 flex w-full items-center justify-center gap-2 rounded-lg border border-brand bg-brand-tint py-2.5 text-[13px] font-semibold text-brand hover:bg-brand hover:text-white transition-colors">
+      <button type="button" onclick="window.openHvAiChat && window.openHvAiChat('Đặt tour này cho 2 người lớn giúp tôi')" class="mt-2.5 flex w-full items-center justify-center gap-2 rounded-lg border border-brand bg-brand-tint py-2.5 text-[13px] font-semibold text-brand hover:bg-brand hover:text-white transition-colors">
         <svg class="size-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8.625 9.75a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0H8.25m4.125 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0H12m4.125 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0h-.375m-13.5 3.01c0 1.6 1.123 2.994 2.707 3.227 1.087.16 2.185.283 3.293.369V21l4.184-4.183a1.14 1.14 0 01.778-.332 48.294 48.294 0 005.83-.498c1.585-.233 2.708-1.626 2.708-3.228V6.741c0-1.602-1.123-2.995-2.707-3.228A48.394 48.394 0 0012 3c-2.392 0-4.744.175-7.043.513C3.373 3.746 2.25 5.14 2.25 6.741v6.018z"/></svg>
-        <span><%= t('Hỏi AI chi tiết về tour này', 'Ask AI About This Tour') %></span>
+        <span><%= t('Đặt nhanh qua Trợ lý tư vấn', 'Quick Book via Assistant') %></span>
       </button>
       <a href="/contact" class="mt-2 block w-full rounded-lg border border-line py-2.5 text-center text-[13px] font-semibold text-ink-primary hover:bg-canvas transition-colors">
         <%= t('Tư vấn lịch trình riêng', 'Request Custom Quote') %>

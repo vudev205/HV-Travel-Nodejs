@@ -1,10 +1,15 @@
 <%- include('../partials/public-header') %>
 
+<% const inspHero = cmsSection('inspiration', 'hero', {
+  eyecatch: t('Tạp chí & Kinh nghiệm', 'Editorial & Travel Guides'),
+  title: t('Cẩm nang du lịch Việt Nam', 'Vietnam Travel Inspiration'),
+  description: t('Gợi ý lịch trình, thời điểm đẹp nhất, ẩm thực địa phương và kinh nghiệm tối ưu chi phí cho chuyến đi của bạn.', 'Curated itineraries, seasonal tips, local dining guides, and practical trip planning advice.')
+}); %>
 <section class="border-b border-line bg-[#0A2540] py-10 text-white">
   <div class="mx-auto max-w-[1200px] px-4 sm:px-6">
-    <p class="text-[12px] font-semibold uppercase tracking-wider text-sky-400"><%= t('Tạp chí & Kinh nghiệm', 'Editorial & Travel Guides') %></p>
-    <h1 class="mt-1.5 text-[28px] font-extrabold tracking-tight sm:text-[32px]"><%= t('Cẩm nang du lịch Việt Nam', 'Vietnam Travel Inspiration') %></h1>
-    <p class="mt-2 max-w-2xl text-[14px] text-slate-300"><%= t('Gợi ý lịch trình, thời điểm đẹp nhất, ẩm thực địa phương và kinh nghiệm tối ưu chi phí cho chuyến đi của bạn.', 'Curated itineraries, seasonal tips, local dining guides, and practical trip planning advice.') %></p>
+    <p class="text-[12px] font-semibold uppercase tracking-wider text-sky-400"><%= inspHero.eyecatch %></p>
+    <h1 class="mt-1.5 text-[28px] font-extrabold tracking-tight sm:text-[32px]"><%= inspHero.title %></h1>
+    <p class="mt-2 max-w-2xl text-[14px] text-slate-300"><%= inspHero.description %></p>
   </div>
 </section>
 

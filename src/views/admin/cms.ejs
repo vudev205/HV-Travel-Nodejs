@@ -2,40 +2,65 @@
 
 <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
   <div>
-    <h1 class="text-[19px] font-bold tracking-tight text-ink">Quản trị Nội dung (CMS)</h1>
-    <p class="mt-0.5 text-[12px] text-ink-muted">Quản lý bài viết cẩm nang du lịch, các khối nội dung hiển thị trên trang và hộp thư yêu cầu khách hàng.</p>
+    <h1 class="text-[19px] font-bold tracking-tight text-ink">Quản trị Nội dung &amp; Cấu hình Website (CMS)</h1>
+    <p class="mt-0.5 text-[12px] text-ink-muted">Chỉnh sửa nội dung đầu trang từng chuyên mục, cấu hình thông tin liên hệ/thông báo toàn trang, bài viết cẩm nang và hộp thư khách hàng.</p>
   </div>
-  <a href="/admin/cms/articles/create" class="rounded bg-[#0052CC] px-3.5 py-1.5 text-[12.5px] font-semibold text-white hover:bg-[#0747A6]">+ Viết bài Cẩm nang</a>
+  <div class="flex items-center gap-2">
+    <% if (tab === 'sections') { %>
+      <form method="post" action="/admin/cms/sections/seed-defaults" class="inline">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+        <button type="submit" class="rounded border border-hairline bg-white px-3 py-1.5 text-[12.5px] font-semibold text-ink hover:border-[#0052CC] hover:text-[#0052CC]">Khởi tạo khối chuẩn 7 trang</button>
+      </form>
+    <% } %>
+    <a href="/admin/cms/articles/create" class="rounded bg-[#0052CC] px-3.5 py-1.5 text-[12.5px] font-semibold text-white hover:bg-[#0747A6]">+ Viết bài Cẩm nang</a>
+  </div>
 </div>
 
 <% if (notice) { %>
   <div class="mb-4 rounded border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-[12.5px] font-medium text-emerald-800">
-    <%= notice === 'created' ? 'Đã tạo bài viết mới và đồng bộ lên trang khách.' : (notice === 'deleted' ? 'Đã xóa bài viết thành công.' : 'Đã lưu cập nhật nội dung CMS thành công.') %>
+    <% if (notice === 'created') { %>Đã tạo bài viết mới và đồng bộ lên trang khách.
+    <% } else if (notice === 'deleted') { %>Đã xóa mục nội dung thành công.
+    <% } else if (notice === 'seeded') { %>Đã khởi tạo các khối nội dung đầu trang chuẩn cho 7 trang chính (bạn có thể chỉnh sửa ngay bên dưới).
+    <% } else if (notice === 'settings_saved') { %>Đã lưu cấu hình chung Website và cập nhật ngay lên giao diện khách hàng.
+    <% } else { %>Đã lưu cập nhật nội dung CMS và đồng bộ ngay lên trang công khai.<% } %>
   </div>
 <% } %>
 
 <!-- CMS Tab Strip -->
 <div class="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
-  <div class="inline-flex rounded border border-hairline bg-surface-rail p-0.5 text-[12px] font-medium">
+  <div class="inline-flex flex-wrap rounded border border-hairline bg-surface-rail p-0.5 text-[12px] font-medium">
     <a href="/admin/cms?tab=articles" class="rounded px-3 py-1.5 <%= tab === 'articles' ? 'bg-white font-semibold text-[#0052CC]' : 'text-ink-secondary hover:text-ink' %>">
       Bài viết Cẩm nang (<span class="tabular-nums"><%= counts.articles %></span>)
     </a>
     <a href="/admin/cms?tab=sections" class="rounded px-3 py-1.5 <%= tab === 'sections' ? 'bg-white font-semibold text-[#0052CC]' : 'text-ink-secondary hover:text-ink' %>">
-      Khối nội dung trang (<span class="tabular-nums"><%= counts.sections %></span>)
+      Nội dung từng trang (<span class="tabular-nums"><%= counts.sections %></span>)
+    </a>
+    <a href="/admin/cms?tab=settings" class="rounded px-3 py-1.5 <%= tab === 'settings' ? 'bg-white font-semibold text-[#0052CC]' : 'text-ink-secondary hover:text-ink' %>">
+      Cấu hình chung Website
     </a>
     <a href="/admin/cms?tab=contacts" class="rounded px-3 py-1.5 <%= tab === 'contacts' ? 'bg-white font-semibold text-[#0052CC]' : 'text-ink-secondary hover:text-ink' %>">
       Hộp thư liên hệ (<span class="tabular-nums"><%= counts.contacts %></span>)
     </a>
   </div>
 
-  <form method="get" action="/admin/cms" class="flex items-center gap-2">
-    <input type="hidden" name="tab" value="<%= tab %>" />
-    <input type="text" name="search" value="<%= search %>" placeholder="Tìm tiêu đề, chuyên mục, email..." class="w-[260px] rounded border border-[#D5DCE4] bg-white px-3 py-1.5 text-[12.5px] focus:border-[#0052CC] focus:ring-1 focus:ring-[#0052CC]" />
-    <button type="submit" class="rounded border border-hairline bg-white px-3 py-1.5 text-[12.5px] font-semibold text-ink hover:border-[#0052CC] hover:text-[#0052CC]">Tìm</button>
-    <% if (search) { %>
-      <a href="/admin/cms?tab=<%= tab %>" class="text-[12px] text-ink-muted hover:text-ink">Xóa lọc</a>
-    <% } %>
-  </form>
+  <% if (tab !== 'settings') { %>
+    <form method="get" action="/admin/cms" class="flex flex-wrap items-center gap-2">
+      <input type="hidden" name="tab" value="<%= tab %>" />
+      <% if (tab === 'sections') { %>
+        <select name="pageKey" onchange="this.form.submit()" class="rounded border border-[#D5DCE4] bg-white px-2.5 py-1.5 text-[12.5px] focus:border-[#0052CC] focus:ring-1 focus:ring-[#0052CC]">
+          <option value="">Tất cả các trang</option>
+          <% pageOptions.forEach((opt) => { %>
+            <option value="<%= opt.key %>" <%= pageFilter === opt.key ? 'selected' : '' %>><%= opt.label %></option>
+          <% }) %>
+        </select>
+      <% } %>
+      <input type="text" name="search" value="<%= search %>" placeholder="Tìm tiêu đề, trang, email..." class="w-[230px] rounded border border-[#D5DCE4] bg-white px-3 py-1.5 text-[12.5px] focus:border-[#0052CC] focus:ring-1 focus:ring-[#0052CC]" />
+      <button type="submit" class="rounded border border-hairline bg-white px-3 py-1.5 text-[12.5px] font-semibold text-ink hover:border-[#0052CC] hover:text-[#0052CC]">Tìm</button>
+      <% if (search || pageFilter) { %>
+        <a href="/admin/cms?tab=<%= tab %>" class="text-[12px] text-ink-muted hover:text-ink">Xóa lọc</a>
+      <% } %>
+    </form>
+  <% } %>
 </div>
 
 <% if (tab === 'articles') { %>
@@ -90,39 +115,190 @@
       </tbody>
     </table>
   </div>
+
 <% } else if (tab === 'sections') { %>
+  <!-- Create / Upsert Page Section Form -->
+  <details class="mb-4 rounded border border-hairline bg-white" <%= items.length === 0 ? 'open' : '' %>>
+    <summary class="cursor-pointer px-4 py-3 text-[13px] font-bold text-[#0052CC] hover:bg-surface-rail">+ Tạo mới hoặc cập nhật khối nội dung cho một trang bất kỳ</summary>
+    <form method="post" action="/admin/cms/sections/create" class="border-t border-hairline p-4 space-y-3">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+      <div class="grid grid-cols-1 gap-3 md:grid-cols-3">
+        <div>
+          <label class="block text-[11px] font-semibold uppercase tracking-wide text-ink-muted">Trang áp dụng</label>
+          <select name="pageKey" class="mt-1 w-full rounded border border-[#D5DCE4] bg-white px-3 py-1.5 text-[12.5px]">
+            <% pageOptions.forEach((opt) => { %>
+              <option value="<%= opt.key %>" <%= pageFilter === opt.key ? 'selected' : '' %>><%= opt.label %></option>
+            <% }) %>
+          </select>
+        </div>
+        <div>
+          <label class="block text-[11px] font-semibold uppercase tracking-wide text-ink-muted">Mã khối (mặc định: hero)</label>
+          <input name="sectionKey" type="text" value="hero" required placeholder="hero" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-1.5 font-mono text-[12.5px]" />
+        </div>
+        <div>
+          <label class="block text-[11px] font-semibold uppercase tracking-wide text-ink-muted">Nhãn mở đầu (Eyecatch)</label>
+          <input name="eyecatch" type="text" placeholder="VD: Chương trình ưu đãi" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-1.5 text-[12.5px]" />
+        </div>
+      </div>
+      <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+        <div>
+          <label class="block text-[11px] font-semibold uppercase tracking-wide text-ink-muted">Tiêu đề chính *</label>
+          <input name="title" type="text" required placeholder="Nhập tiêu đề hiển thị trên trang..." class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-1.5 text-[12.5px]" />
+        </div>
+        <div>
+          <label class="block text-[11px] font-semibold uppercase tracking-wide text-ink-muted">Mô tả ngắn</label>
+          <input name="description" type="text" placeholder="Nhập mô tả phụ ngay dưới tiêu đề..." class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-1.5 text-[12.5px]" />
+        </div>
+      </div>
+      <div class="grid grid-cols-1 gap-3 md:grid-cols-3">
+        <div>
+          <label class="block text-[11px] font-semibold uppercase tracking-wide text-ink-muted">Ảnh nền Hero (HTTPS)</label>
+          <input name="heroImageUrl" type="url" placeholder="https://images.unsplash.com/..." class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-1.5 text-[12.5px]" />
+        </div>
+        <div>
+          <label class="block text-[11px] font-semibold uppercase tracking-wide text-ink-muted">Nhãn nút bấm (nếu có)</label>
+          <input name="ctaLabel" type="text" placeholder="VD: Khám phá ngay" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-1.5 text-[12.5px]" />
+        </div>
+        <div>
+          <label class="block text-[11px] font-semibold uppercase tracking-wide text-ink-muted">Đường dẫn nút (nội bộ)</label>
+          <input name="ctaUrl" type="text" placeholder="/tours" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-1.5 text-[12.5px]" />
+        </div>
+      </div>
+      <div class="flex items-center justify-between pt-1">
+        <label class="inline-flex items-center gap-2 text-[12.5px] font-medium text-ink-secondary">
+          <input type="checkbox" name="isPublished" value="true" checked class="rounded border-[#D5DCE4] text-[#0052CC]" />
+          <span>Xuất bản ngay lên giao diện khách</span>
+        </label>
+        <button type="submit" class="rounded bg-[#0052CC] px-4 py-1.5 text-[12.5px] font-semibold text-white hover:bg-[#0747A6]">Lưu khối nội dung</button>
+      </div>
+    </form>
+  </details>
+
   <div class="space-y-3">
+    <% if (items.length === 0) { %>
+      <div class="rounded border border-hairline bg-white p-8 text-center">
+        <p class="text-[13.5px] font-semibold text-ink">Chưa có khối nội dung cho bộ lọc này.</p>
+        <p class="mt-1 text-[12px] text-ink-muted">Bấm nút "Khởi tạo khối chuẩn 7 trang" ở góc trên bên phải để tự động tạo nhanh các khối Hero cho toàn bộ website.</p>
+      </div>
+    <% } %>
     <% items.forEach((sec) => {
-      const pub = sec.isPublished !== false;
+      const pub = sec.isPublished !== false && sec.isEnabled !== false;
+      const previewHref = sec.pageKey === 'home' ? '/' : ('/' + (sec.pageKey || ''));
     %>
-      <form method="post" action="/admin/cms/sections/<%= sec._id %>/edit" class="rounded border border-hairline bg-white p-4">
-        <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
-        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-2.5">
-          <div class="flex items-center gap-2">
-            <span class="rounded border border-hairline bg-surface-rail px-2 py-0.5 font-mono text-[11px] font-semibold text-[#0052CC]"><%= sec.pageKey || 'global' %></span>
-            <span class="font-mono text-[12px] font-semibold text-ink"><%= sec.sectionKey %></span>
+      <div class="rounded border border-hairline bg-white p-4">
+        <form method="post" action="/admin/cms/sections/<%= sec._id %>/edit">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+          <input type="hidden" name="returnPageKey" value="<%= pageFilter %>" />
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-2.5">
+            <div class="flex items-center gap-2">
+              <span class="rounded border border-hairline bg-surface-rail px-2 py-0.5 font-mono text-[11px] font-semibold text-[#0052CC]"><%= sec.pageKey || 'global' %></span>
+              <span class="font-mono text-[12px] font-semibold text-ink"><%= sec.sectionKey %></span>
+              <a href="<%= previewHref %>" target="_blank" class="text-[11.5px] text-ink-muted hover:text-[#0052CC] hover:underline">Mở trang live →</a>
+            </div>
+            <div class="flex items-center gap-3">
+              <label class="inline-flex items-center gap-1.5 text-[12px] font-medium text-ink-secondary">
+                <input type="checkbox" name="isPublished" value="true" <%= pub ? 'checked' : '' %> class="rounded border-[#D5DCE4] text-[#0052CC]" />
+                <span>Xuất bản</span>
+              </label>
+              <button type="submit" class="rounded bg-[#0052CC] px-3 py-1 text-[12px] font-semibold text-white hover:bg-[#0747A6]">Lưu thay đổi</button>
+            </div>
           </div>
-          <div class="flex items-center gap-3">
-            <label class="inline-flex items-center gap-1.5 text-[12px] font-medium text-ink-secondary">
-              <input type="checkbox" name="isPublished" value="true" <%= pub ? 'checked' : '' %> class="rounded border-[#D5DCE4] text-[#0052CC]" />
-              <span>Xuất bản</span>
-            </label>
-            <button type="submit" class="rounded bg-[#0052CC] px-3 py-1 text-[12px] font-semibold text-white hover:bg-[#0747A6]">Lưu khối</button>
+
+          <div class="mt-3 grid grid-cols-1 gap-3 md:grid-cols-3">
+            <div>
+              <label class="block text-[11px] font-semibold uppercase tracking-wide text-ink-muted">Nhãn mở đầu</label>
+              <input name="eyecatch" type="text" value="<%= sec.eyecatch || '' %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-1.5 text-[12.5px]" />
+            </div>
+            <div class="md:col-span-2">
+              <label class="block text-[11px] font-semibold uppercase tracking-wide text-ink-muted">Tiêu đề hiển thị</label>
+              <input name="title" type="text" value="<%= sec.title || '' %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-1.5 text-[12.5px]" />
+            </div>
           </div>
+          <div class="mt-2.5 grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div>
+              <label class="block text-[11px] font-semibold uppercase tracking-wide text-ink-muted">Mô tả hiển thị</label>
+              <input name="description" type="text" value="<%= sec.description || '' %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-1.5 text-[12.5px]" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-semibold uppercase tracking-wide text-ink-muted">Ảnh nền Hero (HTTPS)</label>
+              <input name="heroImageUrl" type="url" value="<%= sec.heroImageUrl || '' %>" placeholder="https://..." class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-1.5 text-[12.5px]" />
+            </div>
+          </div>
+        </form>
+        <div class="mt-2 flex justify-end">
+          <form method="post" action="/admin/cms/sections/<%= sec._id %>/delete" onsubmit="return confirm('Xóa khối nội dung này? Trang sẽ quay về văn bản mặc định.')">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+            <button type="submit" class="text-[11.5px] font-medium text-red-600 hover:underline">Xóa khối</button>
+          </form>
         </div>
-        <div class="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
-          <div>
-            <label class="block text-[11px] font-semibold uppercase tracking-wide text-ink-muted">Tiêu đề khối</label>
-            <input name="title" type="text" value="<%= sec.title || '' %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-1.5 text-[12.5px]" />
-          </div>
-          <div>
-            <label class="block text-[11px] font-semibold uppercase tracking-wide text-ink-muted">Mô tả hiển thị</label>
-            <input name="description" type="text" value="<%= sec.description || '' %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-1.5 text-[12.5px]" />
-          </div>
-        </div>
-      </form>
+      </div>
     <% }) %>
   </div>
+
+<% } else if (tab === 'settings') { %>
+  <form method="post" action="/admin/cms/settings" class="max-w-3xl rounded border border-hairline bg-white p-5 space-y-4">
+    <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+    <div class="border-b border-hairline pb-3">
+      <h2 class="text-[14.5px] font-bold text-ink">Thông tin chung &amp; Thanh thông báo toàn trang</h2>
+      <p class="mt-0.5 text-[12px] text-ink-muted">Mọi thay đổi tại đây cập nhật đồng loạt lên thanh đầu trang, chân trang và trang Liên hệ.</p>
+    </div>
+
+    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <div>
+        <label class="block text-[11.5px] font-semibold uppercase tracking-wide text-ink-muted">Tên thương hiệu</label>
+        <input name="brandName" type="text" value="<%= siteSettings.brandName %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px]" />
+      </div>
+      <div>
+        <label class="block text-[11.5px] font-semibold uppercase tracking-wide text-ink-muted">Dòng phụ dưới Logo</label>
+        <input name="brandTagline" type="text" value="<%= siteSettings.brandTagline %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px]" />
+      </div>
+      <div>
+        <label class="block text-[11.5px] font-semibold uppercase tracking-wide text-ink-muted">Tổng đài Hotline 24/7</label>
+        <input name="hotline" type="text" value="<%= siteSettings.hotline %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px] tabular-nums" />
+      </div>
+      <div>
+        <label class="block text-[11.5px] font-semibold uppercase tracking-wide text-ink-muted">Số điện thoại văn phòng</label>
+        <input name="secondaryPhone" type="text" value="<%= siteSettings.secondaryPhone %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px] tabular-nums" />
+      </div>
+      <div>
+        <label class="block text-[11.5px] font-semibold uppercase tracking-wide text-ink-muted">Email CSKH</label>
+        <input name="supportEmail" type="email" value="<%= siteSettings.supportEmail %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px]" />
+      </div>
+      <div>
+        <label class="block text-[11.5px] font-semibold uppercase tracking-wide text-ink-muted">Giờ làm việc</label>
+        <input name="businessHours" type="text" value="<%= siteSettings.businessHours %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px]" />
+      </div>
+    </div>
+
+    <div>
+      <label class="block text-[11.5px] font-semibold uppercase tracking-wide text-ink-muted">Địa chỉ văn phòng giao dịch</label>
+      <input name="officeAddress" type="text" value="<%= siteSettings.officeAddress %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px]" />
+    </div>
+
+    <div class="rounded border border-hairline bg-surface-rail p-3.5 space-y-3">
+      <p class="text-[12px] font-bold text-ink">Thanh thông báo nổi bật trên đầu website (Announcement Bar)</p>
+      <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div class="sm:col-span-2">
+          <label class="block text-[11px] font-semibold text-ink-muted">Nội dung thông báo (để trống nếu muốn ẩn thanh này)</label>
+          <input name="announcementBar" type="text" value="<%= siteSettings.announcementBar %>" placeholder="VD: Ưu đãi hè 2026: Nhập mã HVSUMMER20 giảm ngay 20% mọi tour biển đảo!" class="mt-1 w-full rounded border border-[#D5DCE4] bg-white px-3 py-1.5 text-[12.5px]" />
+        </div>
+        <div>
+          <label class="block text-[11px] font-semibold text-ink-muted">Đường dẫn khi bấm vào</label>
+          <input name="announcementUrl" type="text" value="<%= siteSettings.announcementUrl %>" placeholder="/promotions" class="mt-1 w-full rounded border border-[#D5DCE4] bg-white px-3 py-1.5 text-[12.5px]" />
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <label class="block text-[11.5px] font-semibold uppercase tracking-wide text-ink-muted">Đoạn giới thiệu ở chân trang (Footer)</label>
+      <textarea name="footerAbout" rows="3" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px]"><%= siteSettings.footerAbout %></textarea>
+    </div>
+
+    <div class="flex justify-end border-t border-hairline pt-3">
+      <button type="submit" class="rounded bg-[#0052CC] px-5 py-2 text-[13px] font-semibold text-white hover:bg-[#0747A6]">Lưu cấu hình chung</button>
+    </div>
+  </form>
+
 <% } else { %>
   <div class="overflow-x-auto rounded border border-hairline bg-white">
     <table class="w-full border-collapse text-left text-[12.5px]">
@@ -151,5 +327,7 @@
   </div>
 <% } %>
 
-<%- include('../partials/admin-pagination', { basePath: '/admin/cms', page, pageSize, totalItems, totalPages, queryString }) %>
+<% if (tab !== 'settings') { %>
+  <%- include('../partials/admin-pagination', { basePath: '/admin/cms', page, pageSize, totalItems, totalPages, queryString }) %>
+<% } %>
 <%- include('../partials/admin-footer') %>

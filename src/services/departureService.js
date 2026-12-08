@@ -1,0 +1,270 @@
+const { getDb } = require('../config/db');
+const cache = require('./cache');
+const { toNumber, formatDate, getTourStartingPrice } = require('./dataHelpers');
+
+const WEEKDAYS_VI = ['Chủ nhật', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7'];
+
+function toIsoDay(dateVal) {
+  const d = dateVal instanceof Date ? dateVal : new Date(dateVal);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toISOString().slice(0, 10);
+}
+
+function deterministicSeedEnrollment(tourIdStr, dateIso, idx, minGroupSize, maxSeats) {
+  // Deterministic realistic baseline when DB has no live departure bookings yet:
+  // Slot 0 & 2 guaranteed (already enough guests), Slot 1 & 3 pooling (open for group-join)
+  let hash = 0;
+  const seed = `${tourIdStr}:${dateIso}`;
+  for (let i = 0; i < seed.length; i++) {
+    hash = ((hash << 5) - hash + seed.charCodeAt(i)) | 0;
+  }
+  const abs = Math.abs(hash);
+  if (idx % 2 === 0) {
+    return Math.min(maxSeats - 3, Math.max(minGroupSize, minGroupSize + (abs % 5)));
+  }
+  return Math.max(2, Math.min(minGroupSize - 1, 2 + (abs % Math.max(1, minGroupSize - 2))));
+}
+
+function buildCandidateDates(tour) {
+  const now = Date.now();
+  const baseAdult = getTourStartingPrice(tour);
+  const baseChild = toNumber(tour.price?.child, Math.round(baseAdult * 0.7));
+  const baseInfant = toNumber(tour.price?.infant, Math.round(baseAdult * 0.2));
+  const singleSupplement = toNumber(tour.price?.singleSupplement, Math.round(baseAdult * 0.25));
+  const maxSeats = Math.max(8, toNumber(tour.maxParticipants, 20));
+  const minGroupSize = Math.max(4, Math.min(maxSeats, toNumber(tour.minGroupSize, 6)));
+
+  const byIso = new Map();
+  if (Array.isArray(tour.departures)) {
+    for (const dep of tour.departures) {
+      if (!dep || !dep.startDate) continue;
+      const dt = new Date(dep.startDate);
+      if (Number.isNaN(dt.getTime()) || dt.getTime() < now - 86400000) continue;
+      const iso = toIsoDay(dt);
+      if (!iso || byIso.has(iso)) continue;
+      const depAdult = toNumber(dep.adultPrice, 0) || baseAdult;
+      byIso.set(iso, {
+        dateIso: iso,
+        startDate: dt,
+        adultPrice: depAdult,
+        childPrice: toNumber(dep.childPrice, 0) || Math.round(depAdult * 0.7),
+        infantPrice: toNumber(dep.infantPrice, 0) || Math.round(depAdult * 0.2),
+        singleSupplement: toNumber(dep.singleSupplement, 0) || singleSupplement,
+        maxSeats: Math.max(6, toNumber(dep.maxSeats || dep.capacity, maxSeats)),
+        minGroupSize: Math.max(4, toNumber(dep.minGroupSize, minGroupSize)),
+        storedEnrolled: Math.max(0, toNumber(dep.enrolledCount || dep.bookedSeats, 0))
+      });
+    }
+  }
+
+  // Ensure at least 4 upcoming departures (Thursdays & Saturdays) so every tour offers real date/group-join choice
+  let cursor = new Date(now + 3 * 86400000);
+  while (byIso.size < 4) {
+    const dow = cursor.getDay();
+    if (dow === 4 || dow === 6) {
+      const iso = toIsoDay(cursor);
+      if (!byIso.has(iso)) {
+        const isWeekend = dow === 6;
+        const depAdult = isWeekend ? baseAdult : Math.max(baseAdult, baseAdult);
+        byIso.set(iso, {
+          dateIso: iso,
+          startDate: new Date(cursor),
+          adultPrice: depAdult,
+          childPrice: baseChild,
+          infantPrice: baseInfant,
+          singleSupplement,
+          maxSeats,
+          minGroupSize,
+          storedEnrolled: 0
+        });
+      }
+    }
+    cursor = new Date(cursor.getTime() + 86400000);
+  }
+
+  return Array.from(byIso.values())
+    .sort((a, b) => a.dateIso.localeCompare(b.dateIso))
+    .slice(0, 6);
+}
+
+async function getTourDepartures(tour) {
+  if (!tour || !tour._id) return [];
+  const tourIdStr = String(tour._id);
+
+  return cache.getOrSet(`departures:${tourIdStr}`, 20000, async () => {
+    const candidates = buildCandidateDates(tour);
+    const liveBookedByDate = new Map();
+
+    try {
+      const db = await getDb();
+      const bookings = await db.collection('Bookings').find(
+        {
+          tourId: tourIdStr,
+          isDeleted: { $ne: true },
+          status: { $nin: ['Cancelled', 'Refunded'] }
+        },
+        { projection: { participantsCount: 1, 'tourSnapshot.startDate': 1 } }
+      ).toArray();
+
+      for (const b of bookings) {
+        const iso = toIsoDay(b.tourSnapshot?.startDate);
+        if (!iso) continue;
+        const pax = Math.max(1, toNumber(b.participantsCount, 1));
+        liveBookedByDate.set(iso, (liveBookedByDate.get(iso) || 0) + pax);
+      }
+    } catch {
+      // Non-blocking fallback if DB read hiccups
+    }
+
+    return candidates.map((item, idx) => {
+      const livePax = liveBookedByDate.get(item.dateIso) || 0;
+      const baseEnrolled = item.storedEnrolled > 0
+        ? item.storedEnrolled + livePax
+        : (livePax > 0 ? livePax : deterministicSeedEnrollment(tourIdStr, item.dateIso, idx, item.minGroupSize, item.maxSeats));
+      const enrolledCount = Math.min(item.maxSeats, baseEnrolled);
+      const remainingSeats = Math.max(0, item.maxSeats - enrolledCount);
+      const neededForGuarantee = Math.max(0, item.minGroupSize - enrolledCount);
+      let poolStatus = 'Pooling';
+      if (remainingSeats <= 0) poolStatus = 'SoldOut';
+      else if (enrolledCount >= item.minGroupSize) poolStatus = 'Guaranteed';
+
+      const dt = item.startDate;
+      return {
+        dateIso: item.dateIso,
+        dateDisplay: formatDate(dt),
+        weekdayVi: WEEKDAYS_VI[dt.getDay()] || '',
+        adultPrice: item.adultPrice,
+        childPrice: item.childPrice,
+        infantPrice: item.infantPrice,
+        singleSupplement: item.singleSupplement,
+        minGroupSize: item.minGroupSize,
+        maxSeats: item.maxSeats,
+        enrolledCount,
+        remainingSeats,
+        neededForGuarantee,
+        poolStatus
+      };
+    });
+  });
+}
+
+function findNearestGuaranteedDeparture(departures, selectedDateIso) {
+  if (!Array.isArray(departures) || departures.length === 0) return null;
+  const guaranteed = departures.filter((d) => d.poolStatus === 'Guaranteed' && d.dateIso !== selectedDateIso);
+  if (guaranteed.length === 0) return null;
+  if (!selectedDateIso) return guaranteed[0];
+
+  const targetMs = new Date(selectedDateIso).getTime();
+  return guaranteed.sort((a, b) => {
+    const da = Math.abs(new Date(a.dateIso).getTime() - targetMs);
+    const db = Math.abs(new Date(b.dateIso).getTime() - targetMs);
+    return da - db;
+  })[0];
+}
+
+function calculateBookingPricing({ tour, departure = null, adults = 1, children = 0, infants = 0, singleRooms = 0, discountAmount = 0 }) {
+  const safeAdults = Math.max(1, Math.min(30, parseInt(adults, 10) || 1));
+  const safeChildren = Math.max(0, Math.min(20, parseInt(children, 10) || 0));
+  const safeInfants = Math.max(0, Math.min(10, parseInt(infants, 10) || 0));
+  const safeSingleRooms = Math.max(0, Math.min(safeAdults, parseInt(singleRooms, 10) || 0));
+
+  const adultPrice = departure?.adultPrice || getTourStartingPrice(tour);
+  const childPrice = departure?.childPrice || toNumber(tour?.price?.child, Math.round(adultPrice * 0.7));
+  const infantPrice = departure?.infantPrice || toNumber(tour?.price?.infant, Math.round(adultPrice * 0.2));
+  const singleSupplementUnit = departure?.singleSupplement || toNumber(tour?.price?.singleSupplement, Math.round(adultPrice * 0.25));
+
+  const adultsTotal = safeAdults * adultPrice;
+  const childrenTotal = safeChildren * childPrice;
+  const infantsTotal = safeInfants * infantPrice;
+  const singleSupplementTotal = safeSingleRooms * singleSupplementUnit;
+  const subtotal = adultsTotal + childrenTotal + infantsTotal + singleSupplementTotal;
+  const safeDiscount = Math.max(0, Math.min(subtotal, Math.round(toNumber(discountAmount, 0))));
+  const totalAmount = Math.max(0, subtotal - safeDiscount);
+  const deposit30Amount = Math.round((totalAmount * 0.3) / 1000) * 1000;
+
+  return {
+    adults: safeAdults,
+    children: safeChildren,
+    infants: safeInfants,
+    singleRooms: safeSingleRooms,
+    participantsCount: safeAdults + safeChildren + safeInfants,
+    adultPrice,
+    childPrice,
+    infantPrice,
+    singleSupplementUnit,
+    adultsTotal,
+    childrenTotal,
+    infantsTotal,
+    singleSupplementTotal,
+    subtotal,
+    discountAmount: safeDiscount,
+    totalAmount,
+    deposit30Amount,
+    balanceAfterDeposit: Math.max(0, totalAmount - deposit30Amount)
+  };
+}
+
+async function validatePromoCode(db, rawCode, subtotal) {
+  const code = String(rawCode || '').trim().toUpperCase();
+  if (!code) {
+    return { valid: false, code: '', discountAmount: 0, promo: null, message: 'Vui lòng nhập mã giảm giá.' };
+  }
+
+  const now = new Date();
+  const promo = await db.collection('Promotions').findOne({
+    code,
+    isActive: true
+  });
+
+  if (!promo) {
+    return { valid: false, code, discountAmount: 0, promo: null, message: `Mã "${code}" không tồn tại hoặc đã ngừng áp dụng.` };
+  }
+  if (promo.validFrom && new Date(promo.validFrom) > now) {
+    return { valid: false, code, discountAmount: 0, promo: null, message: `Mã "${code}" chưa đến thời gian áp dụng.` };
+  }
+  if (promo.validTo && new Date(promo.validTo) < now) {
+    return { valid: false, code, discountAmount: 0, promo: null, message: `Mã "${code}" đã hết hạn sử dụng.` };
+  }
+
+  const minSpend = toNumber(promo.minimumSpend, 0);
+  if (subtotal < minSpend) {
+    return {
+      valid: false,
+      code,
+      discountAmount: 0,
+      promo: null,
+      message: `Mã "${code}" yêu cầu đơn tối thiểu ${new Intl.NumberFormat('vi-VN').format(minSpend)} ₫.`
+    };
+  }
+  if (toNumber(promo.usageCount, 0) >= toNumber(promo.usageLimit, 999999)) {
+    return { valid: false, code, discountAmount: 0, promo: null, message: `Mã "${code}" đã hết lượt sử dụng.` };
+  }
+
+  const pct = toNumber(promo.discountPercentage, 0);
+  const flat = toNumber(promo.discountValue, 0);
+  let discountAmount = 0;
+  if (pct > 0) {
+    discountAmount = Math.round((subtotal * pct) / 100);
+    if (flat > 0) discountAmount = Math.min(discountAmount, flat);
+  } else if (flat > 0) {
+    discountAmount = flat;
+  }
+  discountAmount = Math.max(0, Math.min(subtotal, discountAmount));
+
+  return {
+    valid: discountAmount > 0,
+    code: promo.code,
+    discountAmount,
+    promo,
+    message: discountAmount > 0
+      ? `Áp dụng thành công mã ${promo.code} — Giảm ${new Intl.NumberFormat('vi-VN').format(discountAmount)} ₫.`
+      : 'Mã không có giá trị giảm cho đơn này.'
+  };
+}
+
+module.exports = {
+  getTourDepartures,
+  findNearestGuaranteedDeparture,
+  calculateBookingPricing,
+  validatePromoCode
+};

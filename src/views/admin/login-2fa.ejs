@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title><%= title %> — HV Travel Admin</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com?plugins=forms"></script>
+  <style>
+    body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #F5F7FA; color: #0A2540; font-size: 13px; }
+    .tabular-nums { font-variant-numeric: tabular-nums; }
+  </style>
+</head>
+<body class="min-h-screen flex items-center justify-center px-4">
+  <div class="w-full max-w-[400px] rounded-md border border-[#E3E8EE] bg-white p-7">
+    <div class="mb-5 flex items-center gap-2.5">
+      <span class="flex size-7 items-center justify-center rounded bg-[#0052CC] text-white">
+        <svg class="size-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z"/></svg>
+      </span>
+      <div>
+        <p class="text-[15px] font-bold leading-none text-[#0A2540]">Xác thực 2 lớp (2FA)</p>
+        <p class="mt-0.5 text-[11px] text-[#697386]"><%= email %></p>
+      </div>
+    </div>
+
+    <p class="mb-4 text-[12.5px] leading-relaxed text-[#425466]">
+      Mở ứng dụng <strong>Google Authenticator</strong> hoặc <strong>Authy</strong> trên điện thoại và nhập mã gồm 6 chữ số (hoặc nhập 1 mã dự phòng dạng <code>XXXX-XXXX</code>).
+    </p>
+
+    <% if (error) { %>
+      <div class="mb-4 rounded border border-red-200 bg-red-50 px-3 py-2 text-[12px] font-medium text-red-700"><%= error %></div>
+    <% } %>
+
+    <form method="post" action="/admin/login/2fa" class="space-y-4">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+      <div>
+        <label for="code" class="block text-[12px] font-semibold text-[#0A2540]">Mã xác thực 6 số hoặc Mã dự phòng</label>
+        <input id="code" name="code" type="text" required autofocus autocomplete="one-time-code" placeholder="000000" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2.5 font-mono text-[18px] font-bold tracking-[0.25em] text-[#0A2540] tabular-nums focus:border-[#0052CC] focus:ring-1 focus:ring-[#0052CC]" />
+      </div>
+      <button type="submit" class="w-full rounded bg-[#0052CC] px-4 py-2 text-[13px] font-semibold text-white hover:bg-[#0747A6]">Xác nhận &amp; Đăng nhập</button>
+    </form>
+
+    <div class="mt-5 border-t border-[#E3E8EE] pt-4 text-[12px] text-[#697386]">
+      <a href="/admin/login" class="hover:text-[#0052CC]">&larr; Đăng nhập bằng tài khoản khác</a>
+    </div>
+  </div>
+</body>
+</html>

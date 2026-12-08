@@ -1,10 +1,15 @@
 <%- include('../partials/public-header') %>
 
+<% const contactHero = cmsSection('contact', 'hero', {
+  eyecatch: t('Trung tâm hỗ trợ khách hàng', 'Customer Support Center'),
+  title: t('Liên hệ tư vấn & Thiết kế tour đoàn', 'Contact & Corporate Group Inquiries'),
+  description: t('Đội ngũ chuyên viên HV Travel phản hồi trong vòng 30 phút đối với các yêu cầu báo giá tour đoàn, đổi lịch khởi hành hoặc hỗ trợ hóa đơn VAT.', 'Our specialists respond within 30 minutes for group quotes, schedule changes, and VAT invoice assistance.')
+}); %>
 <section class="border-b border-line bg-[#0A2540] py-10 text-white">
   <div class="mx-auto max-w-[1100px] px-4 sm:px-6">
-    <p class="text-[12px] font-semibold uppercase tracking-wider text-sky-400"><%= t('Trung tâm hỗ trợ khách hàng', 'Customer Support Center') %></p>
-    <h1 class="mt-1.5 text-[28px] font-extrabold tracking-tight"><%= t('Liên hệ tư vấn & Thiết kế tour đoàn', 'Contact & Corporate Group Inquiries') %></h1>
-    <p class="mt-2 max-w-2xl text-[14px] text-slate-300"><%= t('Đội ngũ chuyên viên HV Travel phản hồi trong vòng 30 phút đối với các yêu cầu báo giá tour đoàn, đổi lịch khởi hành hoặc hỗ trợ hóa đơn VAT.', 'Our specialists respond within 30 minutes for group quotes, schedule changes, and VAT invoice assistance.') %></p>
+    <p class="text-[12px] font-semibold uppercase tracking-wider text-sky-400"><%= contactHero.eyecatch %></p>
+    <h1 class="mt-1.5 text-[28px] font-extrabold tracking-tight"><%= contactHero.title %></h1>
+    <p class="mt-2 max-w-2xl text-[14px] text-slate-300"><%= contactHero.description %></p>
   </div>
 </section>
 
@@ -16,19 +21,19 @@
         <dl class="mt-4 space-y-3 text-[13px]">
           <div>
             <dt class="font-semibold text-ink-primary"><%= t('Địa chỉ', 'Address') %></dt>
-            <dd class="mt-0.5 text-ink-secondary">Tầng 12, Tòa nhà Viettel Complex, 285 Cách Mạng Tháng 8, Quận 10, TP. Hồ Chí Minh</dd>
+            <dd class="mt-0.5 text-ink-secondary"><%= siteConfig?.officeAddress || '190 Nguyễn Thị Minh Khai, Quận 3, TP. Hồ Chí Minh' %></dd>
           </div>
           <div>
             <dt class="font-semibold text-ink-primary"><%= t('Tổng đài 24/7', '24/7 Hotline') %></dt>
-            <dd class="mt-0.5 text-ink-secondary tabular-nums">1900 1808 — (028) 3822 8898</dd>
+            <dd class="mt-0.5 text-ink-secondary tabular-nums"><%= siteConfig?.hotline || '1900 1808' %><%= siteConfig?.secondaryPhone ? ' — ' + siteConfig.secondaryPhone : '' %></dd>
           </div>
           <div>
             <dt class="font-semibold text-ink-primary">Email</dt>
-            <dd class="mt-0.5 text-ink-secondary">cskh@hvtravel.vn</dd>
+            <dd class="mt-0.5 text-ink-secondary"><%= siteConfig?.supportEmail || 'cskh@hvtravel.vn' %></dd>
           </div>
           <div>
             <dt class="font-semibold text-ink-primary"><%= t('Giờ làm việc', 'Business Hours') %></dt>
-            <dd class="mt-0.5 text-ink-secondary"><%= t('Thứ 2 – Chủ nhật: 07:30 – 21:30', 'Mon – Sun: 07:30 – 21:30') %></dd>
+            <dd class="mt-0.5 text-ink-secondary"><%= siteConfig?.businessHours || t('Thứ 2 – Chủ nhật: 07:30 – 21:30', 'Mon – Sun: 07:30 – 21:30') %></dd>
           </div>
         </dl>
       </div>

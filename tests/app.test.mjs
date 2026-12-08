@@ -143,6 +143,7 @@ test('Authenticated Admin flow: login + all Admin SSR pages + /api/dashboard/rev
     '/admin/reviews?page=2',
     '/admin/cms?tab=articles',
     '/admin/cms?tab=sections',
+    '/admin/cms?tab=settings',
     '/admin/cms?tab=contacts',
     '/admin/cms/articles/create',
     '/admin/ml',
@@ -204,7 +205,7 @@ test('Public Cache-Control headers, hero tagline removal, and Groq AI chat endpo
   assert.equal(aiRes.status, 200);
   const aiJson = await aiRes.json();
   assert.ok(typeof aiJson.reply === 'string' && aiJson.reply.length > 20, 'Expected non-empty AI reply');
-  assert.ok(['groq', 'fallback'].includes(aiJson.mode));
+  assert.ok(['assistant', 'fallback', 'budget-fallback'].includes(aiJson.mode));
 });
 
 test('Biased SVD ML Recommender: /api/ml/status and POST /api/ml/recommend with Fold-in', async () => {
@@ -332,4 +333,169 @@ test('OWASP A03/A05/A08/A10: NoSQL sanitizer, SSRF guard, Admin no-store, and Ba
   const secRes = await fetch(`${baseUrl}/admin/security?filter=warnings`, { headers: { cookie: adminCookies } });
   assert.equal(secRes.status, 200);
   assert.ok((secRes.headers.get('cache-control') || '').includes('no-store'), 'Admin routes must emit Cache-Control: no-store');
+  const secHtml = await secRes.text();
+  assert.ok(secHtml.includes('2FA'), 'Admin security page must include 2FA management card');
+});
+
+test('Admin 2FA TOTP engine: RFC 6238 code generation, verification, otpauth URI & recovery code hashing', () => {
+  const {
+    generateTotpSecret,
+    generateTotpCode,
+    verifyTotpCode,
+    buildOtpAuthUri,
+    generateRecoveryCodes,
+    hashRecoveryCode
+  } = require('../src/services/totpService');
+
+  const secret = generateTotpSecret();
+  assert.ok(secret.length >= 24);
+  const now = Date.now();
+  const code = generateTotpCode(secret, now);
+  assert.match(code, /^\d{6}$/);
+  assert.equal(verifyTotpCode(secret, code, 1, now), true);
+  assert.equal(verifyTotpCode(secret, '000000', 1, now), false);
+
+  const uri = buildOtpAuthUri({ secret, accountName: 'admin@hvtravel.vn' });
+  assert.ok(uri.startsWith('otpauth://totp/'));
+  assert.ok(uri.includes(secret));
+
+  const recovery = generateRecoveryCodes(6);
+  assert.equal(recovery.length, 6);
+  const h1 = hashRecoveryCode(recovery[0]);
+  const h2 = hashRecoveryCode(recovery[0].toLowerCase().replace(/-/g, ''));
+  assert.equal(h1, h2);
+});
+
+test('Anti-AI-Scraper guard: /robots.txt, X-Robots-Tag: noai, and 403 block for GPTBot/ClaudeBot', async () => {
+  const robotsRes = await fetch(`${baseUrl}/robots.txt`);
+  assert.equal(robotsRes.status, 200);
+  const robotsTxt = await robotsRes.text();
+  assert.ok(robotsTxt.includes('GPTBot') && robotsTxt.includes('ClaudeBot'));
+
+  const normalRes = await fetch(`${baseUrl}/`);
+  assert.equal(normalRes.status, 200);
+  assert.ok((normalRes.headers.get('x-robots-tag') || '').includes('noai'));
+
+  const blockedRes = await fetch(`${baseUrl}/tours`, {
+    headers: { 'user-agent': 'Mozilla/5.0 (compatible; GPTBot/1.0; +https://openai.com/gptbot)' }
+  });
+  assert.equal(blockedRes.status, 403);
+});
+
+test('AI token-drain protection & Direct AI Booking (POST /api/ai/book) with cleanup', async () => {
+  const { getDb, tryObjectId } = require('../src/config/db');
+  const homeRes = await fetch(`${baseUrl}/`);
+  const homeHtml = await homeRes.text();
+  const metaMatch = homeHtml.match(/name="csrf-token"\s+content="([^"]+)"/);
+  assert.ok(metaMatch);
+  const cookieHeader = homeRes.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+
+  // 1. Over-length prompt (>500 chars) must be rejected with 400
+  const longRes = await fetch(`${baseUrl}/api/ai/chat`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-csrf-token': metaMatch[1], cookie: cookieHeader },
+    body: JSON.stringify({ message: 'a'.repeat(550) })
+  });
+  assert.equal(longRes.status, 400);
+
+  // 2. Duplicate spam prompt within 8s must be throttled with 429
+  const uniquePrompt = `Đặt tour Phú Quốc cho 2 người lớn ${Date.now()}`;
+  const firstRes = await fetch(`${baseUrl}/api/ai/chat`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-csrf-token': metaMatch[1], cookie: cookieHeader },
+    body: JSON.stringify({ message: uniquePrompt, currentPath: '/' })
+  });
+  assert.equal(firstRes.status, 200);
+  const firstJson = await firstRes.json();
+  assert.ok(firstJson.bookingDraft && firstJson.bookingDraft.tourId, 'Booking intent must produce structured bookingDraft');
+
+  const dupRes = await fetch(`${baseUrl}/api/ai/chat`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-csrf-token': metaMatch[1], cookie: cookieHeader },
+    body: JSON.stringify({ message: uniquePrompt, currentPath: '/' })
+  });
+  assert.equal(dupRes.status, 429);
+
+  // 3. Direct booking creation via POST /api/ai/book
+  const bookRes = await fetch(`${baseUrl}/api/ai/book`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-csrf-token': metaMatch[1], cookie: cookieHeader },
+    body: JSON.stringify({
+      tourId: firstJson.bookingDraft.tourId,
+      startDate: firstJson.bookingDraft.startDate,
+      joinMode: 'GroupJoin',
+      adults: 2,
+      children: 1,
+      infants: 0,
+      contactName: 'Automated QA Tester',
+      contactEmail: 'qa-bot-test@hvtravel.local',
+      contactPhone: '0909123456'
+    })
+  });
+  assert.equal(bookRes.status, 201);
+  const bookJson = await bookRes.json();
+  assert.equal(bookJson.ok, true);
+  assert.ok(bookJson.bookingId && bookJson.paymentUrl.startsWith('/booking/payment/'));
+  const bkCookies = [...homeRes.headers.getSetCookie(), ...bookRes.headers.getSetCookie()].map((c) => c.split(';')[0]).join('; ');
+
+  // Verify guest HMAC cookie unlocks the payment page immediately
+  const payPageRes = await fetch(`${baseUrl}${bookJson.paymentUrl}`, { headers: { cookie: bkCookies } });
+  assert.equal(payPageRes.status, 200);
+  const payHtml = await payPageRes.text();
+  assert.ok(payHtml.includes('Deposit30'), 'Payment page must offer 30% Deposit option');
+
+  // Clean up test booking so shared MongoDB Atlas stays spotless
+  const db = await getDb();
+  await db.collection('Bookings').deleteOne({ _id: tryObjectId(bookJson.bookingId) });
+});
+
+test('Core Travel Operations: Group-join departures, pricing (infant + single room + 30% deposit), and live coupon check', async () => {
+  const { getDb, tryObjectId } = require('../src/config/db');
+  const { getTourDepartures, findNearestGuaranteedDeparture, calculateBookingPricing } = require('../src/services/departureService');
+
+  const toursRes = await fetch(`${baseUrl}/api/tours`);
+  const { items } = await toursRes.json();
+  const sampleId = items[0].id;
+  const db = await getDb();
+  const tour = await db.collection('Tours').findOne({ _id: tryObjectId(sampleId) });
+  assert.ok(tour);
+
+  const departures = await getTourDepartures(tour);
+  assert.ok(departures.length >= 4, 'Expected at least 4 upcoming departures');
+  const pooling = departures.find((d) => d.poolStatus === 'Pooling');
+  const guaranteed = departures.find((d) => d.poolStatus === 'Guaranteed');
+  assert.ok(guaranteed, 'Expected at least one Guaranteed departure');
+  if (pooling) {
+    const nearest = findNearestGuaranteedDeparture(departures, pooling.dateIso);
+    assert.ok(nearest && nearest.poolStatus === 'Guaranteed', 'Must suggest nearest guaranteed departure when date is pooling');
+  }
+
+  const pricing = calculateBookingPricing({ tour, departure: departures[0], adults: 2, children: 1, infants: 1, singleRooms: 1, discountAmount: 200000 });
+  assert.equal(pricing.participantsCount, 4);
+  assert.ok(pricing.singleSupplementTotal > 0);
+  assert.equal(pricing.totalAmount, pricing.subtotal - 200000);
+  assert.ok(pricing.deposit30Amount > 0 && pricing.deposit30Amount < pricing.totalAmount);
+
+  // SSR render of tour detail & booking create with group-join cards
+  const detailRes = await fetch(`${baseUrl}/tours/${encodeURIComponent(tour.slug || sampleId)}`);
+  assert.equal(detailRes.status, 200);
+  const detailHtml = await detailRes.text();
+  assert.ok(detailHtml.includes('Lịch khởi hành &amp; Trạng thái ghép đoàn') || detailHtml.includes('Lịch khởi hành & Trạng thái ghép đoàn'));
+
+  const createRes = await fetch(`${baseUrl}/booking/create/${sampleId}`);
+  assert.equal(createRes.status, 200);
+  const createHtml = await createRes.text();
+  assert.ok(createHtml.includes('joinMode') && createHtml.includes('singleRooms') && createHtml.includes('passengerName'));
+
+  // Live coupon check endpoint
+  const metaMatch = createHtml.match(/name="csrf-token"\s+content="([^"]+)"/);
+  const cookieHeader = createRes.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+  const couponRes = await fetch(`${baseUrl}/booking/validate-coupon`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-csrf-token': metaMatch[1], cookie: cookieHeader },
+    body: JSON.stringify({ code: 'NONEXISTENT_CODE_XYZ', subtotal: 5000000 })
+  });
+  assert.equal(couponRes.status, 200);
+  const couponJson = await couponRes.json();
+  assert.equal(couponJson.valid, false);
 });

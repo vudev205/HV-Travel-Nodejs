@@ -1,17 +1,22 @@
 <%- include('../partials/public-header') %>
 
+<% const heroCms = cmsSection('home', 'hero', {
+  title: t('Khám phá Việt Nam theo cách của bạn', 'Book Vietnam Tours, Tickets & Resort Combos'),
+  description: t('Giá trọn gói minh bạch, xác nhận tức thì, hỗ trợ ghép đoàn linh hoạt và tổng đài chăm sóc 24/7 trên toàn quốc.', 'Transparent pricing, instant confirmation, flexible group-join departures, and 24/7 travel support.'),
+  heroImageUrl: 'https://images.unsplash.com/photo-1528127269322-539801943592?auto=format&fit=crop&w=1600&q=80'
+}); %>
 <!-- 1. ENTERPRISE HERO + SEARCH BAR -->
 <section class="relative overflow-hidden bg-[#0A2540]">
-  <img src="https://images.unsplash.com/photo-1528127269322-539801943592?auto=format&fit=crop&w=1600&q=80" alt="Vịnh Hạ Long Việt Nam" class="absolute inset-0 h-full w-full object-cover opacity-40" />
+  <img src="<%= heroCms.heroImageUrl %>" alt="HV Travel Việt Nam" class="absolute inset-0 h-full w-full object-cover opacity-40" />
   <div class="absolute inset-0 bg-gradient-to-b from-[#0A2540]/70 via-[#0A2540]/60 to-[#0A2540]/90"></div>
 
   <div class="relative mx-auto max-w-[1200px] px-4 py-12 sm:px-6 lg:py-16">
     <div class="max-w-2xl">
       <h1 class="text-[28px] font-extrabold leading-tight tracking-[-0.02em] text-white sm:text-[38px]">
-        <%= t('Khám phá Việt Nam theo cách của bạn', 'Book Vietnam Tours, Tickets & Resort Combos') %>
+        <%= heroCms.title %>
       </h1>
       <p class="mt-2.5 text-[14.5px] text-slate-200">
-        <%= t('Giá trọn gói minh bạch, xác nhận tức thì, vé điện tử QR và hỗ trợ khách hàng 24/7 trên toàn quốc.', 'Transparent pricing, instant confirmation, QR E-Tickets, and 24/7 dedicated travel support.') %>
+        <%= heroCms.description %>
       </p>
     </div>
 
@@ -108,7 +113,7 @@
     </div>
 
     <div class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-white px-5 py-3 shadow-card">
-      <span class="text-[12.5px] font-semibold text-ink-secondary"><%= t('Đối tác thanh toán chính thức · Bảo mật chuẩn PCI-DSS:', 'Official Payment Partners · PCI-DSS Secured:') %></span>
+      <span class="text-[12.5px] font-semibold text-ink-secondary"><%= t('Đối tác thanh toán chính thức · Giao dịch an toàn:', 'Official Payment Partners · Secure Checkout:') %></span>
       <%- include('../partials/payment-logos', { compact: true }) %>
     </div>
   </div>
@@ -133,7 +138,7 @@
   </div>
 </section>
 
-<!-- 3B. PERSONALIZED BIASED SVD ML RECOMMENDATIONS -->
+<!-- 3B. PERSONALIZED RECOMMENDATIONS -->
 <%- include('../partials/ml-recommended-tours', {
   sectionTitle: t('Gợi ý dành riêng cho bạn', 'Recommended For You'),
   excludeTourId: '',
