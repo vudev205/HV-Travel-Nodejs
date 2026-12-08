@@ -66,7 +66,7 @@ flowchart LR
   2. Chọn phương thức thanh toán (**VNPAY-QR**, **MoMo**, **Thẻ quốc tế Visa/Mastercard/JCB**, **Chuyển khoản ngân hàng**).
   3. Tự động ghi nhận giao dịch vào `Payments`, cập nhật trạng thái `Bookings` và xuất **Vé điện tử (E-Ticket)** cùng **Hóa đơn VAT 8%** chuẩn in PDF.
 - **Tra cứu đặt chỗ công khai (`/lookup`):** Xác thực bằng cặp **Mã đơn hàng + Email/Số điện thoại**, cấp cookie ký số HMAC tạm thời để xem vé và hóa đơn an toàn.
-- **Cổng thành viên (`/portal`):** Đăng ký/đăng nhập, quản lý hồ sơ, xem lịch sử đơn đặt chỗ, gửi yêu cầu hủy tour và viết đánh giá xác thực từ đơn hàng đã mua.
+- **Cổng thành viên (`/portal`) & Quên mật khẩu qua SMTP OTP:** Đăng ký/đăng nhập, **Quên mật khẩu & đặt lại mật khẩu bằng mã OTP 6 số gửi qua Gmail/SMTP (`nodemailer` + collection `otp_verifications`, hết hạn 5 phút, tối đa 5 lần thử, chống dò email OWASP)**, quản lý hồ sơ, xem lịch sử đơn đặt chỗ, gửi yêu cầu hủy tour và viết đánh giá xác thực.
 - **Mô hình Học máy Gợi ý Tour (`Biased SVD Matrix Factorization`):** Huấn luyện thật ngay trong Node.js trên dữ liệu `Bookings` + `Reviews` thực tế của MongoDB Atlas (chia 80/20 Train/Validation, tối ưu SGD có điều chuẩn L2 & early-stopping checkpoint, lưu trọng số vào collection `MlModels`), hỗ trợ **Fold-in** cho khách vãng lai qua lịch sử click xem tour và trang theo dõi `/admin/ml` có biểu đồ RMSE theo Epoch + nút Retrain trực tiếp.
 - **Trợ lý AI Groq (`POST /api/ai/chat`):** Khung chat nổi chuẩn doanh nghiệp kết nối **Groq API (`openai/gpt-oss-120b`)**, nạp dữ liệu thật từ MongoDB (`Tours`, `Promotions` + ngữ cảnh tour đang xem) để tư vấn hành trình và hướng dẫn sử dụng website; hỗ trợ fallback thông minh khi chưa cấu hình API key.
 - **Đa ngôn ngữ VI / EN (`/lang/:code`):** Lưu lựa chọn qua cookie `hv_lang`.
@@ -235,6 +235,8 @@ Dự án đã được cấu hình sẵn cho **Vercel Serverless** với [vercel
    - `JWT_SECRET`: Chuỗi bí mật ngẫu nhiên (64 ký tự hex)
    - `CSRF_SECRET`: Chuỗi bí mật ngẫu nhiên (64 ký tự hex)
    - `GROQ_API_KEY`: API key từ [console.groq.com](https://console.groq.com/) cho Trợ lý AI (tùy chọn `GROQ_MODEL=openai/gpt-oss-120b`)
+   - `EMAIL_USER`: Địa chỉ Gmail gửi OTP đặt lại mật khẩu (dùng chung với `HV-Travel API`)
+   - `EMAIL_PASSWORD`: Mật khẩu ứng dụng Gmail (App Password 16 ký tự)
    - `NODE_ENV`: `production`
 4. Nhấn **Deploy** và kiểm tra endpoint `/api/health` sau khi build hoàn tất.
 

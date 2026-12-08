@@ -46,7 +46,7 @@ test('GET /api/tours returns live tours from shared MongoDB', async () => {
 });
 
 test('Public SSR pages render cleanly with HTTP 200 and Vietnamese UTF-8', async () => {
-  const paths = ['/', '/tours', '/destinations', '/promotions', '/inspiration', '/lookup', '/about', '/contact', '/auth/login', '/auth/register'];
+  const paths = ['/', '/tours', '/destinations', '/promotions', '/inspiration', '/lookup', '/about', '/contact', '/auth/login', '/auth/register', '/auth/forgot-password', '/auth/reset-password'];
   for (const p of paths) {
     const res = await fetch(`${baseUrl}${p}`);
     assert.equal(res.status, 200, `Expected 200 for ${p}, got ${res.status}`);
@@ -237,4 +237,44 @@ test('Biased SVD ML Recommender: /api/ml/status and POST /api/ml/recommend with 
   assert.equal(recJson.items.length, 4);
   assert.equal(recJson.strategy, 'svd_session_foldin');
   assert.ok(!recJson.items.some((t) => t.id === sampleTourId), 'Excluded tour must not appear in recommendations');
+});
+
+test('Forgot & Reset Password via SMTP OTP: pages, CSRF, anti-enumeration, and OTP hash verification', async () => {
+  const { generateOtpCode, hashOtp, verifyOtpHash } = require('../src/services/emailService');
+  const code = generateOtpCode();
+  assert.match(code, /^\d{6}$/);
+  const hashed = hashOtp('user@example.com', code);
+  assert.equal(verifyOtpHash('user@example.com', code, hashed), true);
+  assert.equal(verifyOtpHash('user@example.com', '000000', hashed), false);
+
+  // CSRF check
+  const noCsrf = await fetch(`${baseUrl}/auth/forgot-password`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: 'email=nobody@example.com'
+  });
+  assert.equal(noCsrf.status, 403);
+
+  // Valid CSRF with non-existent email must still redirect cleanly (OWASP anti-enumeration)
+  const fpPage = await fetch(`${baseUrl}/auth/forgot-password`);
+  assert.equal(fpPage.status, 200);
+  const fpHtml = await fpPage.text();
+  const csrfMatch = fpHtml.match(/name="_csrf"\s+value="([^"]+)"/);
+  assert.ok(csrfMatch);
+  const cookieHeader = fpPage.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+
+  const postFp = await fetch(`${baseUrl}/auth/forgot-password`, {
+    method: 'POST',
+    redirect: 'manual',
+    headers: {
+      'content-type': 'application/x-www-form-urlencoded',
+      cookie: cookieHeader
+    },
+    body: new URLSearchParams({
+      _csrf: csrfMatch[1],
+      email: 'nonexistent-hvtravel-check@example.com'
+    }).toString()
+  });
+  assert.equal(postFp.status, 302);
+  assert.ok((postFp.headers.get('location') || '').includes('/auth/reset-password'));
 });

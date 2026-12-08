@@ -4,18 +4,210 @@ const { getDb, tryObjectId } = require('../config/db');
 const { signCustomerSession, clearCustomerSession, requireCustomer } = require('../middlewares/auth');
 const { authRateLimiter, isSafeLocalUrl, writeAuditLog } = require('../middlewares/security');
 const cache = require('../services/cache');
+const {
+  isSmtpConfigured,
+  generateOtpCode,
+  hashOtp,
+  verifyOtpHash,
+  sendPasswordResetOtp
+} = require('../services/emailService');
 
 const router = express.Router();
 
 router.get('/auth/login', (req, res) => {
   if (req.customerUser) return res.redirect('/portal');
+  let success = null;
+  if (req.query.registered === '1') success = 'Đăng ký thành công. Bạn có thể đăng nhập ngay.';
+  if (req.query.reset === '1') success = 'Đặt lại mật khẩu thành công. Vui lòng đăng nhập bằng mật khẩu mới.';
   res.render('public/customer-login', {
     title: res.locals.t('Đăng nhập khách hàng', 'Customer Sign In'),
     activePage: 'login',
     error: null,
-    success: req.query.registered === '1' ? 'Đăng ký thành công. Bạn có thể đăng nhập ngay.' : null,
+    success,
     returnUrl: req.query.returnUrl || '/portal'
   });
+});
+
+router.get('/auth/forgot-password', (req, res) => {
+  if (req.customerUser) return res.redirect('/portal');
+  res.render('public/customer-forgot-password', {
+    title: res.locals.t('Quên mật khẩu', 'Forgot Password'),
+    activePage: 'login',
+    error: null,
+    email: req.query.email || '',
+    smtpReady: isSmtpConfigured()
+  });
+});
+
+router.post('/auth/forgot-password', authRateLimiter, async (req, res, next) => {
+  try {
+    const email = String(req.body.email || '').trim().toLowerCase();
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.render('public/customer-forgot-password', {
+        title: res.locals.t('Quên mật khẩu', 'Forgot Password'),
+        activePage: 'login',
+        error: 'Vui lòng nhập địa chỉ email hợp lệ.',
+        email: req.body.email || '',
+        smtpReady: isSmtpConfigured()
+      });
+    }
+
+    if (!isSmtpConfigured()) {
+      return res.render('public/customer-forgot-password', {
+        title: res.locals.t('Quên mật khẩu', 'Forgot Password'),
+        activePage: 'login',
+        error: 'Máy chủ chưa cấu hình SMTP (EMAIL_USER / EMAIL_PASSWORD). Vui lòng liên hệ quản trị viên.',
+        email,
+        smtpReady: false
+      });
+    }
+
+    const db = await getDb();
+    const escaped = email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const customer = await db.collection('Customers').findOne({
+      email: { $regex: `^${escaped}$`, $options: 'i' }
+    });
+
+    // OWASP anti-enumeration: only send email if account exists, always redirect to same confirmation step
+    if (customer && String(customer.status || 'Active').toLowerCase() !== 'inactive') {
+      const now = new Date();
+      const otp = generateOtpCode();
+      const otpHash = hashOtp(email, otp);
+
+      await db.collection('otp_verifications').updateMany(
+        { email, type: 'forgot_password', isUsed: false },
+        { $set: { isUsed: true } }
+      );
+
+      await db.collection('otp_verifications').insertOne({
+        email,
+        otp: otpHash,
+        type: 'forgot_password',
+        expiresAt: new Date(now.getTime() + 5 * 60 * 1000),
+        isUsed: false,
+        attempts: 0,
+        resetTokenHash: otpHash,
+        resetTokenExpiresAt: new Date(now.getTime() + 5 * 60 * 1000),
+        resetTokenUsedAt: null,
+        createdAt: now
+      });
+
+      try {
+        await sendPasswordResetOtp({ email: customer.email || email, fullName: customer.fullName, otp });
+        await writeAuditLog({
+          action: 'PASSWORD_RESET_OTP_SENT',
+          category: 'Auth',
+          actor: email,
+          ip: req.ip,
+          details: 'Sent 6-digit OTP via SMTP'
+        });
+      } catch (mailErr) {
+        console.error('[HV-Travel SMTP Error]', mailErr);
+        return res.render('public/customer-forgot-password', {
+          title: res.locals.t('Quên mật khẩu', 'Forgot Password'),
+          activePage: 'login',
+          error: 'Không thể gửi email qua SMTP lúc này. Vui lòng kiểm tra cấu hình Gmail App Password hoặc thử lại sau.',
+          email,
+          smtpReady: true
+        });
+      }
+    }
+
+    return res.redirect(`/auth/reset-password?email=${encodeURIComponent(email)}&sent=1`);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/auth/reset-password', (req, res) => {
+  if (req.customerUser) return res.redirect('/portal');
+  res.render('public/customer-reset-password', {
+    title: res.locals.t('Đặt lại mật khẩu', 'Reset Password'),
+    activePage: 'login',
+    email: String(req.query.email || '').trim().toLowerCase(),
+    sent: req.query.sent === '1',
+    error: null
+  });
+});
+
+router.post('/auth/reset-password', authRateLimiter, async (req, res, next) => {
+  try {
+    const email = String(req.body.email || '').trim().toLowerCase();
+    const otp = String(req.body.otp || '').trim();
+    const newPassword = String(req.body.newPassword || '');
+    const confirmPassword = String(req.body.confirmPassword || '');
+
+    const renderErr = (error) => res.render('public/customer-reset-password', {
+      title: res.locals.t('Đặt lại mật khẩu', 'Reset Password'),
+      activePage: 'login',
+      email,
+      sent: false,
+      error
+    });
+
+    if (!email || !/^\d{6}$/.test(otp)) {
+      return renderErr('Vui lòng nhập đúng Email và mã OTP gồm 6 chữ số.');
+    }
+    if (newPassword.length < 6) {
+      return renderErr('Mật khẩu mới phải có tối thiểu 6 ký tự.');
+    }
+    if (newPassword !== confirmPassword) {
+      return renderErr('Mật khẩu xác nhận không khớp với mật khẩu mới.');
+    }
+
+    const db = await getDb();
+    const record = await db.collection('otp_verifications').findOne(
+      { email, type: 'forgot_password', isUsed: false },
+      { sort: { createdAt: -1 } }
+    );
+
+    if (!record || new Date(record.expiresAt) < new Date()) {
+      return renderErr('Mã OTP không hợp lệ hoặc đã hết hạn (5 phút). Vui lòng gửi yêu cầu mã mới.');
+    }
+
+    const attempts = Number(record.attempts || 0);
+    if (attempts >= 5) {
+      await db.collection('otp_verifications').updateOne({ _id: record._id }, { $set: { isUsed: true } });
+      return renderErr('Bạn đã nhập sai mã OTP quá 5 lần. Vui lòng yêu cầu gửi lại mã mới.');
+    }
+
+    const validOtp = verifyOtpHash(email, otp, record.otp) || String(record.otp) === otp;
+    if (!validOtp) {
+      await db.collection('otp_verifications').updateOne({ _id: record._id }, { $inc: { attempts: 1 } });
+      await writeAuditLog({ action: 'PASSWORD_RESET_OTP_FAILED', category: 'Auth', severity: 'Warning', actor: email, ip: req.ip, success: false });
+      return renderErr(`Mã OTP không chính xác (còn ${Math.max(0, 4 - attempts)} lần thử).`);
+    }
+
+    const escaped = email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const hash = bcrypt.hashSync(newPassword, 11);
+    const now = new Date();
+
+    const updateRes = await db.collection('Customers').updateOne(
+      { email: { $regex: `^${escaped}$`, $options: 'i' } },
+      { $set: { password: hash, passwordHash: hash, updatedAt: now } }
+    );
+
+    if (updateRes.matchedCount === 0) {
+      return renderErr('Không tìm thấy tài khoản tương ứng với email này.');
+    }
+
+    await db.collection('otp_verifications').updateOne(
+      { _id: record._id },
+      { $set: { isUsed: true, resetTokenUsedAt: now } }
+    );
+
+    await writeAuditLog({
+      action: 'PASSWORD_RESET_SUCCESS',
+      category: 'Auth',
+      actor: email,
+      ip: req.ip,
+      details: 'Customer password reset via SMTP OTP'
+    });
+
+    return res.redirect('/auth/login?reset=1');
+  } catch (err) {
+    next(err);
+  }
 });
 
 router.post('/auth/login', authRateLimiter, async (req, res, next) => {

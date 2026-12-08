@@ -8,6 +8,7 @@ const { toNumber, getTourStartingPrice, getTourCover, getTourDurationText } = re
 const cache = require('../services/cache');
 const { askGroqAssistant } = require('../services/groqAi');
 const { recommendTours, getOrTrainModel } = require('../services/svdRecommender');
+const { isSmtpConfigured } = require('../services/emailService');
 
 const router = express.Router();
 router.use(apiRateLimiter);
@@ -21,6 +22,7 @@ router.get('/ping', (req, res) => {
     isVercel: Boolean(process.env.VERCEL),
     hasMongoUri: Boolean((process.env.MONGODB_URI || '').trim()),
     hasGroqKey: Boolean((process.env.GROQ_API_KEY || '').trim()),
+    hasSmtpConfig: isSmtpConfigured(),
     dbName: (process.env.MONGODB_DB || 'HV-Travel').trim(),
     cache: cache.getStats(),
     viewsDirExists: Boolean(viewsDir && fs.existsSync(viewsDir)),
