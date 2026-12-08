@@ -546,7 +546,20 @@ test('Instant SVD Cold-Start Fold-In (< 500ms) & Online SGD update without full 
 test('AI Assistant knows live departure pools and drives interactive group-join decisions', async () => {
   const { getDb, tryObjectId } = require('../src/config/db');
   const { getTourDepartures } = require('../src/services/departureService');
-  const { askGroqAssistant } = require('../src/services/groqAi');
+  const { askGroqAssistant, cleanAssistantReply } = require('../src/services/groqAi');
+
+  // Verify reply cleaner strips raw markdown pipe tables, <br>, and 24-hex MongoDB IDs
+  const dirtyTable = [
+    'Dưới đây là các tour Nha Trang:',
+    '| Tour ID | Tên tour | Giá | Lịch khởi hành |',
+    '|--------|----------|----|----------------|',
+    '| 05628059568cc69b1064005c | Biển Đảo Nha Trang 3N2Đ | 4.800.000 ₫ | 12/12<br>17/12 |'
+  ].join('\n');
+  const cleaned = cleanAssistantReply(dirtyTable);
+  assert.ok(!cleaned.includes('|---'), 'Markdown table separator must be stripped');
+  assert.ok(!cleaned.includes('<br>'), 'Raw <br> HTML tag must be stripped');
+  assert.ok(!cleaned.includes('05628059568cc69b1064005c'), 'Raw 24-hex ObjectId must be stripped');
+  assert.ok(cleaned.includes('Biển Đảo Nha Trang 3N2Đ'));
 
   const toursRes = await fetch(`${baseUrl}/api/tours`);
   const { items } = await toursRes.json();

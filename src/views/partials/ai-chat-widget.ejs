@@ -50,7 +50,7 @@
 
 <script>
   (function () {
-    const STORAGE_KEY = 'hv_travel_ai_history_v1';
+    const STORAGE_KEY = 'hv_travel_ai_history_v2';
     const panel = document.getElementById('hv-ai-panel');
     const toggleBtn = document.getElementById('hv-ai-toggle');
     const closeBtn = document.getElementById('hv-ai-close');
@@ -81,9 +81,10 @@
       return String(v || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     }
 
-    // XSS-safe text renderer supporting **bold**, [label](/internal-path), and bare /internal-path links
+    // XSS-safe text renderer supporting **bold**, [label](/internal-path), bare /internal-path links, and safe <br> cleanup
     function appendFormattedText(container, text) {
-      const lines = String(text || '').split('\n');
+      const normalized = String(text || '').replace(/<br\s*\/?>/gi, '\n');
+      const lines = normalized.split('\n');
       const tokenRegex = /(\*\*[^*]+\*\*|\[([^\]]+)\]\(\s*(\/[a-zA-Z0-9/_-]+)\s*\)|(\/(?:tours(?:\/[a-zA-Z0-9_-]+)?|destinations|promotions|inspiration(?:\/[a-zA-Z0-9_-]+)?|lookup|portal|contact|about|auth\/login|auth\/register|booking\/(?:create|payment)\/[a-zA-Z0-9_-]+)))/g;
       lines.forEach((line, i) => {
         if (i > 0) container.appendChild(document.createElement('br'));

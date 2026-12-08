@@ -4,6 +4,7 @@ const { recordAiTokens } = require('../middlewares/security');
 const { getTourDepartures, findNearestGuaranteedDeparture } = require('./departureService');
 const {
   toNumber,
+  slugify,
   formatVnd,
   formatDate,
   stripHtml,
@@ -36,14 +37,63 @@ function formatDepartureSummary(dep) {
   return `${dep.dateDisplay} (${dep.weekdayVi}): ĐANG MỞ GHÉP ĐOÀN - hiện có ${dep.enrolledCount}/${dep.minGroupSize} khách (cần thêm ${dep.neededForGuarantee} khách để đủ đoàn, còn ${dep.remainingSeats} chỗ, ${formatVnd(dep.adultPrice)})`;
 }
 
+function cleanAssistantReply(rawText) {
+  let text = String(rawText || '');
+  // Strip any incomplete or dangling internal markers
+  text = text.replace(/<<<(?:BOOKING_DRAFT|DEPARTURE_CHECK)[\s\S]*$/g, '');
+  // Normalize HTML line breaks before line splitting
+  text = text.replace(/<br\s*\/?>/gi, ' · ');
+  // Strip stray HTML tags cleanly
+  text = text.replace(/<\/?[a-z][^>]*>/gi, '');
+
+  const rawLines = text.split(/\r?\n/);
+  const outLines = [];
+
+  for (const rawLine of rawLines) {
+    const trimmed = rawLine.trim();
+    // Skip Markdown table separator lines (|---|---|)
+    if (/^\|?[\s:-]+(?:\|[\s:-]+)+\|?$/.test(trimmed)) {
+      continue;
+    }
+    // Convert Markdown pipe table rows into clean bullet lines
+    if (trimmed.startsWith('|') && trimmed.includes('|', 1)) {
+      const cells = trimmed
+        .replace(/^\|/, '')
+        .replace(/\|$/, '')
+        .split('|')
+        .map((c) => c.trim())
+        .filter((c) => c && !/^[0-9a-f]{24}$/i.test(c) && !/^T\d{1,3}$/i.test(c));
+      if (cells.length === 0) continue;
+      // Drop table header row (e.g. "Tour ID | Tên tour | Giá | Lịch khởi hành")
+      const headerHit = cells.filter((c) => /^(tour id|mã tour|tên tour|giá|lịch khởi hành|trạng thái|điểm đến|thời lượng)$/i.test(c)).length;
+      if (headerHit >= 2) continue;
+      outLines.push(`- ${cells.join(' · ')}`);
+      continue;
+    }
+    // Strip any accidental 24-char MongoDB hex IDs or raw ref labels
+    const cleaned = rawLine
+      .replace(/\b[0-9a-f]{24}\b/gi, '')
+      .replace(/\[(?:ID:)?T\d{1,3}\]\s*/g, '')
+      .replace(/\s{2,}/g, ' ')
+      .trimEnd();
+    outLines.push(cleaned);
+  }
+
+  return outLines
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/·\s*·/g, '·')
+    .trim();
+}
+
 async function getLiveCatalogSnapshot() {
-  return cache.getOrSet('ai:catalog_snapshot_v2', 45000, async () => {
+  return cache.getOrSet('ai:catalog_snapshot_v3', 45000, async () => {
     const db = await getDb();
-    const [tours, promos] = await Promise.all([
+    const [rawTours, promos] = await Promise.all([
       db.collection('Tours')
         .find({ status: { $ne: 'Deleted' } })
         .sort({ rating: -1, reviewCount: -1 })
-        .limit(20)
+        .limit(36)
         .toArray(),
       db.collection('Promotions')
         .find({ isActive: true })
@@ -52,13 +102,27 @@ async function getLiveCatalogSnapshot() {
         .toArray()
     ]);
 
+    // Deduplicate tours by normalized name so identical seed records never repeat in AI replies
+    const seenNames = new Set();
+    const tours = [];
+    for (const t of rawTours) {
+      const norm = slugify(t.name || '');
+      if (norm && seenNames.has(norm)) continue;
+      if (norm) seenNames.add(norm);
+      tours.push(t);
+      if (tours.length >= 16) break;
+    }
+
     const departuresByTourId = new Map();
+    const refToTour = new Map();
     const depLists = await Promise.all(tours.map((t) => getTourDepartures(t).catch(() => [])));
     tours.forEach((t, idx) => {
       departuresByTourId.set(String(t._id), depLists[idx] || []);
+      refToTour.set(`T${idx + 1}`, t);
     });
 
     const tourLines = tours.map((t, idx) => {
+      const ref = `T${idx + 1}`;
       const price = getTourStartingPrice(t);
       const city = t.destination?.city || 'VN';
       const dur = getTourDurationText(t);
@@ -66,10 +130,10 @@ async function getLiveCatalogSnapshot() {
       const deps = (depLists[idx] || []).slice(0, 2);
       const depBrief = deps.map((d) => (
         d.poolStatus === 'Guaranteed'
-          ? `${d.dateIso}(Đủ:${d.enrolledCount}k)`
-          : `${d.dateIso}(Ghép:${d.enrolledCount}/${d.minGroupSize}k)`
-      )).join(',');
-      return `- [${t._id}] ${t.name} | ${city} ${dur} | ${formatVnd(price)} | Lịch:${depBrief} | /tours/${slug}`;
+          ? `${d.dateDisplay} (Đủ đoàn: ${d.enrolledCount} khách)`
+          : `${d.dateDisplay} (Ghép đoàn: ${d.enrolledCount}/${d.minGroupSize} khách)`
+      )).join('; ');
+      return `- [Ref:${ref}] ${t.name} | ${city} (${dur}) | ${formatVnd(price)} | Lịch: ${depBrief} | /tours/${slug}`;
     });
 
     const promoLines = promos.map((p) => {
@@ -80,7 +144,7 @@ async function getLiveCatalogSnapshot() {
       return `- Mã ${p.code}: ${p.title || p.name || benefit} (${benefit}${minSpend > 0 ? `, đơn tối thiểu ${formatVnd(minSpend)}` : ''}, hạn đến ${formatDate(p.validTo)})`;
     });
 
-    return { tours, promos, tourLines, promoLines, departuresByTourId };
+    return { tours, promos, tourLines, promoLines, departuresByTourId, refToTour };
   });
 }
 
@@ -112,20 +176,19 @@ async function resolveCurrentTourContext(currentPath) {
   const departureLines = departures.slice(0, 6).map((d) => `  + [${d.dateIso}] ${formatDepartureSummary(d)}`).join('\n');
 
   const text = [
-    '\n[CHI TIẾT ĐẦY ĐỦ & TÌNH TRẠNG ĐOÀN THỜI GIAN THỰC CỦA TOUR KHÁCH ĐANG XEM — ƯU TIÊN DÙNG DỮ LIỆU NÀY]',
-    `ID tour: ${tour._id}`,
+    '\n[CHI TIẾT TOUR KHÁCH ĐANG XEM — Ref: TCUR]',
     `Tên tour: ${tour.name}`,
-    `Mã tour: ${tour.code || '—'} | Thành phố: ${tour.destination?.city || '—'} (${tour.destination?.region || 'Việt Nam'}) | Thời lượng: ${getTourDurationText(tour)}`,
-    `Đánh giá: ${toNumber(tour.rating, 4.8).toFixed(1)}/5 (${toNumber(tour.reviewCount, 0)} lượt đánh giá)`,
+    `Điểm đến: ${tour.destination?.city || '—'} (${tour.destination?.region || 'Việt Nam'}) | Thời lượng: ${getTourDurationText(tour)}`,
+    `Đánh giá: ${toNumber(tour.rating, 4.8).toFixed(1)}/5 (${toNumber(tour.reviewCount, 0)} đánh giá)`,
     `Giá người lớn: ${formatVnd(adultPrice)} | Trẻ em (2–11t): ${formatVnd(childPrice)} | Em bé (<2t): ${formatVnd(infantPrice)} | Phụ thu phòng đơn: ${formatVnd(singleSupplement)}`,
     `Lịch khởi hành & trạng thái ghép đoàn thực tế:\n${departureLines}`,
     `Chính sách hủy: ${tour.cancellationPolicy?.summary || 'Miễn phí hủy hoặc đổi ngày trước 48 giờ so với giờ khởi hành.'}`,
-    `Mô tả tổng quan: ${stripHtml(tour.description || tour.shortDescription || '', 400)}`,
+    `Tổng quan: ${stripHtml(tour.description || tour.shortDescription || '', 360)}`,
     highlights ? `Điểm nổi bật: ${highlights}` : '',
     scheduleLines ? `Lịch trình từng ngày:\n${scheduleLines}` : '',
     inclusions ? `Bao gồm: ${inclusions}` : '',
     exclusions ? `Không bao gồm: ${exclusions}` : '',
-    `Link đặt tour này: /booking/create/${tour._id}`
+    `Đường dẫn tour: /tours/${tour.slug || tour._id}`
   ].filter(Boolean).join('\n');
 
   return { tour, departures, text };
@@ -152,9 +215,9 @@ function buildSystemPrompt(catalog, currentTourText, lang, cleanMsg = '') {
     isEn
       ? 'You are HV Travel Virtual Assistant — concise travel booking specialist with real-time departure & group-join knowledge.'
       : 'Bạn là Trợ lý tư vấn & đặt tour HV Travel — nắm lịch khởi hành và số khách ghép đoàn thực tế từng chuyến, hỗ trợ khách chốt ngày/ghép đoàn và tạo đơn ngay trên khung chat.',
-    'QUY TẮC: Chỉ dùng dữ liệu thật bên dưới, ngắn gọn, không emoji, không nhắc công nghệ nội bộ. Hotline: 1900 1808. Trang: /tours, /promotions, /lookup, /portal.',
-    'GHÉP ĐOÀN: Nếu khách hỏi lịch đoàn hoặc chọn ngày đang mở ghép đoàn (chưa đủ khách) mà chưa chốt phương án, báo rõ số khách hiện có, gợi ý ngày gần nhất đã đủ đoàn và hỏi khách chọn: (1) Chuyển ngày đủ đoàn, (2) Ghép đoàn linh hoạt, (3) Đoàn riêng; kèm marker cuối câu: <<<DEPARTURE_CHECK>>>{"tourId":"<ID>","date":"YYYY-MM-DD"}<<<END_DEPARTURE_CHECK>>>',
-    'ĐẶT TOUR: Khi khách muốn đặt hoặc đã chốt phương án, xác nhận gọn và kèm marker cuối câu (không code fence): <<<BOOKING_DRAFT>>>{"tourId":"<ID>","adults":2,"children":0,"infants":0,"startDate":"YYYY-MM-DD","couponCode":"","joinMode":"JoinGuaranteed|GroupJoin|PrivateRequest","paymentPlan":"Full100|Deposit30"}<<<END_BOOKING_DRAFT>>>',
+    'ĐỊNH DẠNG BẮT BUỘC: Chỉ trả lời bằng văn xuôi ngắn và gạch đầu dòng (- ), tối đa 120 từ. TUYỆT ĐỐI KHÔNG kẻ bảng Markdown (|---|), KHÔNG dùng thẻ HTML (<br>), KHÔNG in mã nội bộ (Ref/ID), không emoji, không nhắc công nghệ. Hotline: 1900 1808. Trang: /tours, /promotions, /lookup, /portal.',
+    'GHÉP ĐOÀN: Nếu khách hỏi lịch đoàn hoặc chọn ngày đang mở ghép đoàn (chưa đủ khách) mà chưa chốt phương án, báo rõ số khách hiện có, gợi ý ngày gần nhất đã đủ đoàn và mời khách chọn trực tiếp bên dưới; kèm marker ẩn cuối câu: <<<DEPARTURE_CHECK>>>{"tourRef":"T1","date":"YYYY-MM-DD"}<<<END_DEPARTURE_CHECK>>>',
+    'ĐẶT TOUR: Khi khách muốn đặt hoặc đã chốt phương án, xác nhận gọn và kèm marker ẩn cuối câu (không code fence): <<<BOOKING_DRAFT>>>{"tourRef":"T1","adults":2,"children":0,"infants":0,"startDate":"YYYY-MM-DD","couponCode":"","joinMode":"JoinGuaranteed|GroupJoin|PrivateRequest","paymentPlan":"Full100|Deposit30"}<<<END_BOOKING_DRAFT>>>',
     currentTourText,
     `[TOUR MỞ BÁN]\n${selectedTourLines.join('\n') || '- Chưa có tour.'}`,
     `[MÃ ƯU ĐÃI]\n${selectedPromos.join('\n') || '- Chưa có mã.'}`
@@ -332,10 +395,14 @@ async function parseMarkersAndHydrate(rawReply, cleanMsg, history, catalog, curr
   }
 
   const intent = detectIntentFromMessage(cleanMsg, history, catalog, currentTourCtx);
+  const markerRef = String(draftMarker?.tourRef || depMarker?.tourRef || '').trim().toUpperCase();
   const markerTourId = draftMarker?.tourId || depMarker?.tourId || '';
-  const resolvedTour = (markerTourId && catalog.tours.find((t) => String(t._id) === String(markerTourId)))
+  const resolvedTour = (markerRef === 'TCUR' && currentTourCtx.tour ? currentTourCtx.tour : null)
+    || (markerRef && catalog.refToTour?.get(markerRef))
+    || (markerTourId && catalog.tours.find((t) => String(t._id) === String(markerTourId)))
     || (markerTourId && currentTourCtx.tour && String(currentTourCtx.tour._id) === String(markerTourId) ? currentTourCtx.tour : null)
     || intent.tour;
+  cleanReply = cleanAssistantReply(cleanReply);
   const departures = await resolveTourDepartures(resolvedTour, catalog, currentTourCtx);
   const extractedDate = extractDateFromText(cleanMsg, departures);
 
@@ -558,8 +625,8 @@ async function askGroqAssistant({ message, history = [], currentPath = '', lang 
         body: JSON.stringify({
           model,
           messages,
-          temperature: 0.25,
-          max_completion_tokens: 700
+          temperature: 0.2,
+          max_completion_tokens: 1200
         })
       });
 
@@ -604,5 +671,6 @@ async function askGroqAssistant({ message, history = [], currentPath = '', lang 
 
 module.exports = {
   askGroqAssistant,
+  cleanAssistantReply,
   toIsoDate
 };
