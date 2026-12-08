@@ -69,18 +69,38 @@ async function resolveCurrentTourContext(currentPath) {
   });
   if (!tour) return '';
 
-  const highlights = Array.isArray(tour.highlights) ? tour.highlights.slice(0, 5).join('; ') : '';
-  const inclusions = Array.isArray(tour.generatedInclusions) ? tour.generatedInclusions.slice(0, 5).join('; ') : '';
+  const adultPrice = getTourStartingPrice(tour);
+  const childPrice = toNumber(tour.price?.child, Math.round(adultPrice * 0.7));
+  const infantPrice = toNumber(tour.price?.infant, Math.round(adultPrice * 0.2));
+  const highlights = Array.isArray(tour.highlights) ? tour.highlights.slice(0, 8).join('; ') : '';
+  const inclusions = Array.isArray(tour.generatedInclusions) ? tour.generatedInclusions.slice(0, 10).join('; ') : '';
+  const exclusions = Array.isArray(tour.generatedExclusions) ? tour.generatedExclusions.slice(0, 10).join('; ') : '';
+  const scheduleLines = Array.isArray(tour.schedule)
+    ? tour.schedule.slice(0, 10).map((s) => `  + Ngày ${s.day || 1} (${s.title || ''}): ${stripHtml(s.description || '', 260)}`).join('\n')
+    : '';
+  const departureDates = Array.isArray(tour.departures)
+    ? tour.departures
+      .filter((d) => d && d.startDate)
+      .slice(0, 5)
+      .map((d) => `${formatDate(d.startDate)} (${formatVnd(toNumber(d.adultPrice, adultPrice))})`)
+      .join(', ')
+    : '';
+
   return [
-    `\n[TOUR KHÁCH ĐANG XEM HIỆN TẠI]`,
+    `\n[CHI TIẾT ĐẦY ĐỦ CỦA TOUR KHÁCH ĐANG XEM HIỆN TẠI — ƯU TIÊN TRẢ LỜI DỰA TRÊN DỮ LIỆU NÀY KHI KHÁCH HỎI "TOUR NÀY"]`,
     `Tên tour: ${tour.name}`,
-    `Mã tour: ${tour.code || '—'} | Thành phố: ${tour.destination?.city || '—'} | Thời lượng: ${getTourDurationText(tour)}`,
-    `Giá người lớn: ${formatVnd(getTourStartingPrice(tour))} | Trẻ em: ${formatVnd(toNumber(tour.price?.child, Math.round(getTourStartingPrice(tour) * 0.7)))}`,
-    `Còn trống: ${getTourRemainingSpots(tour)} chỗ | Chính sách hủy: ${tour.cancellationPolicy?.summary || 'Hỗ trợ đổi/hủy trước 48h'}`,
+    `Mã tour: ${tour.code || '—'} | Thành phố: ${tour.destination?.city || '—'} (${tour.destination?.region || 'Việt Nam'}) | Thời lượng: ${getTourDurationText(tour)}`,
+    `Đánh giá: ${toNumber(tour.rating, 4.8).toFixed(1)}/5 (${toNumber(tour.reviewCount, 0)} lượt đánh giá)`,
+    `Giá người lớn: ${formatVnd(adultPrice)} | Giá trẻ em (2–11 tuổi): ${formatVnd(childPrice)} | Em bé (< 2 tuổi): ${formatVnd(infantPrice)}`,
+    departureDates ? `Lịch khởi hành gần nhất: ${departureDates}` : '',
+    `Số chỗ còn trống: ${getTourRemainingSpots(tour)} / ${toNumber(tour.maxParticipants, 20)} chỗ | Xác nhận: ${tour.confirmationType || 'Instant'}`,
+    `Chính sách hủy: ${tour.cancellationPolicy?.summary || 'Miễn phí hủy hoặc đổi ngày trước 48 giờ so với giờ khởi hành.'}`,
+    `Mô tả tổng quan: ${stripHtml(tour.description || tour.shortDescription || '', 450)}`,
     highlights ? `Điểm nổi bật: ${highlights}` : '',
-    inclusions ? `Bao gồm: ${inclusions}` : '',
-    `Mô tả ngắn: ${stripHtml(tour.shortDescription || tour.description || '', 260)}`,
-    `Link đặt ngay: /booking/create/${tour._id}`
+    scheduleLines ? `Lịch trình chi tiết từng ngày:\n${scheduleLines}` : '',
+    inclusions ? `Dịch vụ bao gồm: ${inclusions}` : '',
+    exclusions ? `Không bao gồm: ${exclusions}` : '',
+    `Link đặt tour này ngay: /booking/create/${tour._id}`
   ].filter(Boolean).join('\n');
 }
 

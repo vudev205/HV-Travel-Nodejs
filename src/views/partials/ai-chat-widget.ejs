@@ -190,6 +190,39 @@
       }
     }
 
+    // On tour detail pages (/tours/:slug), switch quick suggestions to tour-specific questions
+    const isTourDetailPage = /^\/tours\/[^/]+/.test(window.location.pathname);
+    const quickBar = document.getElementById('hv-ai-quick');
+    if (isTourDetailPage && quickBar) {
+      quickBar.innerHTML = '';
+      [
+        { label: 'Lịch trình từng ngày', prompt: 'Tóm tắt lịch trình chi tiết từng ngày của tour này giúp tôi' },
+        { label: 'Bao gồm / Không bao gồm', prompt: 'Tour này bao gồm và không bao gồm những dịch vụ gì?' },
+        { label: 'Giá trẻ em & chính sách hủy', prompt: 'Giá trẻ em, số chỗ còn trống và chính sách hủy của tour này thế nào?' }
+      ].forEach((item) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'rounded border border-line bg-canvas px-2 py-1 text-[11.5px] font-medium text-ink-secondary hover:border-brand hover:text-brand';
+        b.textContent = item.label;
+        b.addEventListener('click', () => sendPrompt(item.prompt));
+        quickBar.appendChild(b);
+      });
+    } else {
+      document.querySelectorAll('[data-ai-prompt]').forEach((btn) => {
+        btn.addEventListener('click', () => sendPrompt(btn.getAttribute('data-ai-prompt')));
+      });
+    }
+
+    window.openHvAiChat = function (autoPrompt) {
+      panel.classList.remove('hidden');
+      if (!messagesEl.hasChildNodes()) renderAll();
+      if (autoPrompt) {
+        sendPrompt(autoPrompt);
+      } else {
+        input.focus();
+      }
+    };
+
     toggleBtn.addEventListener('click', () => {
       panel.classList.toggle('hidden');
       if (!panel.classList.contains('hidden')) {
@@ -206,9 +239,6 @@
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       sendPrompt(input.value);
-    });
-    document.querySelectorAll('[data-ai-prompt]').forEach((btn) => {
-      btn.addEventListener('click', () => sendPrompt(btn.getAttribute('data-ai-prompt')));
     });
   })();
 </script>
