@@ -3,14 +3,11 @@
   <div class="mx-auto max-w-[1200px] px-4 sm:px-6">
     <div class="mb-5 flex flex-wrap items-end justify-between gap-3">
       <div>
-        <div class="flex flex-wrap items-center gap-2">
-          <h2 class="text-[20px] font-bold tracking-[-0.015em] text-ink-primary">
-            <%= typeof sectionTitle !== 'undefined' && sectionTitle ? sectionTitle : t('Gợi ý dành riêng cho bạn', 'Recommended For You') %>
-          </h2>
-          <span class="rounded border border-brand/25 bg-brand-tint px-2 py-0.5 text-[11px] font-semibold text-brand">Biased SVD ML</span>
-        </div>
+        <h2 class="text-[20px] font-bold tracking-[-0.015em] text-ink-primary">
+          <%= typeof sectionTitle !== 'undefined' && sectionTitle ? sectionTitle : t('Gợi ý dành riêng cho bạn', 'Recommended For You') %>
+        </h2>
         <p id="hv-ml-strategy" class="mt-0.5 text-[13px] text-ink-muted">
-          <%= t('Đang phân tích sở thích từ mô hình Matrix Factorization...', 'Computing personalized rankings from Matrix Factorization...') %>
+          <%= t('Đang chọn lọc những hành trình phù hợp nhất với bạn...', 'Curating itineraries tailored to your interests...') %>
         </p>
       </div>
       <a href="/tours" class="text-[13px] font-semibold text-brand hover:underline"><%= t('Xem tất cả tour', 'Browse all tours') %></a>
@@ -163,7 +160,7 @@
           return;
         }
         if (strategyEl) {
-          strategyEl.textContent = data.strategyLabel + (data.metrics?.valRmse ? ' · Val RMSE: ' + Number(data.metrics.valRmse).toFixed(3) : '');
+          strategyEl.textContent = data.strategyLabel || '';
         }
         grid.innerHTML = '';
         data.items.forEach((item) => grid.appendChild(buildCard(item)));

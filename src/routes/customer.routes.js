@@ -56,7 +56,7 @@ router.post('/auth/forgot-password', authRateLimiter, async (req, res, next) => 
       return res.render('public/customer-forgot-password', {
         title: res.locals.t('Quên mật khẩu', 'Forgot Password'),
         activePage: 'login',
-        error: 'Máy chủ chưa cấu hình SMTP (EMAIL_USER / EMAIL_PASSWORD). Vui lòng liên hệ quản trị viên.',
+        error: 'Hệ thống gửi email tạm thời gián đoạn. Vui lòng thử lại sau hoặc liên hệ hotline 1900 1808.',
         email,
         smtpReady: false
       });
@@ -106,7 +106,7 @@ router.post('/auth/forgot-password', authRateLimiter, async (req, res, next) => 
         return res.render('public/customer-forgot-password', {
           title: res.locals.t('Quên mật khẩu', 'Forgot Password'),
           activePage: 'login',
-          error: 'Không thể gửi email qua SMTP lúc này. Vui lòng kiểm tra cấu hình Gmail App Password hoặc thử lại sau.',
+          error: 'Không thể gửi email xác nhận lúc này. Vui lòng thử lại sau ít phút hoặc liên hệ hotline 1900 1808.',
           email,
           smtpReady: true
         });

@@ -61,7 +61,7 @@
     const sendBtn = document.getElementById('hv-ai-send');
     if (!panel || !toggleBtn || !messagesEl || !form) return;
 
-    const welcomeText = '<%= t("Xin chào! Tôi là Trợ lý AI của HV Travel (Groq). Bạn có thể hỏi tôi về cách đặt tour, tra cứu vé/hóa đơn, mã giảm giá hoặc nhờ gợi ý hành trình phù hợp ngân sách.", "Hello! I am the HV Travel AI Assistant powered by Groq. Ask me how to use the website, retrieve e-tickets, or get real-time tour recommendations.") %>';
+    const welcomeText = '<%= t("Xin chào! Tôi là Trợ lý tư vấn du lịch của HV Travel. Bạn có thể hỏi tôi về cách đặt tour, tra cứu vé/hóa đơn, mã ưu đãi hoặc nhờ gợi ý hành trình phù hợp ngân sách.", "Hello! I am the HV Travel Virtual Assistant. Ask me how to book a tour, retrieve e-tickets, or find itineraries matching your budget.") %>';
 
     let history = [];
     try {

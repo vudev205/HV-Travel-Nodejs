@@ -491,22 +491,22 @@ async function recommendTours({ customerId = null, customerEmail = null, viewedT
   let activeVec = null;
   let activeBias = 0;
   let strategy = 'global_svd_bias';
-  let strategyLabel = 'Xếp hạng từ mô hình SVD (phổ biến nhất)';
+  let strategyLabel = 'Những hành trình được nhiều du khách yêu thích nhất';
 
   if (userIdx !== -1 && foldVec) {
     activeVec = model.P[userIdx].map((v, f) => v * 0.65 + foldVec[f] * 0.35);
     activeBias = model.userBias[userIdx] || 0;
     strategy = 'svd_user_plus_session';
-    strategyLabel = 'Cá nhân hóa từ lịch sử tài khoản & lượt xem gần đây';
+    strategyLabel = 'Chọn lọc dựa trên hành trình và điểm đến bạn quan tâm';
   } else if (userIdx !== -1) {
     activeVec = model.P[userIdx];
     activeBias = model.userBias[userIdx] || 0;
     strategy = 'svd_trained_user';
-    strategyLabel = 'Dự đoán từ vector sở thích đã huấn luyện (SVD)';
+    strategyLabel = 'Chọn lọc riêng theo sở thích du lịch của bạn';
   } else if (foldVec) {
     activeVec = foldVec;
     strategy = 'svd_session_foldin';
-    strategyLabel = 'Suy luận SVD Fold-in từ các tour bạn vừa xem';
+    strategyLabel = 'Tương tự các hành trình bạn vừa khám phá';
   }
 
   const excludeSet = new Set();
