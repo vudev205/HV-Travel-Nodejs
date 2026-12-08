@@ -21,7 +21,7 @@ const {
 } = require('../services/dataHelpers');
 const cache = require('../services/cache');
 const { askGroqAssistant } = require('../services/groqAi');
-const { recommendTours, getOrTrainModel } = require('../services/svdRecommender');
+const { recommendTours, getOrTrainModel, updateInteractionOnline } = require('../services/svdRecommender');
 const { isSmtpConfigured } = require('../services/emailService');
 
 const router = express.Router();
@@ -85,6 +85,7 @@ router.post('/ai/book', paymentRateLimiter, async (req, res) => {
     const joinMode = ['GroupJoin', 'JoinGuaranteed', 'PrivateRequest'].includes(req.body?.joinMode)
       ? req.body.joinMode
       : 'GroupJoin';
+    const paymentPlan = req.body?.paymentPlan === 'Deposit30' ? 'Deposit30' : 'Full100';
     const startDateRaw = String(req.body?.startDate || '').trim();
     const notes = String(req.body?.notes || '').trim().slice(0, 400);
 
@@ -155,7 +156,7 @@ router.post('/ai/book', paymentRateLimiter, async (req, res) => {
       couponCode: appliedCode,
       paidAmount: 0,
       balanceDue: totalAmount,
-      paymentPlan: 'Full100',
+      paymentPlan,
       joinMode,
       status: 'Pending',
       paymentStatus: 'Unpaid',
@@ -187,6 +188,11 @@ router.post('/ai/book', paymentRateLimiter, async (req, res) => {
     };
 
     const result = await db.collection('Bookings').insertOne(doc);
+    updateInteractionOnline({
+      userKey: doc.customerId || contactEmail,
+      tourId: String(tour._id),
+      score: 4.2
+    }).catch(() => {});
     cache.invalidatePrefix('admin:');
     cache.invalidatePrefix('departures:');
     const insertedId = String(result.insertedId);
@@ -214,7 +220,8 @@ router.post('/ai/book', paymentRateLimiter, async (req, res) => {
       totalAmount,
       discountAmount,
       appliedCode,
-      paymentUrl: `/booking/payment/${insertedId}`
+      paymentPlan,
+      paymentUrl: `/booking/payment/${insertedId}${paymentPlan === 'Deposit30' ? '?plan=Deposit30' : ''}`
     });
   } catch (err) {
     console.error('[HV-Travel /api/ai/book Error]', err);

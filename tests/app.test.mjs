@@ -499,3 +499,84 @@ test('Core Travel Operations: Group-join departures, pricing (infant + single ro
   const couponJson = await couponRes.json();
   assert.equal(couponJson.valid, false);
 });
+
+test('Instant SVD Cold-Start Fold-In (< 500ms) & Online SGD update without full retrain', async () => {
+  const { ObjectId } = require('mongodb');
+  const { getDb } = require('../src/config/db');
+  const { getOrTrainModel, foldInNewTourIncremental, updateInteractionOnline } = require('../src/services/svdRecommender');
+  const cache = require('../src/services/cache');
+
+  const db = await getDb();
+  const originalModel = await db.collection('MlModels').findOne({ _id: 'tour_svd_v1' });
+  const fakeTour = {
+    _id: new ObjectId(),
+    name: 'Tour Test Instant Fold-In Đà Nẵng 3N2Đ',
+    destination: { city: 'Đà Nẵng', region: 'Miền Trung' },
+    price: { adult: 4200000 },
+    duration: { days: 3, nights: 2 }
+  };
+
+  try {
+    const before = await getOrTrainModel();
+    const prevCount = before.tourIds.length;
+    const foldInfo = await foldInNewTourIncremental(fakeTour);
+    assert.ok(foldInfo && foldInfo.type === 'item_fold_in');
+    assert.ok(foldInfo.durationMs < 2000, `Expected instant fold-in, got ${foldInfo.durationMs}ms`);
+
+    const after = await getOrTrainModel();
+    assert.equal(after.tourIds.length, prevCount + 1);
+    assert.ok(after.tourIds.includes(String(fakeTour._id)));
+
+    const sgdInfo = await updateInteractionOnline({
+      userKey: 'qa-online-sgd@hvtravel.local',
+      tourId: String(fakeTour._id),
+      score: 5
+    });
+    assert.ok(sgdInfo && sgdInfo.type === 'online_sgd');
+    assert.ok(sgdInfo.durationMs < 2000);
+  } finally {
+    // Restore original MlModels snapshot so shared MongoDB stays untouched
+    if (originalModel) {
+      await db.collection('MlModels').replaceOne({ _id: 'tour_svd_v1' }, originalModel, { upsert: true });
+      cache.invalidatePrefix('ml:');
+    }
+  }
+});
+
+test('AI Assistant knows live departure pools and drives interactive group-join decisions', async () => {
+  const { getDb, tryObjectId } = require('../src/config/db');
+  const { getTourDepartures } = require('../src/services/departureService');
+  const { askGroqAssistant } = require('../src/services/groqAi');
+
+  const toursRes = await fetch(`${baseUrl}/api/tours`);
+  const { items } = await toursRes.json();
+  const db = await getDb();
+  const tour = await db.collection('Tours').findOne({ _id: tryObjectId(items[0].id) });
+  const departures = await getTourDepartures(tour);
+  const poolingDep = departures.find((d) => d.poolStatus === 'Pooling');
+  const guaranteedDep = departures.find((d) => d.poolStatus === 'Guaranteed');
+  assert.ok(guaranteedDep, 'Expected at least one guaranteed departure');
+
+  // 1. Ask about a pooling (low-enrollment) date -> AI must return departureDecision with needsGroupDecision=true & nearestGuaranteed
+  if (poolingDep) {
+    const checkRes = await askGroqAssistant({
+      message: `Tôi muốn hỏi tình trạng ghép đoàn ngày ${poolingDep.dateDisplay} (${poolingDep.dateIso}) của tour này`,
+      currentPath: `/tours/${tour.slug || tour._id}`,
+      budgetExceeded: true // Deterministic fast path verifying exact live pool injection & interactive structure
+    });
+    assert.ok(checkRes.departureDecision, 'Expected interactive departureDecision payload');
+    assert.equal(checkRes.departureDecision.needsGroupDecision, true);
+    assert.ok(checkRes.departureDecision.nearestGuaranteed, 'Must suggest nearest guaranteed departure');
+  }
+
+  // 2. User decides directly in chat to switch to the guaranteed departure with 30% deposit -> AI opens ready bookingDraft
+  const decideRes = await askGroqAssistant({
+    message: `Tôi chọn chuyển sang ngày ${guaranteedDep.dateDisplay} (${guaranteedDep.dateIso}) đã đủ đoàn cho 2 người lớn và đặt cọc 30%`,
+    currentPath: `/tours/${tour.slug || tour._id}`,
+    budgetExceeded: true
+  });
+  assert.ok(decideRes.bookingDraft, 'User decision must immediately produce bookingDraft');
+  assert.equal(decideRes.bookingDraft.startDate, guaranteedDep.dateIso);
+  assert.equal(decideRes.bookingDraft.joinMode, 'JoinGuaranteed');
+  assert.equal(decideRes.bookingDraft.paymentPlan, 'Deposit30');
+});

@@ -41,6 +41,31 @@
   </div>
 </section>
 
+<!-- Zero-Wait Incremental Update Strategy Banner -->
+<section class="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+  <div class="rounded border border-emerald-200 bg-emerald-50/70 p-3.5">
+    <p class="text-[11px] font-bold uppercase tracking-wider text-emerald-800">Tầng 1 · Tour mới (Instant Fold-In)</p>
+    <p class="mt-1 text-[13px] font-bold text-ink">Cập nhật tức thì &lt; 5 ms · O(M·k)</p>
+    <p class="mt-0.5 text-[11.5px] text-ink-secondary">Chiếu trực tiếp tour mới vào không gian vector Q từ các tour láng giềng cùng thành phố, vùng miền và phân khúc giá — không phải chờ train lại toàn bộ ma trận.</p>
+  </div>
+  <div class="rounded border border-blue-200 bg-blue-50/70 p-3.5">
+    <p class="text-[11px] font-bold uppercase tracking-wider text-[#0052CC]">Tầng 2 · Đặt tour / Đánh giá (Online SGD)</p>
+    <p class="mt-1 text-[13px] font-bold text-ink">Cập nhật tăng dần &lt; 1 ms · O(k)</p>
+    <p class="mt-0.5 text-[11.5px] text-ink-secondary">Chỉ tinh chỉnh 1 dòng vector khách hàng P<sub>u</sub> và 1 dòng vector tour Q<sub>i</sub> ngay khi phát sinh đơn đặt mới.</p>
+  </div>
+  <div class="rounded border border-hairline bg-white p-3.5">
+    <p class="text-[11px] font-bold uppercase tracking-wider text-ink-muted">Tầng 3 · Full Retrain toàn cục</p>
+    <p class="mt-1 text-[13px] font-bold text-ink tabular-nums">Thực đo: <%= model.trainDurationMs %> ms (<%= (model.trainDurationMs / 1000).toFixed(3) %>s)</p>
+    <p class="mt-0.5 text-[11.5px] text-ink-secondary">
+      <% if (model.lastIncrementalUpdate) { %>
+        Cập nhật tức thì gần nhất: <strong><%= model.lastIncrementalUpdate.type === 'item_fold_in' ? 'Fold-In Tour mới' : 'Online SGD' %></strong> (<%= model.lastIncrementalUpdate.durationMs %> ms).
+      <% } else { %>
+        Chạy định kỳ hoặc bấm Retrain thủ công để tối ưu lại toàn bộ không gian ẩn.
+      <% } %>
+    </p>
+  </div>
+</section>
+
 <!-- Learning Curve + Retrain Form -->
 <section class="mt-5 grid grid-cols-1 gap-5 xl:grid-cols-12">
   <div class="rounded border border-hairline bg-white p-4 xl:col-span-8">

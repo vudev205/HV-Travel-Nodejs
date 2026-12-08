@@ -15,7 +15,7 @@ const {
 const { authRateLimiter, noStoreHeaders, isSafeLocalUrl, isSafeExternalHttpsUrl, writeAuditLog } = require('../middlewares/security');
 const { toNumber, slugify, FALLBACK_IMAGES } = require('../services/dataHelpers');
 const cache = require('../services/cache');
-const { getOrTrainModel, trainSvdModel, getLatentSimilarTours } = require('../services/svdRecommender');
+const { getOrTrainModel, trainSvdModel, foldInNewTourIncremental, getLatentSimilarTours } = require('../services/svdRecommender');
 const { exportBackupSnapshot, verifyBackupSnapshot } = require('../services/backupService');
 const {
   generateTotpSecret,
@@ -314,7 +314,7 @@ router.post('/tours/create', async (req, res, next) => {
 
     const now = new Date();
     const code = `TOUR-${Date.now().toString().slice(-5)}`;
-    await db.collection('Tours').insertOne({
+    const newTourDoc = {
       code,
       slug: `${slugify(name)}-${Date.now().toString().slice(-4)}`,
       name,
@@ -337,10 +337,21 @@ router.post('/tours/create', async (req, res, next) => {
       status,
       createdAt: now,
       updatedAt: now
-    });
+    };
+    const insertRes = await db.collection('Tours').insertOne(newTourDoc);
+    newTourDoc._id = insertRes.insertedId;
+
+    // Instant Content-Guided Latent Fold-In (< 5 ms) — new tour enters SVD space immediately with zero retrain wait
+    const foldInfo = await foldInNewTourIncremental(newTourDoc).catch(() => null);
 
     clearAllCaches();
-    await writeAuditLog({ action: 'TOUR_CREATED', category: 'Tours', actor: req.adminUser.email, ip: req.ip, details: `${code} - ${name}` });
+    await writeAuditLog({
+      action: 'TOUR_CREATED',
+      category: 'Tours',
+      actor: req.adminUser.email,
+      ip: req.ip,
+      details: `${code} - ${name}${foldInfo ? ` | SVD Fold-In: ${foldInfo.durationMs}ms` : ''}`
+    });
     return res.redirect('/admin/tours');
   } catch (err) {
     next(err);

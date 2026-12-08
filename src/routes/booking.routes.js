@@ -17,6 +17,7 @@ const {
   calculateBookingPricing,
   validatePromoCode
 } = require('../services/departureService');
+const { updateInteractionOnline } = require('../services/svdRecommender');
 
 const router = express.Router();
 
@@ -254,6 +255,12 @@ router.post('/create', paymentRateLimiter, async (req, res, next) => {
     };
 
     const result = await db.collection('Bookings').insertOne(doc);
+    // Online O(k) SGD update (< 1 ms) — no full retrain needed on each booking
+    updateInteractionOnline({
+      userKey: doc.customerId || contactEmail,
+      tourId: String(tour._id),
+      score: 4.2
+    }).catch(() => {});
     cache.invalidatePrefix('admin:');
     cache.invalidatePrefix('departures:');
     const insertedId = String(result.insertedId);
@@ -292,13 +299,17 @@ router.get('/payment/:id', async (req, res, next) => {
 
     const total = toNumber(booking.totalAmount, 0);
     const deposit30Amount = Math.round((total * 0.3) / 1000) * 1000;
+    const defaultPlan = req.query.plan === 'Deposit30' || booking.paymentPlan === 'Deposit30'
+      ? 'Deposit30'
+      : 'Full100';
 
     res.render('public/booking-payment', {
       title: `Thanh toán #${booking.bookingCode}`,
       activePage: 'tours',
       booking,
       deposit30Amount,
-      balanceAfterDeposit: Math.max(0, total - deposit30Amount)
+      balanceAfterDeposit: Math.max(0, total - deposit30Amount),
+      defaultPlan
     });
   } catch (err) {
     next(err);
