@@ -79,6 +79,7 @@ const authRateLimiter = rateLimit({
   max: 25,
   standardHeaders: true,
   legacyHeaders: false,
+  validate: false,
   message: 'Quá nhiều yêu cầu xác thực. Vui lòng thử lại sau 15 phút.'
 });
 
@@ -86,7 +87,8 @@ const apiRateLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 120,
   standardHeaders: true,
-  legacyHeaders: false
+  legacyHeaders: false,
+  validate: false
 });
 
 function isSafeLocalUrl(url) {

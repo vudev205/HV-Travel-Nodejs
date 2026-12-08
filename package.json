@@ -2,7 +2,7 @@
   "name": "hv-travel-nodejs",
   "version": "1.0.0",
   "description": "HV Travel Full-Stack Enterprise Travel & Booking Platform (Node.js, Express, EJS, MongoDB Atlas, Vercel)",
-  "main": "src/server.js",
+  "main": "api/index.js",
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",

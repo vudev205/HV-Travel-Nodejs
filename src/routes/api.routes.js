@@ -1,3 +1,5 @@
+const fs = require('fs');
+const path = require('path');
 const express = require('express');
 const { getDb, tryObjectId } = require('../config/db');
 const { requireAdmin } = require('../middlewares/auth');
@@ -6,6 +8,20 @@ const { toNumber, getTourStartingPrice, getTourCover, getTourDurationText } = re
 
 const router = express.Router();
 router.use(apiRateLimiter);
+
+router.get('/ping', (req, res) => {
+  const viewsDir = req.app.get('views');
+  res.json({
+    ok: true,
+    runtime: 'nodejs-express',
+    nodeVersion: process.version,
+    isVercel: Boolean(process.env.VERCEL),
+    hasMongoUri: Boolean((process.env.MONGODB_URI || '').trim()),
+    dbName: (process.env.MONGODB_DB || 'HV-Travel').trim(),
+    viewsDirExists: Boolean(viewsDir && fs.existsSync(viewsDir)),
+    homeViewExists: Boolean(viewsDir && fs.existsSync(path.join(viewsDir, 'public', 'home.ejs')))
+  });
+});
 
 router.get('/health', async (req, res) => {
   try {

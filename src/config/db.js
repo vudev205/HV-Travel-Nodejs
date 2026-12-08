@@ -21,8 +21,8 @@ async function getMongoClient() {
   if (!global._hvTravelMongoClientPromise) {
     const client = new MongoClient(uri, {
       maxPoolSize: 10,
-      serverSelectionTimeoutMS: 8000,
-      connectTimeoutMS: 8000
+      serverSelectionTimeoutMS: 15000,
+      connectTimeoutMS: 15000
     });
     global._hvTravelMongoClientPromise = client.connect().catch((err) => {
       global._hvTravelMongoClientPromise = null;
