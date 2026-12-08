@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
+    "backup": "node scripts/backup-db.js",
     "test": "node --test tests/app.test.mjs"
   },
   "engines": {

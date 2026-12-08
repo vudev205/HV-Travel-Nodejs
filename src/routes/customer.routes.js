@@ -1,8 +1,8 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const { getDb, tryObjectId } = require('../config/db');
-const { signCustomerSession, clearCustomerSession, requireCustomer } = require('../middlewares/auth');
-const { authRateLimiter, isSafeLocalUrl, writeAuditLog } = require('../middlewares/security');
+const { signCustomerSession, clearCustomerSession, invalidateAuthTokenCache, requireCustomer } = require('../middlewares/auth');
+const { authRateLimiter, noStoreHeaders, isSafeLocalUrl, writeAuditLog } = require('../middlewares/security');
 const cache = require('../services/cache');
 const {
   isSmtpConfigured,
@@ -184,12 +184,18 @@ router.post('/auth/reset-password', authRateLimiter, async (req, res, next) => {
 
     const updateRes = await db.collection('Customers').updateOne(
       { email: { $regex: `^${escaped}$`, $options: 'i' } },
-      { $set: { password: hash, passwordHash: hash, updatedAt: now } }
+      { $set: { password: hash, passwordHash: hash, updatedAt: now }, $inc: { tokenVersion: 1 } }
     );
 
     if (updateRes.matchedCount === 0) {
       return renderErr('Không tìm thấy tài khoản tương ứng với email này.');
     }
+
+    const updatedCustomer = await db.collection('Customers').findOne(
+      { email: { $regex: `^${escaped}$`, $options: 'i' } },
+      { projection: { _id: 1 } }
+    );
+    if (updatedCustomer) invalidateAuthTokenCache('Customers', String(updatedCustomer._id));
 
     await db.collection('otp_verifications').updateOne(
       { _id: record._id },
@@ -310,6 +316,8 @@ router.post('/auth/logout', (req, res) => {
   res.redirect('/');
 });
 
+router.use('/portal', noStoreHeaders);
+
 router.get('/portal', requireCustomer, async (req, res, next) => {
   try {
     const db = await getDb();
@@ -425,10 +433,14 @@ router.post('/portal/password', requireCustomer, async (req, res, next) => {
     }
 
     const nextHash = bcrypt.hashSync(newPassword, 11);
+    const nextTv = Number(customer.tokenVersion || 0) + 1;
     await db.collection('Customers').updateOne(
       { _id: oid },
-      { $set: { password: nextHash, passwordHash: nextHash, updatedAt: new Date() } }
+      { $set: { password: nextHash, passwordHash: nextHash, tokenVersion: nextTv, updatedAt: new Date() } }
     );
+    invalidateAuthTokenCache('Customers', String(oid));
+    // Re-sign current active session with the new tokenVersion so other older sessions are immediately revoked
+    signCustomerSession(res, { ...customer, tokenVersion: nextTv });
     await writeAuditLog({ action: 'CUSTOMER_PASSWORD_CHANGED', category: 'Auth', actor: req.customerUser.email, ip: req.ip });
     return res.redirect('/portal?tab=profile&msg=password_updated');
   } catch (err) {

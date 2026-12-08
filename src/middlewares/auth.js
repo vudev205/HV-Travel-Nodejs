@@ -1,4 +1,6 @@
 const jwt = require('jsonwebtoken');
+const { getDb, tryObjectId } = require('../config/db');
+const cache = require('../services/cache');
 
 const ADMIN_COOKIE = 'hv_node_admin';
 const CUSTOMER_COOKIE = 'hv_node_customer';
@@ -22,6 +24,7 @@ function signAdminSession(res, user) {
     email: user.email,
     fullName: user.fullName || user.email,
     role: user.role || 'Staff',
+    tv: Number(user.tokenVersion || 0),
     kind: 'admin'
   };
   const token = jwt.sign(payload, getJwtSecret(), { expiresIn: '8h' });
@@ -38,6 +41,7 @@ function signCustomerSession(res, customer) {
     email: customer.email,
     fullName: customer.fullName || customer.email,
     customerCode: customer.customerCode || '',
+    tv: Number(customer.tokenVersion || 0),
     kind: 'customer'
   };
   const token = jwt.sign(payload, getJwtSecret(), { expiresIn: '7d' });
@@ -48,7 +52,27 @@ function clearCustomerSession(res) {
   res.clearCookie(CUSTOMER_COOKIE);
 }
 
-function attachAuthUsers(req, res, next) {
+async function getStoredTokenVersion(collectionName, id) {
+  const cacheKey = `auth:tv:${collectionName}:${id}`;
+  return cache.getOrSet(cacheKey, 15000, async () => {
+    const oid = tryObjectId(id);
+    if (!oid) return 0;
+    const db = await getDb();
+    const doc = await db.collection(collectionName).findOne(
+      { _id: oid },
+      { projection: { tokenVersion: 1, status: 1 } }
+    );
+    if (!doc) return -1;
+    if (String(doc.status || 'Active').toLowerCase() === 'inactive') return -1;
+    return Number(doc.tokenVersion || 0);
+  });
+}
+
+function invalidateAuthTokenCache(collectionName, id) {
+  cache.invalidatePrefix(`auth:tv:${collectionName}:${id}`);
+}
+
+async function attachAuthUsers(req, res, next) {
   const secret = getJwtSecret();
   req.adminUser = null;
   req.customerUser = null;
@@ -58,7 +82,12 @@ function attachAuthUsers(req, res, next) {
     try {
       const decoded = jwt.verify(adminToken, secret);
       if (decoded && decoded.kind === 'admin') {
-        req.adminUser = decoded;
+        const currentTv = await getStoredTokenVersion('Users', decoded.sub);
+        if (currentTv >= 0 && Number(decoded.tv || 0) === currentTv) {
+          req.adminUser = decoded;
+        } else {
+          clearAdminSession(res);
+        }
       }
     } catch {
       // Invalid/expired admin cookie
@@ -70,7 +99,12 @@ function attachAuthUsers(req, res, next) {
     try {
       const decoded = jwt.verify(customerToken, secret);
       if (decoded && decoded.kind === 'customer') {
-        req.customerUser = decoded;
+        const currentTv = await getStoredTokenVersion('Customers', decoded.sub);
+        if (currentTv >= 0 && Number(decoded.tv || 0) === currentTv) {
+          req.customerUser = decoded;
+        } else {
+          clearCustomerSession(res);
+        }
       }
     } catch {
       // Invalid/expired customer cookie
@@ -80,6 +114,23 @@ function attachAuthUsers(req, res, next) {
   res.locals.adminUser = req.adminUser;
   res.locals.customerUser = req.customerUser;
   next();
+}
+
+function requireRole(...roles) {
+  const allowed = roles.map((r) => String(r).toLowerCase());
+  return function roleGuard(req, res, next) {
+    const isApi = (req.originalUrl || '').startsWith('/api');
+    if (!req.adminUser) {
+      if (isApi) return res.status(401).json({ error: 'Unauthorized' });
+      return res.redirect(`/admin/login?returnUrl=${encodeURIComponent(req.originalUrl || '/admin')}`);
+    }
+    const userRole = String(req.adminUser.role || '').toLowerCase();
+    if (!allowed.includes(userRole)) {
+      if (isApi) return res.status(403).json({ error: 'Insufficient role privileges' });
+      return res.status(403).send('Tài khoản của bạn không có đủ quyền hạn để thực hiện thao tác quản trị này (yêu cầu quyền Admin).');
+    }
+    return next();
+  };
 }
 
 function requireAdmin(req, res, next) {
@@ -110,7 +161,9 @@ module.exports = {
   clearAdminSession,
   signCustomerSession,
   clearCustomerSession,
+  invalidateAuthTokenCache,
   attachAuthUsers,
   requireAdmin,
+  requireRole,
   requireCustomer
 };

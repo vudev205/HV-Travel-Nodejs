@@ -8,7 +8,7 @@ const express = require('express');
 const ejs = require('ejs');
 const cookieParser = require('cookie-parser');
 
-const { securityHeaders, csrfProtection } = require('./middlewares/security');
+const { securityHeaders, noSqlSanitize, csrfProtection } = require('./middlewares/security');
 const { i18nMiddleware } = require('./middlewares/i18n');
 const { attachAuthUsers } = require('./middlewares/auth');
 const helpers = require('./services/dataHelpers');
@@ -34,9 +34,10 @@ app.set('view engine', 'ejs');
 app.set('views', viewsDir);
 
 app.use(securityHeaders());
-app.use(express.urlencoded({ extended: true, limit: '1mb' }));
-app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ extended: true, limit: '2mb' }));
+app.use(express.json({ limit: '2mb' }));
 app.use(cookieParser());
+app.use(noSqlSanitize);
 
 const publicDir = path.join(__dirname, '..', 'public');
 if (fs.existsSync(publicDir)) {

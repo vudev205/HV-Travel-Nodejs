@@ -190,7 +190,17 @@ async function askGroqAssistant({ message, history = [], currentPath = '', lang 
   const apiKey = (process.env.GROQ_API_KEY || '').trim();
   const configuredModel = (process.env.GROQ_MODEL || DEFAULT_MODEL).trim();
   const candidateModels = Array.from(new Set([configuredModel, ...FALLBACK_MODELS].filter(Boolean)));
-  const baseUrl = (process.env.GROQ_BASE_URL || DEFAULT_BASE_URL).trim().replace(/\/+$/, '');
+  // OWASP A10 SSRF allowlist: strictly lock outbound AI calls to official api.groq.com
+  const rawBaseUrl = (process.env.GROQ_BASE_URL || DEFAULT_BASE_URL).trim().replace(/\/+$/, '');
+  let baseUrl = DEFAULT_BASE_URL;
+  try {
+    const u = new URL(rawBaseUrl);
+    if (u.protocol === 'https:' && u.hostname === 'api.groq.com') {
+      baseUrl = rawBaseUrl;
+    }
+  } catch {
+    baseUrl = DEFAULT_BASE_URL;
+  }
 
   if (!apiKey) {
     return {

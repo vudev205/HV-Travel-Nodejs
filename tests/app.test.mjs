@@ -278,3 +278,58 @@ test('Forgot & Reset Password via SMTP OTP: pages, CSRF, anti-enumeration, and O
   assert.equal(postFp.status, 302);
   assert.ok((postFp.headers.get('location') || '').includes('/auth/reset-password'));
 });
+
+test('OWASP A03/A05/A08/A10: NoSQL sanitizer, SSRF guard, Admin no-store, and Backup SHA-256 integrity', async () => {
+  const { stripUnsafeKeys, isSafeExternalHttpsUrl } = require('../src/middlewares/security');
+  const { exportBackupSnapshot, verifyBackupSnapshot } = require('../src/services/backupService');
+
+  // A03 NoSQL operator stripping
+  const dirty = { email: { $ne: '' }, 'user.role': 'Admin', __proto__: { hacked: true }, safe: 'ok' };
+  const { cleaned, stripped } = stripUnsafeKeys(dirty);
+  assert.ok(stripped >= 2);
+  assert.equal(cleaned.safe, 'ok');
+  assert.equal(Object.keys(cleaned.email).length, 0);
+  assert.equal(cleaned['user.role'], undefined);
+
+  // A10 SSRF URL guard
+  assert.equal(isSafeExternalHttpsUrl('https://images.unsplash.com/photo-123'), true);
+  assert.equal(isSafeExternalHttpsUrl('http://images.unsplash.com/photo-123'), false);
+  assert.equal(isSafeExternalHttpsUrl('https://127.0.0.1/admin'), false);
+  assert.equal(isSafeExternalHttpsUrl('https://169.254.169.254/latest/meta-data'), false);
+  assert.equal(isSafeExternalHttpsUrl('https://localhost:3000/test'), false);
+  assert.equal(isSafeExternalHttpsUrl('https://192.168.1.10/img.png'), false);
+  assert.equal(isSafeExternalHttpsUrl('javascript:alert(1)'), false);
+
+  // A08 Backup export + SHA-256 integrity verification (and tamper detection)
+  const snapshot = await exportBackupSnapshot({ actorEmail: 'test-runner' });
+  assert.ok(snapshot.metadata.totalDocuments > 0);
+  assert.match(snapshot.metadata.checksum, /^[a-f0-9]{64}$/);
+  if (snapshot.data.Customers.length > 0) {
+    assert.equal(snapshot.data.Customers[0].password, undefined, 'Customer password must be stripped from backup');
+    assert.equal(snapshot.data.Customers[0].passwordHash, undefined, 'Customer passwordHash must be stripped from backup');
+  }
+  const raw = JSON.stringify(snapshot);
+  assert.equal(verifyBackupSnapshot(raw).valid, true);
+
+  // Tamper 1 field in data -> verification must fail!
+  const tampered = JSON.parse(raw);
+  tampered.data.Tours = [];
+  assert.equal(verifyBackupSnapshot(JSON.stringify(tampered)).valid, false);
+
+  // A05 Admin no-store header check
+  const loginPage = await fetch(`${baseUrl}/admin/login`);
+  const loginHtml = await loginPage.text();
+  const csrfMatch = loginHtml.match(/name="_csrf"\s+value="([^"]+)"/);
+  const setCookies = loginPage.headers.getSetCookie();
+  const csrfCookie = setCookies.map((c) => c.split(';')[0]).join('; ');
+  const postRes = await fetch(`${baseUrl}/admin/login`, {
+    method: 'POST',
+    redirect: 'manual',
+    headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: csrfCookie },
+    body: new URLSearchParams({ _csrf: csrfMatch[1], email: 'vudev205@gmail.com', password: 'vudev205', returnUrl: '/admin/security' }).toString()
+  });
+  const adminCookies = [...setCookies, ...postRes.headers.getSetCookie()].map((c) => c.split(';')[0]).join('; ');
+  const secRes = await fetch(`${baseUrl}/admin/security?filter=warnings`, { headers: { cookie: adminCookies } });
+  assert.equal(secRes.status, 200);
+  assert.ok((secRes.headers.get('cache-control') || '').includes('no-store'), 'Admin routes must emit Cache-Control: no-store');
+});

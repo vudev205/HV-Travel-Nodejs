@@ -1,11 +1,12 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const { getDb, tryObjectId } = require('../config/db');
-const { signAdminSession, clearAdminSession, requireAdmin } = require('../middlewares/auth');
-const { authRateLimiter, isSafeLocalUrl, writeAuditLog } = require('../middlewares/security');
+const { signAdminSession, clearAdminSession, invalidateAuthTokenCache, requireAdmin, requireRole } = require('../middlewares/auth');
+const { authRateLimiter, noStoreHeaders, isSafeLocalUrl, isSafeExternalHttpsUrl, writeAuditLog } = require('../middlewares/security');
 const { toNumber, slugify, FALLBACK_IMAGES } = require('../services/dataHelpers');
 const cache = require('../services/cache');
 const { getOrTrainModel, trainSvdModel, getLatentSimilarTours } = require('../services/svdRecommender');
+const { exportBackupSnapshot, verifyBackupSnapshot } = require('../services/backupService');
 
 const router = express.Router();
 
@@ -89,7 +90,8 @@ router.post('/logout', (req, res) => {
   res.redirect('/admin/login');
 });
 
-// All routes below require authenticated Admin/Manager/Staff
+// Prevent browser caching on all Admin routes & require authenticated Admin/Manager/Staff
+router.use(noStoreHeaders);
 router.use(requireAdmin);
 
 router.get('/', async (req, res, next) => {
@@ -200,7 +202,8 @@ router.post('/tours/create', async (req, res, next) => {
     const nights = Math.max(0, parseInt(req.body.nights, 10) || Math.max(0, days - 1));
     const maxParticipants = Math.max(1, parseInt(req.body.maxParticipants, 10) || 20);
     const status = ['Active', 'ComingSoon', 'Draft', 'Hidden', 'SoldOut'].includes(req.body.status) ? req.body.status : 'Active';
-    const imageUrl = String(req.body.imageUrl || '').trim() || FALLBACK_IMAGES[0];
+    const rawImageUrl = String(req.body.imageUrl || '').trim();
+    const imageUrl = (rawImageUrl && isSafeExternalHttpsUrl(rawImageUrl)) ? rawImageUrl : FALLBACK_IMAGES[0];
     const shortDescription = String(req.body.shortDescription || '').trim();
     const description = String(req.body.description || '').trim();
 
@@ -279,7 +282,8 @@ router.post('/tours/:id/edit', async (req, res, next) => {
     const nights = Math.max(0, parseInt(req.body.nights, 10) || Math.max(0, days - 1));
     const maxParticipants = Math.max(1, parseInt(req.body.maxParticipants, 10) || 20);
     const status = ['Active', 'ComingSoon', 'Draft', 'Hidden', 'SoldOut'].includes(req.body.status) ? req.body.status : 'Active';
-    const imageUrl = String(req.body.imageUrl || '').trim();
+    const rawImageUrl = String(req.body.imageUrl || '').trim();
+    const imageUrl = (rawImageUrl && isSafeExternalHttpsUrl(rawImageUrl)) ? rawImageUrl : '';
 
     const updateFields = {
       name,
@@ -308,7 +312,7 @@ router.post('/tours/:id/edit', async (req, res, next) => {
   }
 });
 
-router.post('/tours/:id/delete', async (req, res, next) => {
+router.post('/tours/:id/delete', requireRole('admin'), async (req, res, next) => {
   try {
     const db = await getDb();
     const oid = tryObjectId(req.params.id);
@@ -579,23 +583,140 @@ router.post('/reviews/:id/moderate', async (req, res, next) => {
   }
 });
 
-router.get('/security', async (req, res, next) => {
+router.get('/security', requireRole('admin'), async (req, res, next) => {
   try {
     const db = await getDb();
-    const [allLogs, usersCount, toursCount, bookingsCount, customersCount] = await Promise.all([
-      db.collection('AuditLogs').find({}).sort({ timestamp: -1, createdAt: -1 }).limit(200).toArray(),
+    const filter = ['all', 'warnings', 'auth', 'backup'].includes(req.query.filter) ? req.query.filter : 'all';
+    const search = String(req.query.search || '').trim().toLowerCase();
+
+    const [allLogs, adminUsers, usersCount, toursCount, bookingsCount, customersCount] = await Promise.all([
+      db.collection('AuditLogs').find({}).sort({ timestamp: -1, createdAt: -1 }).limit(300).toArray(),
+      db.collection('Users').find({}, { projection: { passwordHash: 0, password: 0 } }).sort({ role: 1, email: 1 }).toArray(),
       db.collection('Users').countDocuments(),
       db.collection('Tours').countDocuments(),
       db.collection('Bookings').countDocuments(),
       db.collection('Customers').countDocuments()
     ]);
 
-    const pg = paginateList(allLogs, req.query.page, 20);
+    const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
+    const failedLogins24h = allLogs.filter((l) => {
+      const ts = new Date(l.timestamp || l.createdAt || 0).getTime();
+      return ts >= dayAgo && (l.success === false || /FAILED|BLOCKED/i.test(String(l.action || '')));
+    }).length;
+    const lockedUsersCount = adminUsers.filter((u) => u.lockoutEnd && new Date(u.lockoutEnd) > new Date()).length;
+    const lastBackupLog = allLogs.find((l) => String(l.action || '') === 'DATABASE_BACKUP_EXPORTED') || null;
+
+    const filteredLogs = allLogs.filter((l) => {
+      if (filter === 'warnings' && !(String(l.severity || '').toLowerCase() === 'warning' || l.success === false)) return false;
+      if (filter === 'auth' && String(l.category || '').toLowerCase() !== 'auth') return false;
+      if (filter === 'backup' && !/BACKUP/i.test(String(l.action || ''))) return false;
+      if (search) {
+        const hay = `${l.action || ''} ${l.category || ''} ${l.actorEmail || l.actor || ''} ${l.details || ''}`.toLowerCase();
+        if (!hay.includes(search)) return false;
+      }
+      return true;
+    });
+
+    const pg = paginateList(filteredLogs, req.query.page, 20);
+    const qs = new URLSearchParams();
+    if (filter !== 'all') qs.set('filter', filter);
+    if (req.query.search) qs.set('search', req.query.search);
 
     res.render('admin/security', {
-      title: 'Bảo mật & Nhật ký kiểm toán',
+      title: 'Bảo mật, Sao lưu & Kiểm toán',
       adminSection: 'security',
       logs: pg.items,
+      adminUsers,
+      failedLogins24h,
+      lockedUsersCount,
+      lastBackupLog,
+      verifyResult: null,
+      notice: req.query.msg || null,
+      filter,
+      search: req.query.search || '',
+      page: pg.page,
+      pageSize: pg.pageSize,
+      totalItems: pg.totalItems,
+      totalPages: pg.totalPages,
+      queryString: qs.toString(),
+      stats: { usersCount, toursCount, bookingsCount, customersCount }
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/security/backup/download', requireRole('admin'), async (req, res, next) => {
+  try {
+    const snapshot = await exportBackupSnapshot({ actorEmail: req.adminUser.email });
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '');
+    const fileName = `hv-travel-backup-${stamp}.json`;
+
+    await writeAuditLog({
+      action: 'DATABASE_BACKUP_EXPORTED',
+      category: 'Backup',
+      actor: req.adminUser.email,
+      ip: req.ip,
+      details: `${snapshot.metadata.totalDocuments} docs | SHA-256: ${snapshot.metadata.checksum.slice(0, 16)}...`
+    });
+
+    res.set('Content-Type', 'application/json; charset=utf-8');
+    res.set('Content-Disposition', `attachment; filename="${fileName}"`);
+    res.set('X-Backup-Checksum', snapshot.metadata.checksum);
+    return res.send(JSON.stringify(snapshot, null, 2));
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/security/backup/verify', requireRole('admin'), async (req, res, next) => {
+  try {
+    const rawJson = String(req.body.backupJson || '').trim();
+    const verifyResult = verifyBackupSnapshot(rawJson);
+
+    await writeAuditLog({
+      action: verifyResult.valid ? 'DATABASE_BACKUP_VERIFIED' : 'DATABASE_BACKUP_TAMPERED',
+      category: 'Backup',
+      severity: verifyResult.valid ? 'Info' : 'Warning',
+      actor: req.adminUser.email,
+      ip: req.ip,
+      details: verifyResult.valid
+        ? `Valid SHA-256 (${verifyResult.totalDocuments} docs)`
+        : verifyResult.reason,
+      success: verifyResult.valid
+    });
+
+    const db = await getDb();
+    const [allLogs, adminUsers, usersCount, toursCount, bookingsCount, customersCount] = await Promise.all([
+      db.collection('AuditLogs').find({}).sort({ timestamp: -1, createdAt: -1 }).limit(300).toArray(),
+      db.collection('Users').find({}, { projection: { passwordHash: 0, password: 0 } }).sort({ role: 1, email: 1 }).toArray(),
+      db.collection('Users').countDocuments(),
+      db.collection('Tours').countDocuments(),
+      db.collection('Bookings').countDocuments(),
+      db.collection('Customers').countDocuments()
+    ]);
+
+    const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
+    const failedLogins24h = allLogs.filter((l) => {
+      const ts = new Date(l.timestamp || l.createdAt || 0).getTime();
+      return ts >= dayAgo && (l.success === false || /FAILED|BLOCKED/i.test(String(l.action || '')));
+    }).length;
+    const lockedUsersCount = adminUsers.filter((u) => u.lockoutEnd && new Date(u.lockoutEnd) > new Date()).length;
+    const lastBackupLog = allLogs.find((l) => String(l.action || '') === 'DATABASE_BACKUP_EXPORTED') || null;
+    const pg = paginateList(allLogs, 1, 20);
+
+    return res.render('admin/security', {
+      title: 'Bảo mật, Sao lưu & Kiểm toán',
+      adminSection: 'security',
+      logs: pg.items,
+      adminUsers,
+      failedLogins24h,
+      lockedUsersCount,
+      lastBackupLog,
+      verifyResult,
+      notice: null,
+      filter: 'all',
+      search: '',
       page: pg.page,
       pageSize: pg.pageSize,
       totalItems: pg.totalItems,
@@ -603,6 +724,30 @@ router.get('/security', async (req, res, next) => {
       queryString: '',
       stats: { usersCount, toursCount, bookingsCount, customersCount }
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/security/users/:id/unlock', requireRole('admin'), async (req, res, next) => {
+  try {
+    const db = await getDb();
+    const oid = tryObjectId(req.params.id);
+    if (oid) {
+      await db.collection('Users').updateOne(
+        { _id: oid },
+        { $set: { failedLoginAttempts: 0, lockoutEnd: null, updatedAt: new Date() } }
+      );
+      invalidateAuthTokenCache('Users', String(oid));
+      await writeAuditLog({
+        action: 'ADMIN_ACCOUNT_UNLOCKED',
+        category: 'Auth',
+        actor: req.adminUser.email,
+        ip: req.ip,
+        details: `Unlocked user ${oid}`
+      });
+    }
+    return res.redirect('/admin/security?msg=unlocked');
   } catch (err) {
     next(err);
   }
@@ -684,7 +829,8 @@ router.post('/cms/articles/create', async (req, res, next) => {
     const destination = String(req.body.destination || 'Việt Nam').trim();
     const summary = String(req.body.summary || '').trim();
     const body = String(req.body.body || '').trim();
-    const heroImageUrl = String(req.body.heroImageUrl || '').trim() || FALLBACK_IMAGES[2];
+    const rawHero = String(req.body.heroImageUrl || '').trim();
+    const heroImageUrl = (rawHero && isSafeExternalHttpsUrl(rawHero)) ? rawHero : FALLBACK_IMAGES[2];
     const isPublished = req.body.isPublished === 'on' || req.body.isPublished === 'true';
     const featured = req.body.featured === 'on' || req.body.featured === 'true';
 
@@ -751,7 +897,8 @@ router.post('/cms/articles/:id/edit', async (req, res, next) => {
     const destination = String(req.body.destination || 'Việt Nam').trim();
     const summary = String(req.body.summary || '').trim();
     const body = String(req.body.body || '').trim();
-    const heroImageUrl = String(req.body.heroImageUrl || '').trim();
+    const rawHero = String(req.body.heroImageUrl || '').trim();
+    const heroImageUrl = (rawHero && isSafeExternalHttpsUrl(rawHero)) ? rawHero : '';
     const isPublished = req.body.isPublished === 'on' || req.body.isPublished === 'true';
     const featured = req.body.featured === 'on' || req.body.featured === 'true';
 
@@ -793,7 +940,7 @@ router.post('/cms/articles/:id/toggle', async (req, res, next) => {
   }
 });
 
-router.post('/cms/articles/:id/delete', async (req, res, next) => {
+router.post('/cms/articles/:id/delete', requireRole('admin'), async (req, res, next) => {
   try {
     const db = await getDb();
     const oid = tryObjectId(req.params.id);

@@ -2,38 +2,184 @@
 
 <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
   <div>
-    <h1 class="text-[19px] font-bold tracking-tight text-ink">Trung tâm Bảo mật & Nhật ký Kiểm toán</h1>
-    <p class="mt-0.5 text-[12px] text-ink-muted">Theo dõi truy cập quản trị, kiểm soát OWASP Top 10 và trạng thái đồng bộ dữ liệu MongoDB Atlas.</p>
+    <h1 class="text-[19px] font-bold tracking-tight text-ink">Trung tâm Bảo mật, Sao lưu &amp; Nhật ký Kiểm toán</h1>
+    <p class="mt-0.5 text-[12px] text-ink-muted">Kiểm soát phân quyền quản trị, sao lưu dữ liệu có chữ ký toàn vẹn SHA-256 và giám sát sự kiện bảo mật (OWASP Top 10).</p>
   </div>
 </div>
 
-<!-- Security Posture & Shared DB Counters -->
+<% if (notice === 'unlocked') { %>
+  <div class="mb-4 rounded border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-[12.5px] font-medium text-emerald-800">
+    Đã mở khóa tài khoản quản trị và đặt lại số lần đăng nhập sai về 0.
+  </div>
+<% } %>
+
+<% if (verifyResult) { %>
+  <div class="mb-4 rounded border px-4 py-3 text-[12.5px] <%= verifyResult.valid ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-red-200 bg-red-50 text-red-800' %>">
+    <p class="font-bold"><%= verifyResult.valid ? 'Xác minh toàn vẹn thành công (SHA-256 Hợp lệ)' : 'Xác minh thất bại — Phát hiện sai lệch toàn vẹn' %></p>
+    <p class="mt-1"><%= verifyResult.reason %></p>
+    <% if (verifyResult.expectedChecksum) { %>
+      <p class="mt-1.5 font-mono text-[11px] break-all">
+        Checksum gốc: <%= verifyResult.expectedChecksum %><br/>
+        Checksum tính lại: <%= verifyResult.actualChecksum %>
+      </p>
+    <% } %>
+    <% if (verifyResult.totalDocuments) { %>
+      <p class="mt-1 text-[11.5px] tabular-nums">Quy mô bản sao lưu: <strong><%= verifyResult.totalDocuments %></strong> bản ghi trên <strong><%= verifyResult.collectionsCount %></strong> bảng · Xuất lúc <%= h.formatDate(verifyResult.exportedAt, true) %> bởi <%= verifyResult.exportedBy || 'admin' %>.</p>
+    <% } %>
+  </div>
+<% } %>
+
+<!-- Security Posture KPI Strip -->
 <section class="mb-5 grid grid-cols-2 divide-y divide-hairline rounded border border-hairline bg-white lg:grid-cols-4 lg:divide-y-0 lg:divide-x">
   <div class="p-4">
-    <p class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">Tài khoản quản trị (Users)</p>
-    <p class="mt-1 text-[20px] font-bold text-ink tabular-nums"><%= stats.usersCount %></p>
-    <p class="mt-0.5 text-[11px] text-emerald-700">BCrypt + Khóa sai 5 lần</p>
+    <p class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">Cảnh báo / Sai mật khẩu (24h)</p>
+    <p class="mt-1 text-[20px] font-bold tabular-nums <%= failedLogins24h > 0 ? 'text-amber-700' : 'text-emerald-700' %>"><%= failedLogins24h %></p>
+    <p class="mt-0.5 text-[11px] text-ink-muted">Tự khóa 15p sau 5 lần sai</p>
   </div>
   <div class="p-4">
-    <p class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">Sản phẩm (Tours)</p>
-    <p class="mt-1 text-[20px] font-bold text-ink tabular-nums"><%= stats.toursCount %></p>
-    <p class="mt-0.5 text-[11px] text-ink-muted">Sanitize HTML XSS Defense</p>
+    <p class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">Tài khoản quản trị</p>
+    <p class="mt-1 text-[20px] font-bold text-ink tabular-nums"><%= stats.usersCount %> <span class="text-[12px] font-medium text-ink-muted">(<%= lockedUsersCount %> đang khóa)</span></p>
+    <p class="mt-0.5 text-[11px] text-ink-muted">Phân quyền RBAC · Thu hồi JWT</p>
   </div>
   <div class="p-4">
-    <p class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">Đơn đặt tour (Bookings)</p>
-    <p class="mt-1 text-[20px] font-bold text-ink tabular-nums"><%= stats.bookingsCount %></p>
-    <p class="mt-0.5 text-[11px] text-ink-muted">HMAC Anti-IDOR Cookie</p>
+    <p class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">Dữ liệu nghiệp vụ</p>
+    <p class="mt-1 text-[20px] font-bold text-ink tabular-nums"><%= new Intl.NumberFormat('vi-VN').format(stats.bookingsCount + stats.toursCount + stats.customersCount) %></p>
+    <p class="mt-0.5 text-[11px] text-ink-muted tabular-nums"><%= stats.toursCount %> tour · <%= stats.bookingsCount %> đơn · <%= stats.customersCount %> khách</p>
   </div>
   <div class="p-4">
-    <p class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">Khách hàng (Customers)</p>
-    <p class="mt-1 text-[20px] font-bold text-ink tabular-nums"><%= stats.customersCount %></p>
-    <p class="mt-0.5 text-[11px] text-ink-muted">Double-Submit CSRF + Helmet CSP</p>
+    <p class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">Sao lưu gần nhất (DR)</p>
+    <p class="mt-1 text-[14px] font-bold text-ink tabular-nums"><%= lastBackupLog ? h.formatDate(lastBackupLog.timestamp || lastBackupLog.createdAt, true) : 'Chưa tạo bản sao lưu' %></p>
+    <p class="mt-0.5 text-[11px] text-ink-muted"><%= lastBackupLog ? (lastBackupLog.actorEmail || 'admin') : 'Sẵn sàng xuất snapshot SHA-256' %></p>
   </div>
 </section>
 
+<!-- Backup & Disaster Recovery + Admin Accounts -->
+<section class="mb-5 grid grid-cols-1 gap-5 xl:grid-cols-12">
+  <!-- Backup & SHA-256 Verify -->
+  <div class="rounded border border-hairline bg-white p-4 xl:col-span-6 space-y-4">
+    <div class="flex flex-wrap items-start justify-between gap-3 border-b border-hairline pb-3">
+      <div>
+        <h2 class="text-[14px] font-semibold text-ink">Sao lưu &amp; Kiểm tra toàn vẹn CSDL (Backup &amp; DR)</h2>
+        <p class="mt-0.5 text-[11.5px] text-ink-muted">Xuất toàn bộ 10 bảng nghiệp vụ dạng JSON (đã tự động lược bỏ mật khẩu người dùng) kèm chữ ký SHA-256 chống chỉnh sửa.</p>
+      </div>
+      <form method="post" action="/admin/security/backup/download">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+        <button type="submit" class="rounded bg-[#0052CC] px-3.5 py-2 text-[12px] font-semibold text-white hover:bg-[#0747A6] whitespace-nowrap">
+          Tải bản sao lưu (JSON + SHA-256)
+        </button>
+      </form>
+    </div>
+
+    <form method="post" action="/admin/security/backup/verify" id="backup-verify-form" class="space-y-2.5">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+      <label class="block text-[12px] font-semibold text-ink">Kiểm tra tính toàn vẹn tệp sao lưu trước khi khôi phục (Verify SHA-256)</label>
+      <div class="flex flex-wrap items-center gap-2">
+        <input type="file" id="backup-file-picker" accept=".json,application/json" class="block flex-1 rounded border border-[#D5DCE4] bg-surface-rail px-2.5 py-1.5 text-[12px] text-ink-secondary" />
+        <button type="submit" id="backup-verify-btn" class="rounded border border-[#0052CC] bg-white px-3 py-1.5 text-[12px] font-semibold text-[#0052CC] hover:bg-[#EEF4FF]">
+          Xác minh SHA-256
+        </button>
+      </div>
+      <textarea name="backupJson" id="backup-json-input" rows="2" placeholder="Chọn tệp .json ở trên hoặc dán trực tiếp nội dung JSON bản sao lưu vào đây..." class="w-full rounded border border-[#D5DCE4] px-3 py-1.5 font-mono text-[11px]"></textarea>
+    </form>
+  </div>
+
+  <!-- Admin Accounts Lockout Management -->
+  <div class="rounded border border-hairline bg-white xl:col-span-6">
+    <div class="border-b border-hairline px-4 py-3">
+      <h2 class="text-[14px] font-semibold text-ink">Tài khoản Quản trị &amp; Trạng thái Khóa (RBAC)</h2>
+      <p class="mt-0.5 text-[11.5px] text-ink-muted">Chỉ tài khoản quyền <strong>Admin</strong> mới được phép sao lưu dữ liệu, xóa bản ghi và mở khóa nhân viên.</p>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="w-full border-collapse text-left text-[12px]">
+        <thead>
+          <tr class="border-b border-hairline bg-surface-rail text-[10.5px] font-semibold uppercase tracking-wider text-ink-muted">
+            <th class="py-2 px-3.5">Tài khoản</th>
+            <th class="py-2 px-3.5">Vai trò</th>
+            <th class="py-2 px-3.5 text-center">Sai MK</th>
+            <th class="py-2 px-3.5">Trạng thái</th>
+            <th class="py-2 px-3.5 text-right">Thao tác</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-hairline">
+          <% adminUsers.forEach((u) => {
+            const locked = u.lockoutEnd && new Date(u.lockoutEnd) > new Date();
+            const fails = h.toNumber(u.failedLoginAttempts, 0);
+          %>
+            <tr class="hover:bg-surface-rail">
+              <td class="py-2 px-3.5">
+                <p class="font-semibold text-ink"><%= u.fullName || u.email %></p>
+                <p class="text-[11px] text-ink-muted"><%= u.email %></p>
+              </td>
+              <td class="py-2 px-3.5 whitespace-nowrap">
+                <span class="rounded border border-hairline bg-surface-rail px-2 py-0.5 text-[11px] font-semibold text-ink"><%= u.role || 'Staff' %></span>
+              </td>
+              <td class="py-2 px-3.5 text-center tabular-nums"><%= fails %> / 5</td>
+              <td class="py-2 px-3.5 whitespace-nowrap">
+                <% if (locked) { %>
+                  <span class="rounded border border-red-200 bg-red-50 px-2 py-0.5 text-[11px] font-semibold text-red-700">Đang tạm khóa</span>
+                <% } else { %>
+                  <span class="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">Hoạt động</span>
+                <% } %>
+              </td>
+              <td class="py-2 px-3.5 text-right whitespace-nowrap">
+                <% if (locked || fails > 0) { %>
+                  <form method="post" action="/admin/security/users/<%= u._id %>/unlock" class="inline">
+                    <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+                    <button type="submit" class="rounded border border-[#0052CC] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0052CC] hover:bg-[#EEF4FF]">Mở khóa</button>
+                  </form>
+                <% } else { %>
+                  <span class="text-[11px] text-ink-muted">Bình thường</span>
+                <% } %>
+              </td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- OWASP Top 10 (2021) Active Defenses Matrix -->
+<section class="mb-5 rounded border border-hairline bg-white p-4">
+  <h2 class="mb-3 text-[14px] font-semibold text-ink">Trạng thái Kiểm soát Bảo mật OWASP Top 10 (2021)</h2>
+  <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5 text-[11.5px]">
+    <% [
+      ['A01 · Access Control', 'RBAC Admin + Anti-IDOR HMAC'],
+      ['A02 · Cryptography', 'BCrypt 11 + HttpOnly Secure JWT'],
+      ['A03 · Injection & XSS', 'NoSQL Sanitizer + XSS Allowlist'],
+      ['A04 · Insecure Design', 'Tính giá & mã giảm giá phía server'],
+      ['A05 · Misconfiguration', 'Helmet CSP + no-store + ẩn stack'],
+      ['A06 · Components', 'Thư viện hiện hành thuần CJS'],
+      ['A07 · Auth & CSRF', 'Double-Submit CSRF + tokenVersion'],
+      ['A08 · Data Integrity', 'Backup JSON ký SHA-256 + Verify'],
+      ['A09 · Audit Logging', 'AuditLogs tập trung + lọc cảnh báo'],
+      ['A10 · SSRF Guard', 'Chặn IP nội bộ + Allowlist HTTPS']
+    ].forEach(([code, desc]) => { %>
+      <div class="rounded border border-hairline bg-surface-rail px-3 py-2">
+        <p class="font-bold text-[#0052CC]"><%= code %></p>
+        <p class="mt-0.5 text-ink-secondary"><%= desc %></p>
+      </div>
+    <% }) %>
+  </div>
+</section>
+
+<!-- AuditLogs Table with Filters & Pagination -->
 <div class="overflow-x-auto rounded border border-hairline bg-white">
-  <div class="border-b border-hairline px-4 py-3">
-    <h2 class="text-[14px] font-semibold text-ink">Nhật ký kiểm toán gần đây (AuditLogs)</h2>
+  <div class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline px-4 py-3">
+    <div>
+      <h2 class="text-[14px] font-semibold text-ink">Nhật ký kiểm toán hệ thống (AuditLogs)</h2>
+      <p class="text-[11.5px] text-ink-muted">Hiển thị <strong class="text-ink tabular-nums"><%= totalItems %></strong> bản ghi khớp bộ lọc.</p>
+    </div>
+    <form method="get" action="/admin/security" class="flex flex-wrap items-center gap-2">
+      <select name="filter" class="rounded border border-[#D5DCE4] bg-white px-2.5 py-1.5 text-[12px]">
+        <option value="all" <%= filter === 'all' ? 'selected' : '' %>>Tất cả sự kiện</option>
+        <option value="warnings" <%= filter === 'warnings' ? 'selected' : '' %>>Cảnh báo / Thất bại</option>
+        <option value="auth" <%= filter === 'auth' ? 'selected' : '' %>>Đăng nhập &amp; Mật khẩu</option>
+        <option value="backup" <%= filter === 'backup' ? 'selected' : '' %>>Sao lưu &amp; Toàn vẹn</option>
+      </select>
+      <input type="text" name="search" value="<%= search %>" placeholder="Tìm hành động, email, chi tiết..." class="w-[220px] rounded border border-[#D5DCE4] px-2.5 py-1.5 text-[12px]" />
+      <button type="submit" class="rounded border border-hairline bg-surface-rail px-3 py-1.5 text-[12px] font-semibold text-ink hover:border-[#0052CC] hover:text-[#0052CC]">Lọc</button>
+    </form>
   </div>
   <table class="w-full border-collapse text-left text-[12.5px]">
     <thead>
@@ -58,12 +204,29 @@
           <td class="py-2.5 px-4 text-ink-secondary whitespace-nowrap"><%= log.category || 'Security' %></td>
           <td class="py-2.5 px-4 font-medium text-ink whitespace-nowrap"><%= log.actorEmail || log.userEmail || log.actor || 'system' %></td>
           <td class="max-w-[340px] truncate py-2.5 px-4 text-ink-secondary"><%= log.details || log.message || '—' %></td>
-          <td class="py-2.5 px-4 text-[11.5px] text-ink-muted whitespace-nowrap"><%= log.source || 'ASP.NET / NodeJS' %></td>
+          <td class="py-2.5 px-4 text-[11.5px] text-ink-muted whitespace-nowrap"><%= log.source || 'HV-Travel' %></td>
         </tr>
       <% }) %>
     </tbody>
   </table>
 </div>
+
+<script>
+  (function () {
+    const picker = document.getElementById('backup-file-picker');
+    const textarea = document.getElementById('backup-json-input');
+    if (!picker || !textarea) return;
+    picker.addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        textarea.value = String(reader.result || '');
+      };
+      reader.readAsText(file, 'utf-8');
+    });
+  })();
+</script>
 
 <%- include('../partials/admin-pagination', { basePath: '/admin/security', page, pageSize, totalItems, totalPages, queryString }) %>
 <%- include('../partials/admin-footer') %>
