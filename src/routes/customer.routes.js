@@ -314,7 +314,10 @@ router.get('/portal', requireCustomer, async (req, res, next) => {
   try {
     const db = await getDb();
     const oid = tryObjectId(req.customerUser.sub);
-    const [customer, bookings] = await Promise.all([
+    const tab = ['trips', 'reviews', 'profile'].includes(req.query.tab) ? req.query.tab : 'trips';
+    const filter = ['all', 'upcoming', 'completed', 'cancelled'].includes(req.query.filter) ? req.query.filter : 'all';
+
+    const [customer, bookings, tours] = await Promise.all([
       oid ? db.collection('Customers').findOne({ _id: oid }) : null,
       db.collection('Bookings').find({
         $or: [
@@ -322,16 +325,112 @@ router.get('/portal', requireCustomer, async (req, res, next) => {
           { 'contactInfo.email': req.customerUser.email }
         ],
         isDeleted: { $ne: true }
-      }).sort({ createdAt: -1 }).limit(30).toArray()
+      }).sort({ createdAt: -1 }).limit(30).toArray(),
+      db.collection('Tours').find({ status: { $ne: 'Deleted' } }, { projection: { _id: 1, slug: 1, code: 1 } }).toArray()
     ]);
+
+    const tourLinkMap = {};
+    for (const t of tours) {
+      tourLinkMap[String(t._id)] = `/tours/${encodeURIComponent(t.slug || String(t._id))}`;
+      if (t.code) tourLinkMap[String(t.code).toUpperCase()] = `/tours/${encodeURIComponent(t.slug || String(t._id))}`;
+    }
+
+    const enrichedBookings = bookings.map((b) => {
+      const st = String(b.status || '').toLowerCase();
+      const pay = String(b.paymentStatus || '').toLowerCase();
+      const isCancelled = st === 'cancelled' || st === 'refunded';
+      const isCompleted = st === 'completed';
+      const isPaid = pay === 'full' || pay === 'paid' || st === 'paid' || st === 'completed';
+      const isConfirmed = st === 'confirmed' || st === 'paid' || st === 'completed';
+      const step = isCancelled ? 0 : (isCompleted ? 4 : (isConfirmed ? 3 : (isPaid ? 2 : 1)));
+
+      const startDt = b.tourSnapshot?.startDate ? new Date(b.tourSnapshot.startDate) : null;
+      const daysUntil = startDt && !Number.isNaN(startDt.getTime())
+        ? Math.ceil((startDt.getTime() - Date.now()) / 86400000)
+        : null;
+
+      let nextStepNote = 'Vui lòng hoàn tất thanh toán để hệ thống giữ chỗ và phát hành vé điện tử.';
+      if (isCancelled) {
+        nextStepNote = 'Đơn đặt tour này đã được hủy. Nếu cần hỗ trợ hoàn tiền hoặc đặt lại lịch mới, vui lòng gọi 1900 1808.';
+      } else if (isCompleted) {
+        nextStepNote = 'Chuyến đi đã hoàn tất. Cảm ơn bạn đã đồng hành cùng HV Travel — hãy chia sẻ đánh giá cho hành trình này.';
+      } else if (isConfirmed && isPaid) {
+        nextStepNote = 'Chỗ của bạn đã được xác nhận chắc chắn. Hướng dẫn viên sẽ liên hệ trước giờ khởi hành 24 giờ để thông báo điểm đón và biển số xe.';
+      } else if (isPaid) {
+        nextStepNote = 'Đã nhận thanh toán đầy đủ. Bộ phận điều hành đang chốt danh sách đoàn và sẽ gửi thông tin trưởng đoàn trước ngày khởi hành 24 giờ.';
+      } else if (isConfirmed) {
+        nextStepNote = 'Lịch khởi hành đã được xác nhận. Vui lòng hoàn tất thanh toán trước ngày khởi hành để nhận vé điện tử chính thức.';
+      }
+
+      const tourUrl = tourLinkMap[String(b.tourId || '')]
+        || tourLinkMap[String(b.tourSnapshot?.code || '').toUpperCase()]
+        || '/tours';
+
+      return {
+        ...b,
+        _ui: { step, isCancelled, isCompleted, isPaid, isConfirmed, daysUntil, nextStepNote, tourUrl }
+      };
+    });
+
+    const upcomingList = enrichedBookings.filter((b) => !b._ui.isCancelled && !b._ui.isCompleted);
+    const completedList = enrichedBookings.filter((b) => b._ui.isCompleted);
+    const cancelledList = enrichedBookings.filter((b) => b._ui.isCancelled);
+    const nextTrip = upcomingList[0] || null;
+
+    let filteredBookings = enrichedBookings;
+    if (filter === 'upcoming') filteredBookings = upcomingList;
+    if (filter === 'completed') filteredBookings = completedList;
+    if (filter === 'cancelled') filteredBookings = cancelledList;
 
     res.render('public/customer-portal', {
       title: res.locals.t('Tài khoản của tôi', 'My Account'),
       activePage: 'portal',
       customer: customer || req.customerUser,
-      bookings,
+      bookings: enrichedBookings,
+      filteredBookings,
+      nextTrip,
+      counts: {
+        all: enrichedBookings.length,
+        upcoming: upcomingList.length,
+        completed: completedList.length,
+        cancelled: cancelledList.length
+      },
+      tab,
+      filter,
       message: req.query.msg || null
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/portal/password', requireCustomer, async (req, res, next) => {
+  try {
+    const db = await getDb();
+    const oid = tryObjectId(req.customerUser.sub);
+    if (!oid) return res.redirect('/portal?tab=profile');
+
+    const currentPassword = String(req.body.currentPassword || '');
+    const newPassword = String(req.body.newPassword || '');
+    const confirmPassword = String(req.body.confirmPassword || '');
+
+    if (newPassword.length < 6 || newPassword !== confirmPassword) {
+      return res.redirect('/portal?tab=profile&msg=password_invalid');
+    }
+
+    const customer = await db.collection('Customers').findOne({ _id: oid });
+    const storedHash = customer && (customer.passwordHash || customer.password);
+    if (!storedHash || !bcrypt.compareSync(currentPassword, String(storedHash))) {
+      return res.redirect('/portal?tab=profile&msg=password_wrong');
+    }
+
+    const nextHash = bcrypt.hashSync(newPassword, 11);
+    await db.collection('Customers').updateOne(
+      { _id: oid },
+      { $set: { password: nextHash, passwordHash: nextHash, updatedAt: new Date() } }
+    );
+    await writeAuditLog({ action: 'CUSTOMER_PASSWORD_CHANGED', category: 'Auth', actor: req.customerUser.email, ip: req.ip });
+    return res.redirect('/portal?tab=profile&msg=password_updated');
   } catch (err) {
     next(err);
   }
@@ -350,7 +449,7 @@ router.post('/portal/profile', requireCustomer, async (req, res, next) => {
         { $set: { fullName, phoneNumber, updatedAt: new Date() } }
       );
     }
-    return res.redirect('/portal?msg=updated');
+    return res.redirect('/portal?tab=profile&msg=updated');
   } catch (err) {
     next(err);
   }
@@ -414,7 +513,7 @@ router.post('/portal/review', requireCustomer, async (req, res, next) => {
     });
     cache.invalidatePrefix('admin:');
 
-    return res.redirect('/portal?msg=review_submitted');
+    return res.redirect('/portal?tab=reviews&msg=review_submitted');
   } catch (err) {
     next(err);
   }
