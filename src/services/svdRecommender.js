@@ -359,6 +359,14 @@ async function trainSvdModel(options = {}) {
   const roundVec = (vec) => vec.map((v) => Math.round(v * 100000) / 100000);
   const roundArr = (arr) => arr.map((v) => Math.round(v * 100000) / 100000);
 
+  const seenByUser = {};
+  for (const row of interactions) {
+    if (!seenByUser[row.userKey]) seenByUser[row.userKey] = [];
+    if (!seenByUser[row.userKey].includes(row.tourId)) {
+      seenByUser[row.userKey].push(row.tourId);
+    }
+  }
+
   const modelDoc = {
     _id: MODEL_DOC_ID,
     algorithm: 'Biased SVD Matrix Factorization (SGD + L2)',
@@ -387,6 +395,7 @@ async function trainSvdModel(options = {}) {
     mu: Math.round(mu * 100000) / 100000,
     userIds,
     tourIds,
+    seenByUser,
     userBias: roundArr(finalUserBias),
     itemBias: roundArr(finalItemBias),
     P: finalP.map(roundVec),
@@ -503,6 +512,13 @@ async function recommendTours({ customerId = null, customerEmail = null, viewedT
   const excludeSet = new Set();
   if (excludeTourId) excludeSet.add(String(excludeTourId));
 
+  const userKeyResolved = userIdx !== -1 ? model.userIds[userIdx] : null;
+  const previouslyBookedSet = new Set(
+    (userKeyResolved && model.seenByUser && Array.isArray(model.seenByUser[userKeyResolved]))
+      ? model.seenByUser[userKeyResolved]
+      : []
+  );
+
   const scored = [];
   tours.forEach((tour, tourArrIdx) => {
     const tid = String(tour._id);
@@ -514,15 +530,20 @@ async function recommendTours({ customerId = null, customerEmail = null, viewedT
     let rawPred = model.mu + activeBias + bi;
     let affinityBonus = 0;
     if (activeVec && qi) {
-      // Scale dot-product similarity smoothly when folding in item vectors
+      // Combine dot-product magnitude with directional cosine affinity in learned latent space Q
+      // so popularity bias (itemBias) does not drown out individual user preferences P_u
       const d = dot(activeVec, qi);
-      affinityBonus = strategy === 'svd_session_foldin' ? cosineSim(activeVec, qi) * 0.65 : d;
+      const dirSim = cosineSim(activeVec, qi);
+      affinityBonus = strategy === 'svd_session_foldin'
+        ? dirSim * 0.65
+        : (d + dirSim * 0.45);
       rawPred += affinityBonus;
     }
 
-    // Slight diversity penalty if the tour was literally just viewed so fresh suggestions rise
+    // Encourage fresh discovery by slightly down-ranking tours the user already booked or literally just viewed
     const recentlyViewed = cleanViewed.includes(tid);
-    const rankScore = rawPred - (recentlyViewed ? 0.25 : 0);
+    const alreadyBooked = previouslyBookedSet.has(tid);
+    const rankScore = rawPred - (recentlyViewed ? 0.25 : 0) - (alreadyBooked ? 0.35 : 0);
     const predictedRating = Math.round(clamp(rawPred, 3.2, 5.0) * 10) / 10;
 
     scored.push({
