@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const sanitizeHtml = require('sanitize-html');
+const xss = require('xss');
 
 const FALLBACK_IMAGES = [
   'https://images.unsplash.com/photo-1589394815804-964ed0be2eb5?auto=format&fit=crop&w=1080&q=80',
@@ -41,18 +41,40 @@ function formatDate(dateVal, withTime = false) {
   return `${dd}/${mm}/${yyyy} ${hh}:${min}`;
 }
 
+const richHtmlFilter = new xss.FilterXSS({
+  whiteList: {
+    p: [],
+    br: [],
+    strong: [],
+    b: [],
+    em: [],
+    i: [],
+    u: [],
+    ul: [],
+    ol: [],
+    li: [],
+    h2: [],
+    h3: [],
+    h4: [],
+    blockquote: [],
+    span: [],
+    a: ['href', 'target', 'rel']
+  },
+  stripIgnoreTag: true,
+  stripIgnoreTagBody: ['script', 'style', 'iframe', 'object'],
+  onTagAttr(tag, name, value) {
+    if (tag === 'a' && name === 'href') {
+      const clean = String(value || '').trim();
+      if (!/^(https?:|mailto:|\/)/i.test(clean)) return '';
+      return `href="${xss.escapeAttrValue(clean)}" rel="noopener noreferrer"`;
+    }
+    return undefined;
+  }
+});
+
 function sanitizeRichHtml(raw) {
   if (!raw || typeof raw !== 'string') return '';
-  return sanitizeHtml(raw, {
-    allowedTags: ['p', 'br', 'strong', 'b', 'em', 'i', 'u', 'ul', 'ol', 'li', 'h2', 'h3', 'h4', 'blockquote', 'span', 'a'],
-    allowedAttributes: {
-      a: ['href', 'target', 'rel']
-    },
-    allowedSchemes: ['http', 'https', 'mailto'],
-    transformTags: {
-      a: sanitizeHtml.simpleTransform('a', { rel: 'noopener noreferrer' })
-    }
-  });
+  return richHtmlFilter.process(raw);
 }
 
 function stripHtml(raw, maxLength = 150) {

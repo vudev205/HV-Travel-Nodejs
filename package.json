@@ -21,6 +21,6 @@
     "helmet": "^8.0.0",
     "jsonwebtoken": "^9.0.2",
     "mongodb": "^6.12.0",
-    "sanitize-html": "^2.14.0"
+    "xss": "^1.0.17"
   }
 }

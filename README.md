@@ -85,7 +85,7 @@ flowchart LR
 |---|---|---|
 | **A01 — Broken Access Control** | Phân tách phiên `hv_node_admin` và `hv_node_customer`, kiểm tra RBAC (`Admin`/`Manager`/`Staff`), chống **IDOR** trên thanh toán/vé/hóa đơn bằng chữ ký **HMAC-SHA256** (`hv_bk_<id>`), chặn đánh giá giả mạo bằng xác minh sở hữu đơn hàng phía server. | [src/middlewares/auth.js](src/middlewares/auth.js), [src/routes/booking.routes.js](src/routes/booking.routes.js) |
 | **A02 — Cryptographic Failures** | Mật khẩu băm **BCrypt** tương thích ASP.NET Core, JWT ký số lưu trong cookie `HttpOnly` + `SameSite=Lax` + `Secure` (production), so sánh chữ ký theo thời gian hằng `crypto.timingSafeEqual`. | [src/middlewares/auth.js](src/middlewares/auth.js), [src/services/dataHelpers.js](src/services/dataHelpers.js) |
-| **A03 — Injection & XSS** | Truy vấn tham số hóa hoàn toàn với MongoDB Driver, escape regex khi tìm kiếm, tự động escape đầu ra EJS và lọc nội dung HTML giàu định dạng qua `sanitize-html` allowlist. | [src/services/dataHelpers.js](src/services/dataHelpers.js) |
+| **A03 — Injection & XSS** | Truy vấn tham số hóa hoàn toàn với MongoDB Driver, escape regex khi tìm kiếm, tự động escape đầu ra EJS và lọc nội dung HTML giàu định dạng qua bộ lọc allowlist `xss`. | [src/services/dataHelpers.js](src/services/dataHelpers.js) |
 | **A04 — Insecure Design** | Tính toán giá tour, khấu trừ mã ưu đãi và giới hạn số lượng hành khách **100% ở phía máy chủ** (không tin cậy tổng tiền gửi từ trình duyệt). | [src/routes/booking.routes.js](src/routes/booking.routes.js) |
 | **A05 — Security Misconfiguration** | Thiết lập **Helmet** với **Content-Security-Policy (CSP)**, `X-Content-Type-Options: nosniff`, `frame-ancestors 'self'`, ẩn stack trace chi tiết ở môi trường production. | [src/middlewares/security.js](src/middlewares/security.js), [src/app.js](src/app.js) |
 | **A07 — Auth Failures & CSRF** | Bảo vệ **Double-Submit Signed HMAC CSRF** (`hv_csrf`) cho mọi yêu cầu ghi dữ liệu, giới hạn tần suất (`express-rate-limit`), khóa tài khoản quản trị 15 phút sau 5 lần đăng nhập sai, chặn Open Redirect bằng `isSafeLocalUrl()`. | [src/middlewares/security.js](src/middlewares/security.js), [src/routes/admin.routes.js](src/routes/admin.routes.js) |
@@ -109,7 +109,7 @@ HV-Travel-Nodejs/
 │   │   ├── i18n.js             # Đa ngôn ngữ VI / EN qua cookie hv_lang
 │   │   └── security.js         # Helmet CSP, HMAC CSRF, Rate Limiter, AuditLogs
 │   ├── services/
-│   │   └── dataHelpers.js      # Decimal128, định dạng VND/ngày, sanitize-html, HMAC booking token
+│   │   └── dataHelpers.js      # Decimal128, định dạng VND/ngày, lọc XSS allowlist, HMAC booking token
 │   ├── routes/
 │   │   ├── public.routes.js    # Trang chủ, tour, điểm đến, khuyến mãi, cẩm nang, tra cứu, liên hệ
 │   │   ├── booking.routes.js   # Tạo đơn, tính giá server, thanh toán, vé điện tử, hóa đơn VAT
