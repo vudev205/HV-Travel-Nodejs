@@ -248,47 +248,193 @@ const aiRateLimiter = rateLimit({
   message: { error: 'Bạn đã dùng hết hạn mức hỏi trợ lý trong giờ này. Vui lòng thử lại sau hoặc gọi 1900 1808.' }
 });
 
-// Duplicate spam throttle & daily Groq token budget guard (prevents bot token drain)
+// Persistent per-IP + global AI anti-token-drain protection (works across tabs, resets & Vercel Serverless instances)
 if (!global._hvAiQuota) {
-  global._hvAiQuota = { day: new Date().toISOString().slice(0, 10), tokensUsed: 0, lastByIp: new Map() };
+  global._hvAiQuota = {
+    day: new Date().toISOString().slice(0, 10),
+    tokensUsed: 0,
+    ipTokens: new Map(),
+    ipRequests: new Map(),
+    lastByIp: new Map(),
+    inFlightByIp: new Map(),
+    ttlIndexEnsured: false
+  };
 }
 
-function checkAiTokenGuard(req, res, next) {
+function hashIpKey(ip) {
+  const secret = process.env.JWT_SECRET || 'hv-travel-ip-salt';
+  return crypto.createHmac('sha256', secret).update(String(ip || 'unknown')).digest('hex').slice(0, 16);
+}
+
+function resetLocalAiQuotaIfNewDay(today) {
+  if (global._hvAiQuota.day !== today) {
+    global._hvAiQuota.day = today;
+    global._hvAiQuota.tokensUsed = 0;
+    global._hvAiQuota.ipTokens.clear();
+    global._hvAiQuota.ipRequests.clear();
+    global._hvAiQuota.lastByIp.clear();
+  }
+}
+
+async function ensureAiQuotaTtlIndex(db) {
+  if (global._hvAiQuota.ttlIndexEnsured) return;
+  global._hvAiQuota.ttlIndexEnsured = true;
+  try {
+    await db.collection('AiQuotaUsage').createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+  } catch {
+    // Non-blocking
+  }
+}
+
+async function checkAiTokenGuard(req, res, next) {
   const ip = req.ip || 'unknown';
+  const ipHash = hashIpKey(ip);
   const msg = String(req.body?.message || '').trim();
+
   if (msg.length > 500) {
     return res.status(400).json({ error: 'Câu hỏi quá dài (tối đa 500 ký tự). Vui lòng rút gọn nội dung.' });
   }
 
-  const today = new Date().toISOString().slice(0, 10);
-  if (global._hvAiQuota.day !== today) {
-    global._hvAiQuota.day = today;
-    global._hvAiQuota.tokensUsed = 0;
-    global._hvAiQuota.lastByIp.clear();
+  // Anti-history-bomb: block forged/oversized conversation histories designed to multiply input tokens
+  if (Array.isArray(req.body?.history)) {
+    const rawHistory = req.body.history;
+    const totalHistChars = rawHistory.reduce((acc, m) => acc + String(m?.content || '').length, 0);
+    if (rawHistory.length > 16 || totalHistChars > 4000) {
+      return res.status(400).json({ error: 'Lịch sử hội thoại vượt quá giới hạn cho phép. Vui lòng làm mới cuộc trò chuyện.' });
+    }
   }
 
-  const prev = global._hvAiQuota.lastByIp.get(ip);
+  const today = new Date().toISOString().slice(0, 10);
+  resetLocalAiQuotaIfNewDay(today);
+
+  // 1. Concurrency lock per IP (prevents opening 10 tabs/conversations and firing parallel token-burn requests)
   const now = Date.now();
+  const inFlightAt = global._hvAiQuota.inFlightByIp.get(ipHash);
+  if (inFlightAt && now - inFlightAt < 25000) {
+    return res.status(429).json({ error: 'Bạn đang có một câu hỏi đang được xử lý. Vui lòng chờ phản hồi xong trước khi gửi tiếp.' });
+  }
+
+  // 2. Duplicate message spam guard per IP (even if user clicks Reset or opens a new tab)
+  const prev = global._hvAiQuota.lastByIp.get(ipHash);
   if (prev && prev.msg === msg.toLowerCase() && now - prev.at < 20000) {
     return res.status(429).json({ error: 'Vui lòng chờ giây lát trước khi gửi lại cùng một câu hỏi.' });
   }
-  global._hvAiQuota.lastByIp.set(ip, { msg: msg.toLowerCase(), at: now });
-  if (global._hvAiQuota.lastByIp.size > 500) {
-    global._hvAiQuota.lastByIp.clear();
+
+  // 3. Persistent MongoDB Per-IP Daily Request & Token Quota (survives tab resets, incognito & Serverless cold starts)
+  const ipDailyReqCap = parseInt(process.env.AI_IP_DAILY_REQ_CAP, 10) || 45;
+  const ipDailyTokenCap = parseInt(process.env.AI_IP_DAILY_TOKEN_CAP, 10) || 18000;
+  const globalDailyTokenCap = parseInt(process.env.AI_DAILY_TOKEN_CAP, 10) || 120000;
+
+  let ipRequestsToday = (global._hvAiQuota.ipRequests.get(ipHash) || 0) + 1;
+  let ipTokensToday = global._hvAiQuota.ipTokens.get(ipHash) || 0;
+  let globalTokensToday = global._hvAiQuota.tokensUsed;
+
+  try {
+    const db = await getDb();
+    ensureAiQuotaTtlIndex(db);
+    const expiresAt = new Date(now + 48 * 60 * 60 * 1000);
+    const [ipDoc, globalDoc] = await Promise.all([
+      db.collection('AiQuotaUsage').findOneAndUpdate(
+        { _id: `ip:${today}:${ipHash}` },
+        {
+          $inc: { requests: 1 },
+          $setOnInsert: { kind: 'ip', day: today, tokens: 0, expiresAt },
+          $set: { updatedAt: new Date() }
+        },
+        { upsert: true, returnDocument: 'after' }
+      ),
+      db.collection('AiQuotaUsage').findOne({ _id: `global:${today}` })
+    ]);
+    if (ipDoc) {
+      ipRequestsToday = Math.max(ipRequestsToday, Number(ipDoc.requests) || 0);
+      ipTokensToday = Math.max(ipTokensToday, Number(ipDoc.tokens) || 0);
+    }
+    if (globalDoc) {
+      globalTokensToday = Math.max(globalTokensToday, Number(globalDoc.tokens) || 0);
+    }
+  } catch {
+    // Fall back to in-memory counters if MongoDB temporarily unavailable
   }
 
-  const dailyCap = parseInt(process.env.AI_DAILY_TOKEN_CAP, 10) || 120000;
-  req.aiBudgetExceeded = global._hvAiQuota.tokensUsed >= dailyCap;
+  global._hvAiQuota.ipRequests.set(ipHash, ipRequestsToday);
+  if (global._hvAiQuota.ipRequests.size > 500) global._hvAiQuota.ipRequests.clear();
+
+  if (ipRequestsToday > ipDailyReqCap || ipTokensToday >= ipDailyTokenCap) {
+    writeAuditLog({
+      action: 'AI_IP_QUOTA_EXCEEDED',
+      category: 'Security',
+      severity: 'Warning',
+      actor: req.customerUser?.email || 'guest',
+      ip,
+      details: `Blocked IP token abuse (reqs=${ipRequestsToday}/${ipDailyReqCap}, tokens=${ipTokensToday}/${ipDailyTokenCap})`,
+      success: false
+    });
+    return res.status(429).json({
+      error: 'Bạn đã dùng hết hạn mức hỏi trợ lý trong ngày hôm nay. Bạn vẫn có thể đặt tour trực tiếp trên trang tour hoặc gọi Hotline 1900 1808.'
+    });
+  }
+
+  global._hvAiQuota.lastByIp.set(ipHash, { msg: msg.toLowerCase(), at: now });
+  if (global._hvAiQuota.lastByIp.size > 500) global._hvAiQuota.lastByIp.clear();
+
+  // Acquire per-IP concurrency lock and always release when response finishes/closes
+  global._hvAiQuota.inFlightByIp.set(ipHash, now);
+  const releaseLock = () => {
+    if (global._hvAiQuota.inFlightByIp.get(ipHash) === now) {
+      global._hvAiQuota.inFlightByIp.delete(ipHash);
+    }
+  };
+  res.once('finish', releaseLock);
+  res.once('close', releaseLock);
+
+  req.aiBudgetExceeded = globalTokensToday >= globalDailyTokenCap;
   return next();
 }
 
-function recordAiTokens(tokens = 600) {
+async function recordAiTokens(tokens = 600, ip = '') {
+  const safeTokens = Math.max(0, Math.round(Number(tokens) || 0));
+  if (!safeTokens) return;
   const today = new Date().toISOString().slice(0, 10);
-  if (global._hvAiQuota.day !== today) {
-    global._hvAiQuota.day = today;
-    global._hvAiQuota.tokensUsed = 0;
+  resetLocalAiQuotaIfNewDay(today);
+
+  global._hvAiQuota.tokensUsed += safeTokens;
+  const ipHash = ip ? hashIpKey(ip) : '';
+  if (ipHash) {
+    global._hvAiQuota.ipTokens.set(ipHash, (global._hvAiQuota.ipTokens.get(ipHash) || 0) + safeTokens);
+    if (global._hvAiQuota.ipTokens.size > 500) global._hvAiQuota.ipTokens.clear();
   }
-  global._hvAiQuota.tokensUsed += Math.max(0, Number(tokens) || 0);
+
+  try {
+    const db = await getDb();
+    const expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000);
+    const ops = [
+      db.collection('AiQuotaUsage').updateOne(
+        { _id: `global:${today}` },
+        {
+          $inc: { tokens: safeTokens, requests: 1 },
+          $setOnInsert: { kind: 'global', day: today, expiresAt },
+          $set: { updatedAt: new Date() }
+        },
+        { upsert: true }
+      )
+    ];
+    if (ipHash) {
+      ops.push(
+        db.collection('AiQuotaUsage').updateOne(
+          { _id: `ip:${today}:${ipHash}` },
+          {
+            $inc: { tokens: safeTokens },
+            $setOnInsert: { kind: 'ip', day: today, requests: 0, expiresAt },
+            $set: { updatedAt: new Date() }
+          },
+          { upsert: true }
+        )
+      );
+    }
+    await Promise.all(ops);
+  } catch {
+    // Non-blocking quota persistence
+  }
 }
 
 // Anti-AI-Scraper & Automated Bot Guard
@@ -353,6 +499,7 @@ module.exports = {
   aiRateLimiter,
   checkAiTokenGuard,
   recordAiTokens,
+  hashIpKey,
   isSafeLocalUrl,
   writeAuditLog
 };

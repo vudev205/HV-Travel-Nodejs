@@ -580,3 +580,70 @@ test('AI Assistant knows live departure pools and drives interactive group-join 
   assert.equal(decideRes.bookingDraft.joinMode, 'JoinGuaranteed');
   assert.equal(decideRes.bookingDraft.paymentPlan, 'Deposit30');
 });
+
+test('Anti-multi-conversation IP token burn: history-bomb 400, concurrency lock 429, and persistent per-IP daily quota 429', async () => {
+  const { getDb } = require('../src/config/db');
+  const { checkAiTokenGuard, recordAiTokens, hashIpKey } = require('../src/middlewares/security');
+  const db = await getDb();
+  const today = new Date().toISOString().slice(0, 10);
+  const attackerIp = '203.0.113.77';
+  const attackerHash = hashIpKey(attackerIp);
+  const attackerDocId = `ip:${today}:${attackerHash}`;
+
+  // Helper mock Express req/res for testing middleware directly without exhausting 127.0.0.1 burst limit
+  function invokeGuard(body, ip = attackerIp) {
+    return new Promise((resolve) => {
+      let statusCode = 200;
+      let payload = null;
+      const listeners = {};
+      const req = { ip, body, customerUser: null };
+      const res = {
+        status(code) { statusCode = code; return this; },
+        json(obj) { payload = obj; resolve({ statusCode, payload, nextCalled: false, finish: () => {} }); return this; },
+        once(ev, fn) { listeners[ev] = fn; }
+      };
+      checkAiTokenGuard(req, res, () => {
+        resolve({
+          statusCode: 200,
+          payload: null,
+          nextCalled: true,
+          req,
+          finish: () => { if (listeners.finish) listeners.finish(); }
+        });
+      });
+    });
+  }
+
+  try {
+    // 1. Oversized forged history[] bomb must be rejected with 400
+    const bombHistory = Array.from({ length: 18 }, (_, i) => ({ role: 'user', content: `spam turn ${i} ` + 'x'.repeat(250) }));
+    const bombRes = await invokeGuard({ message: 'Gợi ý tour', history: bombHistory });
+    assert.equal(bombRes.statusCode, 400);
+
+    // 2. Parallel multi-tab / multi-conversation attack from the same IP -> 2nd concurrent call blocked with 429
+    const firstInFlight = await invokeGuard({ message: `Tab 1 hỏi tour ${Date.now()}`, history: [] });
+    assert.equal(firstInFlight.nextCalled, true);
+
+    const parallelSecondTab = await invokeGuard({ message: `Tab 2 mở hội thoại mới ${Date.now()}`, history: [] });
+    assert.equal(parallelSecondTab.statusCode, 429, 'Parallel conversation from same IP must be blocked by concurrency lock');
+    firstInFlight.finish();
+
+    // 3. Exhaust this single IP's persistent MongoDB daily token quota -> fresh reset conversation must be blocked with 429
+    await recordAiTokens(20000, attackerIp);
+    const freshAfterBurn = await invokeGuard({ message: `Hội thoại mới sau khi bấm Reset ${Date.now()}`, history: [] });
+    assert.equal(freshAfterBurn.statusCode, 429, 'IP exceeding daily token quota must be blocked even on fresh reset conversation');
+
+    // 4. Another normal customer IP must still pass cleanly!
+    const cleanIp = '198.51.100.42';
+    const cleanHash = hashIpKey(cleanIp);
+    const cleanRes = await invokeGuard({ message: `Khách thật hỏi tour ${Date.now()}`, history: [] }, cleanIp);
+    assert.equal(cleanRes.nextCalled, true, 'Normal customer IP must not be affected by attacker IP quota');
+    cleanRes.finish();
+    await db.collection('AiQuotaUsage').deleteOne({ _id: `ip:${today}:${cleanHash}` });
+  } finally {
+    await Promise.all([
+      db.collection('AiQuotaUsage').deleteOne({ _id: attackerDocId }),
+      db.collection('AiQuotaUsage').updateOne({ _id: `global:${today}` }, { $inc: { tokens: -20000, requests: -1 } })
+    ]);
+  }
+});

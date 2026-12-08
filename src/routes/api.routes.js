@@ -56,7 +56,8 @@ router.post('/ai/chat', aiBurstLimiter, aiRateLimiter, checkAiTokenGuard, async 
       currentPath: req.body?.currentPath,
       lang: req.lang || 'vi',
       budgetExceeded: Boolean(req.aiBudgetExceeded),
-      customerUser: req.customerUser || null
+      customerUser: req.customerUser || null,
+      clientIp: req.ip || ''
     });
     return res.json(result);
   } catch (err) {

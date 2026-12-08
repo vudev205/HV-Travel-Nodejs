@@ -483,7 +483,7 @@ async function buildFallbackReply(cleanMsg, history, catalog, currentTourCtx, cu
   };
 }
 
-async function askGroqAssistant({ message, history = [], currentPath = '', lang = 'vi', budgetExceeded = false, customerUser = null }) {
+async function askGroqAssistant({ message, history = [], currentPath = '', lang = 'vi', budgetExceeded = false, customerUser = null, clientIp = '' }) {
   const cleanMsg = String(message || '').trim().slice(0, 500);
   if (!cleanMsg) {
     throw new Error('Vui lòng nhập nội dung câu hỏi.');
@@ -520,12 +520,22 @@ async function askGroqAssistant({ message, history = [], currentPath = '', lang 
     };
   }
 
-  const safeHistory = Array.isArray(history)
-    ? history
+  // Strictly cap history turns and combined char length (prevents multi-conversation history-stuffing token burn)
+  const safeHistory = [];
+  if (Array.isArray(history)) {
+    let charBudget = 800;
+    const recent = history
       .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
-      .slice(-6)
-      .map((m) => ({ role: m.role, content: m.content.trim().slice(0, 450) }))
-    : [];
+      .slice(-4);
+    for (const m of recent) {
+      if (charBudget <= 0) break;
+      const snippet = m.content.trim().slice(0, Math.min(220, charBudget));
+      if (snippet) {
+        safeHistory.push({ role: m.role, content: snippet });
+        charBudget -= snippet.length;
+      }
+    }
+  }
 
   const messages = [
     { role: 'system', content: buildSystemPrompt(catalog, currentTourCtx.text, lang, cleanMsg) },
@@ -564,7 +574,7 @@ async function askGroqAssistant({ message, history = [], currentPath = '', lang 
 
       const data = await response.json();
       const totalTokens = Number(data?.usage?.total_tokens) || 650;
-      recordAiTokens(totalTokens);
+      recordAiTokens(totalTokens, clientIp).catch(() => {});
 
       const rawReply = data?.choices?.[0]?.message?.content?.trim();
       if (rawReply) {
