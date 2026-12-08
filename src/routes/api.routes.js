@@ -7,6 +7,7 @@ const { apiRateLimiter, aiRateLimiter } = require('../middlewares/security');
 const { toNumber, getTourStartingPrice, getTourCover, getTourDurationText } = require('../services/dataHelpers');
 const cache = require('../services/cache');
 const { askGroqAssistant } = require('../services/groqAi');
+const { recommendTours, getOrTrainModel } = require('../services/svdRecommender');
 
 const router = express.Router();
 router.use(apiRateLimiter);
@@ -43,6 +44,42 @@ router.post('/ai/chat', aiRateLimiter, async (req, res) => {
   } catch (err) {
     console.error('[HV-Travel /api/ai/chat Error]', err);
     return res.status(500).json({ error: 'Trợ lý AI tạm thời gặp sự cố. Vui lòng thử lại sau.' });
+  }
+});
+
+router.get('/ml/status', async (req, res, next) => {
+  try {
+    const model = await getOrTrainModel();
+    cache.setPublicApiCache(res, 15, 60, 180);
+    res.json({
+      version: model.version,
+      algorithm: model.algorithm,
+      trainedAt: model.trainedAt,
+      trainDurationMs: model.trainDurationMs,
+      hyperparameters: model.hyperparameters,
+      datasetStats: model.datasetStats,
+      metrics: model.metrics
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/ml/recommend', async (req, res, next) => {
+  try {
+    const viewedTourIds = Array.isArray(req.body?.viewedTourIds) ? req.body.viewedTourIds.slice(0, 12) : [];
+    const excludeTourId = req.body?.excludeTourId ? String(req.body.excludeTourId) : null;
+    const limit = Math.min(8, Math.max(1, parseInt(req.body?.limit, 10) || 4));
+    const result = await recommendTours({
+      customerId: req.customerUser ? req.customerUser.sub : null,
+      customerEmail: req.customerUser ? req.customerUser.email : null,
+      viewedTourIds,
+      excludeTourId,
+      limit
+    });
+    res.json(result);
+  } catch (err) {
+    next(err);
   }
 });
 

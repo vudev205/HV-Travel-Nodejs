@@ -133,6 +133,13 @@
   </div>
 </section>
 
+<!-- 3B. PERSONALIZED BIASED SVD ML RECOMMENDATIONS -->
+<%- include('../partials/ml-recommended-tours', {
+  sectionTitle: t('Gợi ý dành riêng cho bạn', 'Recommended For You'),
+  excludeTourId: '',
+  recordTourId: ''
+}) %>
+
 <!-- 4. TRAVEL GUIDE HIGHLIGHTS -->
 <% if (articles && articles.length) { %>
 <section class="border-t border-line bg-canvas py-11">

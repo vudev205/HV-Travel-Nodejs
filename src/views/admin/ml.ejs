@@ -1,0 +1,181 @@
+<%- include('../partials/admin-header') %>
+
+<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+  <div>
+    <h1 class="text-[19px] font-bold tracking-tight text-ink">Huấn luyện Mô hình Gợi ý Tour (Biased SVD ML)</h1>
+    <p class="mt-0.5 text-[12px] text-ink-muted">
+      Thuật toán <strong><%= model.algorithm %></strong> • Phiên bản <span class="font-mono font-semibold text-ink"><%= model.version %></span> • Cập nhật lúc <span class="tabular-nums"><%= h.formatDate(model.trainedAt, true) %></span> (<%= model.trainDurationMs %> ms).
+    </p>
+  </div>
+</div>
+
+<% if (retrained) { %>
+  <div class="mb-4 rounded border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-[12.5px] font-medium text-emerald-800">
+    Đã huấn luyện lại mô hình thành công trong <strong class="tabular-nums"><%= model.trainDurationMs %> ms</strong> và lưu bộ trọng số mới vào MongoDB (<code>MlModels</code>).
+  </div>
+<% } %>
+
+<!-- 4-Column ML Evaluation Metrics Strip -->
+<section class="grid grid-cols-1 divide-y divide-hairline rounded border border-hairline bg-white sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4 lg:divide-x">
+  <div class="p-4">
+    <p class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">Validation RMSE (Tập 20%)</p>
+    <p class="mt-1 text-[22px] font-bold text-[#0052CC] tabular-nums"><%= model.metrics.valRmse.toFixed(4) %></p>
+    <p class="mt-0.5 text-[11px] text-emerald-700 tabular-nums">
+      Baseline: <%= model.metrics.baselineValRmse.toFixed(4) %> (<%= model.metrics.rmseImprovementPct >= 0 ? '-' : '+' %><%= Math.abs(model.metrics.rmseImprovementPct) %>% sai số)
+    </p>
+  </div>
+  <div class="p-4">
+    <p class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">Train RMSE (Tập 80%)</p>
+    <p class="mt-1 text-[22px] font-bold text-ink tabular-nums"><%= model.metrics.trainRmse.toFixed(4) %></p>
+    <p class="mt-0.5 text-[11px] text-ink-muted tabular-nums">Val MAE: <%= model.metrics.valMae.toFixed(4) %> điểm</p>
+  </div>
+  <div class="p-4">
+    <p class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">HitRate@4 (Top-4 Gợi ý)</p>
+    <p class="mt-1 text-[22px] font-bold text-emerald-700 tabular-nums"><%= model.metrics.hitRateAt4Pct %>%</p>
+    <p class="mt-0.5 text-[11px] text-ink-muted">Tỷ lệ đoán trúng tour khách thích trong Top 4</p>
+  </div>
+  <div class="p-4">
+    <p class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">Dữ liệu huấn luyện thực tế</p>
+    <p class="mt-1 text-[22px] font-bold text-ink tabular-nums"><%= model.datasetStats.uniquePairs %> mẫu</p>
+    <p class="mt-0.5 text-[11px] text-ink-muted tabular-nums"><%= model.datasetStats.uniqueUsers %> khách × <%= model.datasetStats.tours %> tour (<%= model.datasetStats.trainSamples %>/<%= model.datasetStats.valSamples %>)</p>
+  </div>
+</section>
+
+<!-- Learning Curve + Retrain Form -->
+<section class="mt-5 grid grid-cols-1 gap-5 xl:grid-cols-12">
+  <div class="rounded border border-hairline bg-white p-4 xl:col-span-8">
+    <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <h2 class="text-[14px] font-semibold text-ink">Đường cong hội tụ sai số (Train vs Validation RMSE theo Epoch)</h2>
+        <p class="text-[11.5px] text-ink-muted">Chứng minh mô hình tối ưu tham số P, Q, bias thực tế qua Stochastic Gradient Descent (L2 Regularization).</p>
+      </div>
+      <span class="rounded border border-hairline bg-surface-rail px-2 py-0.5 font-mono text-[11px] text-ink-secondary">
+        k=<%= model.hyperparameters.factors %> · epochs=<%= model.hyperparameters.epochs %> · λ=<%= model.hyperparameters.reg %>
+      </span>
+    </div>
+    <div class="relative h-[265px] w-full">
+      <canvas id="mlLossChart"></canvas>
+    </div>
+  </div>
+
+  <aside class="rounded border border-hairline bg-white p-4 xl:col-span-4">
+    <h2 class="border-b border-hairline pb-2.5 text-[14px] font-semibold text-ink">Cấu hình &amp; Huấn luyện lại Model</h2>
+    <form method="post" action="/admin/ml/train" class="mt-3.5 space-y-3">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block text-[11.5px] font-semibold text-ink">Số nhân tố ẩn (k)</label>
+          <input type="number" name="factors" min="2" max="24" value="<%= model.hyperparameters.factors %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-2.5 py-1.5 text-[12.5px] tabular-nums" />
+        </div>
+        <div>
+          <label class="block text-[11.5px] font-semibold text-ink">Số vòng (Epochs)</label>
+          <input type="number" name="epochs" min="10" max="150" value="<%= model.hyperparameters.epochs %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-2.5 py-1.5 text-[12.5px] tabular-nums" />
+        </div>
+      </div>
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block text-[11.5px] font-semibold text-ink">Learning Rate (η)</label>
+          <input type="number" step="0.001" min="0.001" max="0.1" name="lr" value="<%= model.hyperparameters.learningRate %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-2.5 py-1.5 text-[12.5px] tabular-nums" />
+        </div>
+        <div>
+          <label class="block text-[11.5px] font-semibold text-ink">L2 Regularization (λ)</label>
+          <input type="number" step="0.01" min="0.005" max="0.5" name="reg" value="<%= model.hyperparameters.reg %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-2.5 py-1.5 text-[12.5px] tabular-nums" />
+        </div>
+      </div>
+      <div class="rounded border border-hairline bg-surface-rail p-2.5 text-[11.5px] text-ink-secondary space-y-1">
+        <p><strong class="text-ink">Đầu vào Train:</strong> <span class="tabular-nums"><%= model.datasetStats.bookingsMatched %></span> đơn hàng + <span class="tabular-nums"><%= model.datasetStats.reviewsMatched %></span> đánh giá -> <strong class="tabular-nums"><%= model.datasetStats.uniquePairs %></strong> cặp (User, Tour, Score).</p>
+        <p><strong class="text-ink">Tham số đã học:</strong> μ = <span class="font-mono"><%= model.mu.toFixed(3) %></span>, P(<%= model.userIds.length %>×<%= model.hyperparameters.factors %>), Q(<%= model.tourIds.length %>×<%= model.hyperparameters.factors %>).</p>
+      </div>
+      <button type="submit" class="w-full rounded bg-[#0052CC] px-4 py-2 text-[12.5px] font-semibold text-white hover:bg-[#0747A6]">
+        Huấn luyện lại Model ngay (Retrain SVD)
+      </button>
+    </form>
+  </aside>
+</section>
+
+<!-- Learned Latent Similarities Table -->
+<section class="mt-5 rounded border border-hairline bg-white">
+  <div class="border-b border-hairline px-4 py-3">
+    <h2 class="text-[14px] font-semibold text-ink">Không gian đặc trưng ẩn Q đã học (Cosine Similarity giữa các Tour)</h2>
+    <p class="text-[11.5px] text-ink-muted">Các tour gần nhau nhất trong không gian vector đã huấn luyện từ hành vi đặt &amp; đánh giá thật (không dùng luật cứng theo vùng miền).</p>
+  </div>
+  <div class="overflow-x-auto">
+    <table class="w-full border-collapse text-left text-[12.5px]">
+      <thead>
+        <tr class="border-b border-hairline bg-surface-rail text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+          <th class="py-2.5 px-4">Tour gốc</th>
+          <th class="py-2.5 px-4">Top 3 tour cùng "gu ẩn" do mô hình SVD học được</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-hairline">
+        <% latentNeighbors.forEach((row) => { %>
+          <tr class="hover:bg-surface-rail">
+            <td class="py-2.5 px-4 align-top">
+              <p class="font-semibold text-ink"><%= row.tour.name %></p>
+              <p class="text-[11px] text-ink-muted"><%= row.tour.destination?.city || 'Việt Nam' %> · <%= row.tour.destination?.region || '' %></p>
+            </td>
+            <td class="py-2.5 px-4">
+              <div class="flex flex-wrap gap-1.5">
+                <% row.neighbors.forEach((n) => { %>
+                  <span class="inline-flex items-center gap-1.5 rounded border border-hairline bg-surface-rail px-2 py-1 text-[11.5px] text-ink">
+                    <span><%= n.name %></span>
+                    <span class="rounded bg-white px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-[#0052CC] tabular-nums"><%= n.similarity.toFixed(2) %></span>
+                  </span>
+                <% }) %>
+              </div>
+            </td>
+          </tr>
+        <% }) %>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script>
+  (function () {
+    const history = <%- JSON.stringify(model.history || []) %>;
+    const ctx = document.getElementById('mlLossChart');
+    if (!ctx || typeof Chart === 'undefined' || !history.length) return;
+    new Chart(ctx, {
+      type: 'line',
+      data: {
+        labels: history.map((h) => 'Ep ' + h.epoch),
+        datasets: [
+          {
+            label: 'Train RMSE (80%)',
+            data: history.map((h) => h.trainRmse),
+            borderColor: '#0052CC',
+            backgroundColor: 'rgba(0, 82, 204, 0.08)',
+            borderWidth: 2,
+            tension: 0.25,
+            pointRadius: 3
+          },
+          {
+            label: 'Validation RMSE (20%)',
+            data: history.map((h) => h.valRmse),
+            borderColor: '#FF5E1F',
+            backgroundColor: 'rgba(255, 94, 31, 0.08)',
+            borderWidth: 2,
+            borderDash: [4, 3],
+            tension: 0.25,
+            pointRadius: 3
+          }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { position: 'top', labels: { boxWidth: 12, font: { size: 11.5 } } }
+        },
+        scales: {
+          x: { grid: { display: false }, ticks: { color: '#697386', font: { size: 11 } } },
+          y: { grid: { color: '#EEF1F6' }, ticks: { color: '#697386', font: { size: 11 } } }
+        }
+      }
+    });
+  })();
+</script>
+
+<%- include('../partials/admin-footer') %>

@@ -1,0 +1,175 @@
+<!-- Personalized Biased SVD ML Recommendations Section -->
+<section class="border-t border-line bg-canvas py-10" id="hv-ml-recommend-section" data-exclude-tour="<%= typeof excludeTourId !== 'undefined' && excludeTourId ? excludeTourId : '' %>" data-record-tour="<%= typeof recordTourId !== 'undefined' && recordTourId ? recordTourId : '' %>">
+  <div class="mx-auto max-w-[1200px] px-4 sm:px-6">
+    <div class="mb-5 flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <div class="flex flex-wrap items-center gap-2">
+          <h2 class="text-[20px] font-bold tracking-[-0.015em] text-ink-primary">
+            <%= typeof sectionTitle !== 'undefined' && sectionTitle ? sectionTitle : t('Gợi ý dành riêng cho bạn', 'Recommended For You') %>
+          </h2>
+          <span class="rounded border border-brand/25 bg-brand-tint px-2 py-0.5 text-[11px] font-semibold text-brand">Biased SVD ML</span>
+        </div>
+        <p id="hv-ml-strategy" class="mt-0.5 text-[13px] text-ink-muted">
+          <%= t('Đang phân tích sở thích từ mô hình Matrix Factorization...', 'Computing personalized rankings from Matrix Factorization...') %>
+        </p>
+      </div>
+      <a href="/tours" class="text-[13px] font-semibold text-brand hover:underline"><%= t('Xem tất cả tour', 'Browse all tours') %></a>
+    </div>
+
+    <!-- Shimmer Skeleton Cards while inferring -->
+    <div id="hv-ml-grid" class="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+      <% for (let i = 0; i < 4; i++) { %>
+        <div class="overflow-hidden rounded-xl border border-line bg-white">
+          <div class="hv-skeleton aspect-[4/3] w-full"></div>
+          <div class="p-4 space-y-2.5">
+            <div class="hv-skeleton h-3 w-2/5 rounded"></div>
+            <div class="hv-skeleton h-4 w-11/12 rounded"></div>
+            <div class="hv-skeleton h-4 w-3/4 rounded"></div>
+            <div class="flex items-center justify-between border-t border-line/70 pt-3">
+              <div class="hv-skeleton h-5 w-24 rounded"></div>
+              <div class="hv-skeleton h-7 w-20 rounded-md"></div>
+            </div>
+          </div>
+        </div>
+      <% } %>
+    </div>
+  </div>
+</section>
+
+<script>
+  (function () {
+    const STORAGE_KEY = 'hv_viewed_tours_v1';
+    const sec = document.getElementById('hv-ml-recommend-section');
+    const grid = document.getElementById('hv-ml-grid');
+    const strategyEl = document.getElementById('hv-ml-strategy');
+    if (!sec || !grid) return;
+
+    function readViewed() {
+      try {
+        const arr = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+        return Array.isArray(arr) ? arr.filter((x) => typeof x === 'string') : [];
+      } catch {
+        return [];
+      }
+    }
+
+    const recordTourId = sec.getAttribute('data-record-tour') || '';
+    const excludeTourId = sec.getAttribute('data-exclude-tour') || '';
+    let viewed = readViewed();
+    if (recordTourId) {
+      viewed = [recordTourId, ...viewed.filter((id) => id !== recordTourId)].slice(0, 8);
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(viewed)); } catch {}
+    }
+
+    const fmtVnd = (n) => new Intl.NumberFormat('vi-VN').format(Math.round(Number(n) || 0)) + ' ₫';
+    const csrf = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+
+    function buildCard(item) {
+      const article = document.createElement('article');
+      article.className = 'group flex h-full flex-col overflow-hidden rounded-xl border border-line bg-white shadow-card transition-all hover:border-slate-300 hover:shadow-card-hover';
+
+      const detailUrl = '/tours/' + encodeURIComponent(item.slug || item.id);
+      const bookingUrl = '/booking/create/' + encodeURIComponent(item.id);
+
+      const media = document.createElement('div');
+      media.className = 'hv-skeleton relative aspect-[4/3] overflow-hidden';
+      const imgLink = document.createElement('a');
+      imgLink.href = detailUrl;
+      imgLink.className = 'block h-full w-full';
+      const img = document.createElement('img');
+      img.src = item.image;
+      img.alt = item.name;
+      img.loading = 'lazy';
+      img.className = 'h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]';
+      imgLink.appendChild(img);
+      media.appendChild(imgLink);
+
+      const badge = document.createElement('span');
+      badge.className = 'pointer-events-none absolute left-2.5 top-2.5 rounded bg-[#0A2540]/90 px-2 py-0.5 text-[11px] font-semibold text-white tabular-nums';
+      badge.textContent = '<%= t("Phù hợp", "Match") %> ' + Number(item.predictedRating || 4.6).toFixed(1) + '/5';
+      media.appendChild(badge);
+      article.appendChild(media);
+
+      const body = document.createElement('div');
+      body.className = 'flex flex-1 flex-col p-4';
+
+      const meta = document.createElement('p');
+      meta.className = 'truncate text-[12px] text-ink-muted';
+      meta.textContent = (item.city || 'Việt Nam') + ' · ' + (item.duration || '3N2Đ');
+      body.appendChild(meta);
+
+      const titleLink = document.createElement('a');
+      titleLink.href = detailUrl;
+      titleLink.className = 'mt-1 block';
+      const h3 = document.createElement('h3');
+      h3.className = 'line-clamp-2 min-h-[40px] text-[14.5px] font-semibold leading-[1.4] text-ink-primary transition-colors group-hover:text-brand';
+      h3.textContent = item.name;
+      titleLink.appendChild(h3);
+      body.appendChild(titleLink);
+
+      const ratingRow = document.createElement('div');
+      ratingRow.className = 'mt-2 flex items-center gap-1.5 text-[12px]';
+      const rBadge = document.createElement('span');
+      rBadge.className = 'rounded bg-brand px-1.5 py-0.5 font-bold text-white tabular-nums';
+      rBadge.textContent = Number(item.rating || 4.8).toFixed(1);
+      const rText = document.createElement('span');
+      rText.className = 'text-ink-muted tabular-nums';
+      rText.textContent = (item.reviewCount > 0 ? '(' + item.reviewCount + ' <%= t("đánh giá", "reviews") %>)' : '<%= t("Được đề xuất", "Recommended") %>');
+      ratingRow.appendChild(rBadge);
+      ratingRow.appendChild(rText);
+      body.appendChild(ratingRow);
+
+      const foot = document.createElement('div');
+      foot.className = 'mt-auto flex items-end justify-between gap-2 border-t border-line/70 pt-3';
+      const priceBox = document.createElement('div');
+      priceBox.className = 'min-w-0 flex-1';
+      const pLabel = document.createElement('span');
+      pLabel.className = 'block text-[11px] text-ink-muted';
+      pLabel.textContent = '<%= t("Giá từ / khách", "From / guest") %>';
+      const pVal = document.createElement('p');
+      pVal.className = 'mt-0.5 truncate text-[16px] font-bold leading-tight text-cta tabular-nums';
+      pVal.textContent = fmtVnd(item.price);
+      priceBox.appendChild(pLabel);
+      priceBox.appendChild(pVal);
+
+      const cta = document.createElement('a');
+      cta.href = bookingUrl;
+      cta.className = 'shrink-0 whitespace-nowrap rounded-lg border border-brand/25 bg-brand-tint px-2.5 py-1.5 text-[12px] font-semibold text-brand transition-colors hover:bg-brand hover:text-white';
+      cta.textContent = '<%= t("Chọn lịch", "Book now") %>';
+
+      foot.appendChild(priceBox);
+      foot.appendChild(cta);
+      body.appendChild(foot);
+      article.appendChild(body);
+      return article;
+    }
+
+    fetch('/api/ml/recommend', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-csrf-token': csrf
+      },
+      body: JSON.stringify({
+        viewedTourIds: viewed,
+        excludeTourId: excludeTourId || null,
+        limit: 4
+      })
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!data || !Array.isArray(data.items) || data.items.length === 0) {
+          sec.classList.add('hidden');
+          return;
+        }
+        if (strategyEl) {
+          strategyEl.textContent = data.strategyLabel + (data.metrics?.valRmse ? ' · Val RMSE: ' + Number(data.metrics.valRmse).toFixed(3) : '');
+        }
+        grid.innerHTML = '';
+        data.items.forEach((item) => grid.appendChild(buildCard(item)));
+      })
+      .catch(() => {
+        sec.classList.add('hidden');
+      });
+  })();
+</script>

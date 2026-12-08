@@ -5,6 +5,7 @@ const { signAdminSession, clearAdminSession, requireAdmin } = require('../middle
 const { authRateLimiter, isSafeLocalUrl, writeAuditLog } = require('../middlewares/security');
 const { toNumber, slugify, FALLBACK_IMAGES } = require('../services/dataHelpers');
 const cache = require('../services/cache');
+const { getOrTrainModel, trainSvdModel, getLatentSimilarTours } = require('../services/svdRecommender');
 
 const router = express.Router();
 
@@ -527,6 +528,56 @@ router.get('/security', async (req, res, next) => {
       logs,
       stats: { usersCount, toursCount, bookingsCount, customersCount }
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/ml', async (req, res, next) => {
+  try {
+    const [model, tours] = await Promise.all([
+      getOrTrainModel(),
+      cache.getOrSet('admin:tours_all', 20000, async () => {
+        const db = await getDb();
+        return db.collection('Tours').find({ status: { $ne: 'Deleted' } }).sort({ updatedAt: -1 }).toArray();
+      })
+    ]);
+
+    const toursById = new Map(tours.map((t) => [String(t._id), t]));
+    const latentNeighbors = tours.slice(0, 8).map((t) => ({
+      tour: t,
+      neighbors: getLatentSimilarTours(model, String(t._id), toursById, 3)
+    }));
+
+    res.render('admin/ml', {
+      title: 'Mô hình Gợi ý (Biased SVD ML)',
+      adminSection: 'ml',
+      model,
+      latentNeighbors,
+      retrained: req.query.retrained === '1'
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/ml/train', async (req, res, next) => {
+  try {
+    const factors = parseInt(req.body.factors, 10) || 8;
+    const epochs = parseInt(req.body.epochs, 10) || 60;
+    const lr = parseFloat(req.body.lr) || 0.018;
+    const reg = parseFloat(req.body.reg) || 0.08;
+
+    const model = await trainSvdModel({ factors, epochs, lr, reg });
+    await writeAuditLog({
+      action: 'ML_SVD_RETRAINED',
+      category: 'ML',
+      actor: req.adminUser.email,
+      ip: req.ip,
+      details: `${model.version} | valRMSE=${model.metrics.valRmse} | hitRate@4=${model.metrics.hitRateAt4Pct}% (${model.trainDurationMs}ms)`
+    });
+
+    return res.redirect('/admin/ml?retrained=1');
   } catch (err) {
     next(err);
   }

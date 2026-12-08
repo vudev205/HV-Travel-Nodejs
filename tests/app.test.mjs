@@ -135,6 +135,7 @@ test('Authenticated Admin flow: login + all Admin SSR pages + /api/dashboard/rev
     '/admin/payments',
     '/admin/promotions',
     '/admin/reviews',
+    '/admin/ml',
     '/admin/security'
   ];
 
@@ -194,4 +195,36 @@ test('Public Cache-Control headers, hero tagline removal, and Groq AI chat endpo
   const aiJson = await aiRes.json();
   assert.ok(typeof aiJson.reply === 'string' && aiJson.reply.length > 20, 'Expected non-empty AI reply');
   assert.ok(['groq', 'fallback'].includes(aiJson.mode));
+});
+
+test('Biased SVD ML Recommender: /api/ml/status and POST /api/ml/recommend with Fold-in', async () => {
+  const statusRes = await fetch(`${baseUrl}/api/ml/status`);
+  assert.equal(statusRes.status, 200);
+  const statusJson = await statusRes.json();
+  assert.ok(statusJson.datasetStats.uniquePairs >= 100, `Expected >= 100 real training pairs, got ${statusJson.datasetStats.uniquePairs}`);
+  assert.ok(statusJson.metrics.valRmse > 0);
+
+  const toursRes = await fetch(`${baseUrl}/api/tours`);
+  const { items: tourList } = await toursRes.json();
+  const sampleTourId = tourList[0].id;
+
+  const homeRes = await fetch(`${baseUrl}/`);
+  const homeHtml = await homeRes.text();
+  const metaMatch = homeHtml.match(/name="csrf-token"\s+content="([^"]+)"/);
+  const cookieHeader = homeRes.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+
+  const recRes = await fetch(`${baseUrl}/api/ml/recommend`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-csrf-token': metaMatch[1],
+      cookie: cookieHeader
+    },
+    body: JSON.stringify({ viewedTourIds: [sampleTourId], excludeTourId: sampleTourId, limit: 4 })
+  });
+  assert.equal(recRes.status, 200);
+  const recJson = await recRes.json();
+  assert.equal(recJson.items.length, 4);
+  assert.equal(recJson.strategy, 'svd_session_foldin');
+  assert.ok(!recJson.items.some((t) => t.id === sampleTourId), 'Excluded tour must not appear in recommendations');
 });

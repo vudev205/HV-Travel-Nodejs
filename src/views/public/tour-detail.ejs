@@ -169,4 +169,10 @@
   </div>
 </section>
 
+<%- include('../partials/ml-recommended-tours', {
+  sectionTitle: t('Có thể bạn cũng thích (Gợi ý từ Biased SVD)', 'You May Also Like (Biased SVD ML)'),
+  excludeTourId: String(tour._id),
+  recordTourId: String(tour._id)
+}) %>
+
 <%- include('../partials/public-footer') %>

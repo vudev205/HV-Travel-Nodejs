@@ -67,6 +67,7 @@ flowchart LR
   3. Tự động ghi nhận giao dịch vào `Payments`, cập nhật trạng thái `Bookings` và xuất **Vé điện tử (E-Ticket)** cùng **Hóa đơn VAT 8%** chuẩn in PDF.
 - **Tra cứu đặt chỗ công khai (`/lookup`):** Xác thực bằng cặp **Mã đơn hàng + Email/Số điện thoại**, cấp cookie ký số HMAC tạm thời để xem vé và hóa đơn an toàn.
 - **Cổng thành viên (`/portal`):** Đăng ký/đăng nhập, quản lý hồ sơ, xem lịch sử đơn đặt chỗ, gửi yêu cầu hủy tour và viết đánh giá xác thực từ đơn hàng đã mua.
+- **Mô hình Học máy Gợi ý Tour (`Biased SVD Matrix Factorization`):** Huấn luyện thật ngay trong Node.js trên dữ liệu `Bookings` + `Reviews` thực tế của MongoDB Atlas (chia 80/20 Train/Validation, tối ưu SGD có điều chuẩn L2 & early-stopping checkpoint, lưu trọng số vào collection `MlModels`), hỗ trợ **Fold-in** cho khách vãng lai qua lịch sử click xem tour và trang theo dõi `/admin/ml` có biểu đồ RMSE theo Epoch + nút Retrain trực tiếp.
 - **Trợ lý AI Groq (`POST /api/ai/chat`):** Khung chat nổi chuẩn doanh nghiệp kết nối **Groq API (`openai/gpt-oss-120b`)**, nạp dữ liệu thật từ MongoDB (`Tours`, `Promotions` + ngữ cảnh tour đang xem) để tư vấn hành trình và hướng dẫn sử dụng website; hỗ trợ fallback thông minh khi chưa cấu hình API key.
 - **Đa ngôn ngữ VI / EN (`/lang/:code`):** Lưu lựa chọn qua cookie `hv_lang`.
 - **Tối ưu hiệu năng (Multi-Layer Cache & Shimmer Skeleton):** Cache RAM TTL có single-flight coalescing cho cả trang khách và toàn bộ tab `/admin/*` (tự động xóa cache khi cập nhật dữ liệu), kết hợp `Cache-Control` (`s-maxage` + `stale-while-revalidate`) cho Vercel Edge CDN và hiệu ứng Shimmer Skeleton khi tải ảnh, chuyển trang/tab, tải biểu đồ `Chart.js` và chờ AI phản hồi.
@@ -160,6 +161,8 @@ Hệ thống đọc/ghi trực tiếp trên database **`HV-Travel`** dùng chung
 | `GET` | `/api/tours?limit=20` | Công khai | Danh sách tour mở bán kèm giá và ảnh chuẩn hóa (có Vercel Edge Cache) |
 | `GET` | `/api/tours/:idOrSlug` | Công khai | Chi tiết đầy đủ một sản phẩm tour |
 | `POST` | `/api/ai/chat` | Công khai (CSRF + Rate Limit) | Trợ lý AI Groq tư vấn tour thật từ MongoDB & hướng dẫn sử dụng website |
+| `GET` | `/api/ml/status` | Công khai | Trạng thái phiên bản, siêu tham số và chỉ số RMSE/MAE/HitRate@4 của mô hình SVD |
+| `POST` | `/api/ml/recommend` | Công khai (CSRF) | Suy luận Top tour gợi ý cá nhân hóa (SVD User Vector + Session Fold-in) |
 | `GET` | `/api/dashboard/revenue?range=week\|month\|year` | Admin JWT | Dữ liệu doanh thu tổng hợp cho biểu đồ `Chart.js` |
 
 ### Tuyến đường giao diện chính
