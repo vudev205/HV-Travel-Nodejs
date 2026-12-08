@@ -3,9 +3,15 @@
 <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
   <div>
     <h1 class="text-[19px] font-bold tracking-tight text-ink">Chiến dịch & Mã khuyến mãi</h1>
-    <p class="mt-0.5 text-[12px] text-ink-muted">Danh sách <%= promos.length %> mã giảm giá đang đồng bộ với cổng đặt tour trực tuyến.</p>
+    <p class="mt-0.5 text-[12px] text-ink-muted">Tổng cộng <strong class="text-ink tabular-nums"><%= totalItems %></strong> mã giảm giá đồng bộ với cổng đặt tour trực tuyến.</p>
   </div>
 </div>
+
+<form method="get" action="/admin/promotions" class="mb-4 flex flex-wrap items-center gap-2 rounded border border-hairline bg-surface-rail p-3">
+  <input type="text" name="search" value="<%= search %>" placeholder="Tìm mã ưu đãi hoặc tên chương trình..." class="w-full max-w-[320px] rounded border border-[#D5DCE4] bg-white px-3 py-1.5 text-[12.5px]" />
+  <button type="submit" class="rounded border border-hairline bg-white px-3 py-1.5 text-[12.5px] font-semibold text-ink hover:border-[#0052CC] hover:text-[#0052CC]">Tìm kiếm</button>
+  <% if (search) { %><a href="/admin/promotions" class="text-[12px] text-ink-muted hover:text-ink">Xóa lọc</a><% } %>
+</form>
 
 <div class="overflow-x-auto rounded border border-hairline bg-white">
   <table class="w-full border-collapse text-left text-[12.5px]">
@@ -43,4 +49,5 @@
   </table>
 </div>
 
+<%- include('../partials/admin-pagination', { basePath: '/admin/promotions', page, pageSize, totalItems, totalPages, queryString }) %>
 <%- include('../partials/admin-footer') %>

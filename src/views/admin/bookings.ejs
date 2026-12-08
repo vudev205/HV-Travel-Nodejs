@@ -89,18 +89,6 @@
   </table>
 </div>
 
-<% if (totalPages > 1) { %>
-  <div class="mt-4 flex items-center justify-between text-[12px] text-ink-muted">
-    <span>Trang <strong class="text-ink tabular-nums"><%= page %></strong> / <strong class="text-ink tabular-nums"><%= totalPages %></strong></span>
-    <div class="flex items-center gap-1.5">
-      <% if (page > 1) { %>
-        <a href="/admin/bookings?page=<%= page - 1 %>&search=<%= encodeURIComponent(search) %>&status=<%= encodeURIComponent(status) %>" class="rounded border border-hairline bg-white px-3 py-1 font-medium text-ink hover:border-[#0052CC]">Trước</a>
-      <% } %>
-      <% if (page < totalPages) { %>
-        <a href="/admin/bookings?page=<%= page + 1 %>&search=<%= encodeURIComponent(search) %>&status=<%= encodeURIComponent(status) %>" class="rounded border border-hairline bg-white px-3 py-1 font-medium text-ink hover:border-[#0052CC]">Tiếp theo</a>
-      <% } %>
-    </div>
-  </div>
-<% } %>
+<%- include('../partials/admin-pagination', { basePath: '/admin/bookings', page, pageSize, totalItems, totalPages, queryString }) %>
 
 <%- include('../partials/admin-footer') %>

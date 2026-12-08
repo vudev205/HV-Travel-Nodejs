@@ -3,9 +3,20 @@
 <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
   <div>
     <h1 class="text-[19px] font-bold tracking-tight text-ink">Kiểm duyệt đánh giá khách hàng</h1>
-    <p class="mt-0.5 text-[12px] text-ink-muted">Duyệt hoặc từ chối nhận xét từ khách hàng trước khi hiển thị công khai trên trang chi tiết tour.</p>
+    <p class="mt-0.5 text-[12px] text-ink-muted">Tổng cộng <strong class="text-ink tabular-nums"><%= totalItems %></strong> đánh giá từ khách hàng. Duyệt hoặc từ chối trước khi hiển thị công khai.</p>
   </div>
 </div>
+
+<form method="get" action="/admin/reviews" class="mb-4 flex flex-wrap items-center gap-2 rounded border border-hairline bg-surface-rail p-3">
+  <select name="status" class="rounded border border-[#D5DCE4] bg-white px-3 py-1.5 text-[12.5px]">
+    <option value="">Tất cả trạng thái kiểm duyệt</option>
+    <option value="pending" <%= status === 'pending' ? 'selected' : '' %>>Chờ duyệt</option>
+    <option value="approved" <%= status === 'approved' ? 'selected' : '' %>>Đã duyệt</option>
+    <option value="rejected" <%= status === 'rejected' ? 'selected' : '' %>>Từ chối</option>
+  </select>
+  <button type="submit" class="rounded border border-hairline bg-white px-3 py-1.5 text-[12.5px] font-semibold text-ink hover:border-[#0052CC] hover:text-[#0052CC]">Lọc</button>
+  <% if (status) { %><a href="/admin/reviews" class="text-[12px] text-ink-muted hover:text-ink">Đặt lại</a><% } %>
+</form>
 
 <div class="overflow-x-auto rounded border border-hairline bg-white">
   <table class="w-full border-collapse text-left text-[12.5px]">
@@ -64,4 +75,5 @@
   </table>
 </div>
 
+<%- include('../partials/admin-pagination', { basePath: '/admin/reviews', page, pageSize, totalItems, totalPages, queryString }) %>
 <%- include('../partials/admin-footer') %>

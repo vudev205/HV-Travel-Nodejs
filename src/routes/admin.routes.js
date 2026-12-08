@@ -19,6 +19,14 @@ function clearAllCaches() {
   cache.invalidateAll();
 }
 
+function paginateList(list, rawPage, pageSize = 15) {
+  const totalItems = list.length;
+  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+  const page = Math.min(Math.max(1, parseInt(rawPage, 10) || 1), totalPages);
+  const items = list.slice((page - 1) * pageSize, page * pageSize);
+  return { items, page, pageSize, totalItems, totalPages };
+}
+
 router.get('/login', (req, res) => {
   if (req.adminUser) return res.redirect('/admin');
   res.render('admin/login', {
@@ -150,10 +158,20 @@ router.get('/tours', async (req, res, next) => {
       return true;
     });
 
+    const pg = paginateList(filtered, req.query.page, 10);
+    const qs = new URLSearchParams();
+    if (req.query.search) qs.set('search', req.query.search);
+    if (status) qs.set('status', status);
+
     res.render('admin/tours', {
       title: 'Sản phẩm tour',
       adminSection: 'tours',
-      tours: filtered,
+      tours: pg.items,
+      page: pg.page,
+      pageSize: pg.pageSize,
+      totalItems: pg.totalItems,
+      totalPages: pg.totalPages,
+      queryString: qs.toString(),
       search: req.query.search || '',
       status
     });
@@ -329,10 +347,10 @@ router.get('/bookings', async (req, res, next) => {
       return true;
     });
 
-    const totalCount = filtered.length;
-    const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
-    const safePage = Math.min(page, totalPages);
-    const items = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
+    const pg = paginateList(filtered, req.query.page, 15);
+    const qs = new URLSearchParams();
+    if (req.query.search) qs.set('search', req.query.search);
+    if (status) qs.set('status', status);
 
     const pendingCount = allBookings.filter((b) => String(b.status || '').toLowerCase() === 'pending').length;
     const confirmedCount = allBookings.filter((b) => ['confirmed', 'paid', 'completed'].includes(String(b.status || '').toLowerCase())).length;
@@ -341,13 +359,16 @@ router.get('/bookings', async (req, res, next) => {
     res.render('admin/bookings', {
       title: 'Đơn đặt tour',
       adminSection: 'bookings',
-      bookings: items,
-      totalCount,
+      bookings: pg.items,
+      totalCount: pg.totalItems,
+      totalItems: pg.totalItems,
+      pageSize: pg.pageSize,
       pendingCount,
       confirmedCount,
       cancelledCount,
-      page: safePage,
-      totalPages,
+      page: pg.page,
+      totalPages: pg.totalPages,
+      queryString: qs.toString(),
       search: req.query.search || '',
       status
     });
@@ -414,17 +435,25 @@ router.get('/customers', async (req, res, next) => {
       const db = await getDb();
       return db.collection('Customers').find({}, {
         projection: { password: 0, passwordHash: 0, tokenVersion: 0 }
-      }).sort({ createdAt: -1 }).limit(100).toArray();
+      }).sort({ createdAt: -1 }).toArray();
     });
 
     const filtered = search
       ? customers.filter((c) => `${c.fullName || ''} ${c.email || ''} ${c.customerCode || ''} ${c.phoneNumber || ''}`.toLowerCase().includes(search))
       : customers;
 
+    const pg = paginateList(filtered, req.query.page, 15);
+    const qs = req.query.search ? `search=${encodeURIComponent(req.query.search)}` : '';
+
     res.render('admin/customers', {
       title: 'Khách hàng',
       adminSection: 'customers',
-      customers: filtered,
+      customers: pg.items,
+      page: pg.page,
+      pageSize: pg.pageSize,
+      totalItems: pg.totalItems,
+      totalPages: pg.totalPages,
+      queryString: qs,
       search: req.query.search || ''
     });
   } catch (err) {
@@ -434,18 +463,31 @@ router.get('/customers', async (req, res, next) => {
 
 router.get('/payments', async (req, res, next) => {
   try {
-    const payments = await cache.getOrSet('admin:payments_recent', 20000, async () => {
+    const status = String(req.query.status || '').trim();
+    const allPayments = await cache.getOrSet('admin:payments_recent', 20000, async () => {
       const db = await getDb();
-      return db.collection('Payments').find({}).sort({ paymentDate: -1 }).limit(80).toArray();
+      return db.collection('Payments').find({}).sort({ paymentDate: -1 }).toArray();
     });
-    const successTotal = payments
+    const successTotal = allPayments
       .filter((p) => String(p.status || '').toLowerCase() === 'success')
       .reduce((acc, p) => acc + toNumber(p.amount, 0), 0);
+
+    const filtered = status
+      ? allPayments.filter((p) => String(p.status || '').toLowerCase() === status.toLowerCase())
+      : allPayments;
+    const pg = paginateList(filtered, req.query.page, 15);
+    const qs = status ? `status=${encodeURIComponent(status)}` : '';
 
     res.render('admin/payments', {
       title: 'Đối soát thanh toán',
       adminSection: 'payments',
-      payments,
+      payments: pg.items,
+      page: pg.page,
+      pageSize: pg.pageSize,
+      totalItems: pg.totalItems,
+      totalPages: pg.totalPages,
+      queryString: qs,
+      status,
       successTotal
     });
   } catch (err) {
@@ -455,14 +497,27 @@ router.get('/payments', async (req, res, next) => {
 
 router.get('/promotions', async (req, res, next) => {
   try {
-    const promos = await cache.getOrSet('admin:promotions_all', 30000, async () => {
+    const search = String(req.query.search || '').trim().toLowerCase();
+    const allPromos = await cache.getOrSet('admin:promotions_all', 30000, async () => {
       const db = await getDb();
-      return db.collection('Promotions').find({}).sort({ priority: 1, validTo: -1 }).limit(50).toArray();
+      return db.collection('Promotions').find({}).sort({ priority: 1, validTo: -1 }).toArray();
     });
+    const filtered = search
+      ? allPromos.filter((p) => `${p.code || ''} ${p.title || ''} ${p.name || ''}`.toLowerCase().includes(search))
+      : allPromos;
+    const pg = paginateList(filtered, req.query.page, 15);
+    const qs = req.query.search ? `search=${encodeURIComponent(req.query.search)}` : '';
+
     res.render('admin/promotions', {
       title: 'Khuyến mãi',
       adminSection: 'promotions',
-      promos
+      promos: pg.items,
+      page: pg.page,
+      pageSize: pg.pageSize,
+      totalItems: pg.totalItems,
+      totalPages: pg.totalPages,
+      queryString: qs,
+      search: req.query.search || ''
     });
   } catch (err) {
     next(err);
@@ -471,14 +526,27 @@ router.get('/promotions', async (req, res, next) => {
 
 router.get('/reviews', async (req, res, next) => {
   try {
-    const reviews = await cache.getOrSet('admin:reviews_recent', 20000, async () => {
+    const modFilter = String(req.query.status || '').trim().toLowerCase();
+    const allReviews = await cache.getOrSet('admin:reviews_recent', 20000, async () => {
       const db = await getDb();
-      return db.collection('Reviews').find({}).sort({ createdAt: -1 }).limit(80).toArray();
+      return db.collection('Reviews').find({}).sort({ createdAt: -1 }).toArray();
     });
+    const filtered = modFilter
+      ? allReviews.filter((r) => String(r.moderationStatus || (r.isApproved ? 'Approved' : 'Pending')).toLowerCase() === modFilter)
+      : allReviews;
+    const pg = paginateList(filtered, req.query.page, 15);
+    const qs = modFilter ? `status=${encodeURIComponent(modFilter)}` : '';
+
     res.render('admin/reviews', {
       title: 'Kiểm duyệt đánh giá',
       adminSection: 'reviews',
-      reviews
+      reviews: pg.items,
+      page: pg.page,
+      pageSize: pg.pageSize,
+      totalItems: pg.totalItems,
+      totalPages: pg.totalPages,
+      queryString: qs,
+      status: modFilter
     });
   } catch (err) {
     next(err);
@@ -514,20 +582,248 @@ router.post('/reviews/:id/moderate', async (req, res, next) => {
 router.get('/security', async (req, res, next) => {
   try {
     const db = await getDb();
-    const [logs, usersCount, toursCount, bookingsCount, customersCount] = await Promise.all([
-      db.collection('AuditLogs').find({}).sort({ timestamp: -1, createdAt: -1 }).limit(50).toArray(),
+    const [allLogs, usersCount, toursCount, bookingsCount, customersCount] = await Promise.all([
+      db.collection('AuditLogs').find({}).sort({ timestamp: -1, createdAt: -1 }).limit(200).toArray(),
       db.collection('Users').countDocuments(),
       db.collection('Tours').countDocuments(),
       db.collection('Bookings').countDocuments(),
       db.collection('Customers').countDocuments()
     ]);
 
+    const pg = paginateList(allLogs, req.query.page, 20);
+
     res.render('admin/security', {
       title: 'Bảo mật & Nhật ký kiểm toán',
       adminSection: 'security',
-      logs,
+      logs: pg.items,
+      page: pg.page,
+      pageSize: pg.pageSize,
+      totalItems: pg.totalItems,
+      totalPages: pg.totalPages,
+      queryString: '',
       stats: { usersCount, toursCount, bookingsCount, customersCount }
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// CMS Management (TravelArticles + contentSections + ContactMessages)
+router.get('/cms', async (req, res, next) => {
+  try {
+    const tab = ['articles', 'sections', 'contacts'].includes(req.query.tab) ? req.query.tab : 'articles';
+    const search = String(req.query.search || '').trim().toLowerCase();
+
+    const [articles, sections, contacts] = await Promise.all([
+      cache.getOrSet('admin:cms_articles', 20000, async () => {
+        const db = await getDb();
+        return db.collection('TravelArticles').find({}).sort({ publishedAt: -1, createdAt: -1 }).toArray();
+      }),
+      cache.getOrSet('admin:cms_sections', 20000, async () => {
+        const db = await getDb();
+        return db.collection('contentSections').find({}).sort({ pageKey: 1, displayOrder: 1 }).toArray();
+      }),
+      cache.getOrSet('admin:cms_contacts', 20000, async () => {
+        const db = await getDb();
+        return db.collection('ContactMessages').find({}).sort({ createdAt: -1 }).toArray();
+      })
+    ]);
+
+    let sourceList = articles;
+    if (tab === 'sections') sourceList = sections;
+    if (tab === 'contacts') sourceList = contacts;
+
+    const filtered = search
+      ? sourceList.filter((item) => {
+        const hay = `${item.title || ''} ${item.category || ''} ${item.pageKey || ''} ${item.sectionKey || ''} ${item.fullName || ''} ${item.email || ''} ${item.subject || ''}`.toLowerCase();
+        return hay.includes(search);
+      })
+      : sourceList;
+
+    const pg = paginateList(filtered, req.query.page, 12);
+    const qs = new URLSearchParams({ tab });
+    if (req.query.search) qs.set('search', req.query.search);
+
+    res.render('admin/cms', {
+      title: 'Quản trị nội dung (CMS)',
+      adminSection: 'cms',
+      tab,
+      items: pg.items,
+      counts: {
+        articles: articles.length,
+        sections: sections.length,
+        contacts: contacts.length
+      },
+      page: pg.page,
+      pageSize: pg.pageSize,
+      totalItems: pg.totalItems,
+      totalPages: pg.totalPages,
+      queryString: qs.toString(),
+      search: req.query.search || '',
+      notice: req.query.msg || null
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/cms/articles/create', (req, res) => {
+  res.render('admin/cms-article-form', {
+    title: 'Tạo bài viết Cẩm nang mới',
+    adminSection: 'cms',
+    article: null,
+    error: null
+  });
+});
+
+router.post('/cms/articles/create', async (req, res, next) => {
+  try {
+    const db = await getDb();
+    const title = String(req.body.title || '').trim();
+    const category = String(req.body.category || 'Kinh nghiệm').trim();
+    const destination = String(req.body.destination || 'Việt Nam').trim();
+    const summary = String(req.body.summary || '').trim();
+    const body = String(req.body.body || '').trim();
+    const heroImageUrl = String(req.body.heroImageUrl || '').trim() || FALLBACK_IMAGES[2];
+    const isPublished = req.body.isPublished === 'on' || req.body.isPublished === 'true';
+    const featured = req.body.featured === 'on' || req.body.featured === 'true';
+
+    if (!title || !body) {
+      return res.render('admin/cms-article-form', {
+        title: 'Tạo bài viết Cẩm nang mới',
+        adminSection: 'cms',
+        article: req.body,
+        error: 'Vui lòng nhập đầy đủ Tiêu đề và Nội dung bài viết.'
+      });
+    }
+
+    const now = new Date();
+    const slug = `${slugify(title)}-${Date.now().toString().slice(-4)}`;
+    await db.collection('TravelArticles').insertOne({
+      slug,
+      title,
+      summary: summary || title,
+      body,
+      category,
+      destination,
+      heroImageUrl,
+      tags: [category, destination].filter(Boolean),
+      featured,
+      isPublished,
+      publishedAt: now,
+      createdAt: now,
+      updatedAt: now
+    });
+
+    clearAllCaches();
+    await writeAuditLog({ action: 'CMS_ARTICLE_CREATED', category: 'CMS', actor: req.adminUser.email, ip: req.ip, details: title });
+    return res.redirect('/admin/cms?tab=articles&msg=created');
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/cms/articles/:id/edit', async (req, res, next) => {
+  try {
+    const db = await getDb();
+    const oid = tryObjectId(req.params.id);
+    const article = oid ? await db.collection('TravelArticles').findOne({ _id: oid }) : null;
+    if (!article) return res.redirect('/admin/cms?tab=articles');
+    res.render('admin/cms-article-form', {
+      title: `Chỉnh sửa bài viết — ${article.title}`,
+      adminSection: 'cms',
+      article,
+      error: null
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/cms/articles/:id/edit', async (req, res, next) => {
+  try {
+    const db = await getDb();
+    const oid = tryObjectId(req.params.id);
+    if (!oid) return res.redirect('/admin/cms?tab=articles');
+
+    const title = String(req.body.title || '').trim();
+    const category = String(req.body.category || 'Kinh nghiệm').trim();
+    const destination = String(req.body.destination || 'Việt Nam').trim();
+    const summary = String(req.body.summary || '').trim();
+    const body = String(req.body.body || '').trim();
+    const heroImageUrl = String(req.body.heroImageUrl || '').trim();
+    const isPublished = req.body.isPublished === 'on' || req.body.isPublished === 'true';
+    const featured = req.body.featured === 'on' || req.body.featured === 'true';
+
+    const update = {
+      title,
+      category,
+      destination,
+      summary,
+      body,
+      isPublished,
+      featured,
+      updatedAt: new Date()
+    };
+    if (heroImageUrl) update.heroImageUrl = heroImageUrl;
+
+    await db.collection('TravelArticles').updateOne({ _id: oid }, { $set: update });
+    clearAllCaches();
+    await writeAuditLog({ action: 'CMS_ARTICLE_UPDATED', category: 'CMS', actor: req.adminUser.email, ip: req.ip, details: title });
+    return res.redirect('/admin/cms?tab=articles&msg=updated');
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/cms/articles/:id/toggle', async (req, res, next) => {
+  try {
+    const db = await getDb();
+    const oid = tryObjectId(req.params.id);
+    const art = oid ? await db.collection('TravelArticles').findOne({ _id: oid }) : null;
+    if (art) {
+      const nextPub = art.isPublished === false;
+      await db.collection('TravelArticles').updateOne({ _id: oid }, { $set: { isPublished: nextPub, updatedAt: new Date() } });
+      clearAllCaches();
+      await writeAuditLog({ action: 'CMS_ARTICLE_TOGGLED', category: 'CMS', actor: req.adminUser.email, ip: req.ip, details: `${art.title} -> ${nextPub ? 'Published' : 'Hidden'}` });
+    }
+    return res.redirect('/admin/cms?tab=articles&msg=updated');
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/cms/articles/:id/delete', async (req, res, next) => {
+  try {
+    const db = await getDb();
+    const oid = tryObjectId(req.params.id);
+    if (oid) {
+      await db.collection('TravelArticles').deleteOne({ _id: oid });
+      clearAllCaches();
+      await writeAuditLog({ action: 'CMS_ARTICLE_DELETED', category: 'CMS', severity: 'Warning', actor: req.adminUser.email, ip: req.ip, details: String(oid) });
+    }
+    return res.redirect('/admin/cms?tab=articles&msg=deleted');
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/cms/sections/:id/edit', async (req, res, next) => {
+  try {
+    const db = await getDb();
+    const oid = tryObjectId(req.params.id);
+    if (oid) {
+      const title = String(req.body.title || '').trim();
+      const description = String(req.body.description || '').trim();
+      const isPublished = req.body.isPublished === 'true' || req.body.isPublished === 'on';
+      await db.collection('contentSections').updateOne(
+        { _id: oid },
+        { $set: { title, description, isPublished, isEnabled: isPublished, updatedAt: new Date() } }
+      );
+      clearAllCaches();
+      await writeAuditLog({ action: 'CMS_SECTION_UPDATED', category: 'CMS', actor: req.adminUser.email, ip: req.ip, details: `${oid} (${title})` });
+    }
+    return res.redirect('/admin/cms?tab=sections&msg=updated');
   } catch (err) {
     next(err);
   }

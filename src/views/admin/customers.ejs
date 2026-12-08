@@ -3,7 +3,7 @@
 <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
   <div>
     <h1 class="text-[19px] font-bold tracking-tight text-ink">Danh bạ khách hàng</h1>
-    <p class="mt-0.5 text-[12px] text-ink-muted">Hiển thị <%= customers.length %> hồ sơ khách hàng mới nhất (đã ẩn trường mật khẩu).</p>
+    <p class="mt-0.5 text-[12px] text-ink-muted">Tổng cộng <strong class="text-ink tabular-nums"><%= totalItems %></strong> hồ sơ khách hàng (đã ẩn trường mật khẩu).</p>
   </div>
 </div>
 
@@ -53,4 +53,5 @@
   </table>
 </div>
 
+<%- include('../partials/admin-pagination', { basePath: '/admin/customers', page, pageSize, totalItems, totalPages, queryString }) %>
 <%- include('../partials/admin-footer') %>

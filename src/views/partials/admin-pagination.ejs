@@ -1,0 +1,51 @@
+<% if (typeof totalItems !== 'undefined') {
+  const curPage = Number(page) || 1;
+  const pSize = Number(pageSize) || 12;
+  const tPages = Math.max(1, Number(totalPages) || 1);
+  const startItem = totalItems > 0 ? (curPage - 1) * pSize + 1 : 0;
+  const endItem = Math.min(totalItems, curPage * pSize);
+  const qs = typeof queryString !== 'undefined' && queryString ? '&' + queryString : '';
+  const startP = Math.max(1, curPage - 2);
+  const endP = Math.min(tPages, curPage + 2);
+%>
+<div class="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-hairline pt-3 text-[12px] text-ink-muted">
+  <p class="tabular-nums">
+    Hiển thị <strong class="text-ink"><%= startItem %>–<%= endItem %></strong> trong tổng số <strong class="text-ink"><%= new Intl.NumberFormat('vi-VN').format(totalItems) %></strong> bản ghi
+    (Trang <strong class="text-ink"><%= curPage %></strong> / <%= tPages %>)
+  </p>
+
+  <% if (tPages > 1) { %>
+    <nav class="inline-flex items-center gap-1" aria-label="Phân trang">
+      <% if (curPage > 1) { %>
+        <a href="<%= basePath %>?page=<%= curPage - 1 %><%= qs %>" class="rounded border border-hairline bg-white px-2.5 py-1 font-medium text-ink-secondary hover:border-[#0052CC] hover:text-[#0052CC]">Trước</a>
+      <% } else { %>
+        <span class="rounded border border-hairline bg-surface-rail px-2.5 py-1 text-ink-muted/60">Trước</span>
+      <% } %>
+
+      <% if (startP > 1) { %>
+        <a href="<%= basePath %>?page=1<%= qs %>" class="rounded border border-hairline bg-white px-2.5 py-1 font-medium text-ink-secondary tabular-nums hover:border-[#0052CC] hover:text-[#0052CC]">1</a>
+        <% if (startP > 2) { %><span class="px-1 text-ink-muted">…</span><% } %>
+      <% } %>
+
+      <% for (let p = startP; p <= endP; p++) { %>
+        <% if (p === curPage) { %>
+          <span class="rounded border border-[#0052CC] bg-[#0052CC] px-2.5 py-1 font-semibold text-white tabular-nums"><%= p %></span>
+        <% } else { %>
+          <a href="<%= basePath %>?page=<%= p %><%= qs %>" class="rounded border border-hairline bg-white px-2.5 py-1 font-medium text-ink-secondary tabular-nums hover:border-[#0052CC] hover:text-[#0052CC]"><%= p %></a>
+        <% } %>
+      <% } %>
+
+      <% if (endP < tPages) { %>
+        <% if (endP < tPages - 1) { %><span class="px-1 text-ink-muted">…</span><% } %>
+        <a href="<%= basePath %>?page=<%= tPages %><%= qs %>" class="rounded border border-hairline bg-white px-2.5 py-1 font-medium text-ink-secondary tabular-nums hover:border-[#0052CC] hover:text-[#0052CC]"><%= tPages %></a>
+      <% } %>
+
+      <% if (curPage < tPages) { %>
+        <a href="<%= basePath %>?page=<%= curPage + 1 %><%= qs %>" class="rounded border border-hairline bg-white px-2.5 py-1 font-medium text-ink-secondary hover:border-[#0052CC] hover:text-[#0052CC]">Sau</a>
+      <% } else { %>
+        <span class="rounded border border-hairline bg-surface-rail px-2.5 py-1 text-ink-muted/60">Sau</span>
+      <% } %>
+    </nav>
+  <% } %>
+</div>
+<% } %>

@@ -77,6 +77,8 @@ flowchart LR
 - **Quản lý sản phẩm tour (`/admin/tours`):** Tìm kiếm, lọc trạng thái, thêm mới, chỉnh sửa và xóa mềm (`status: Deleted`).
 - **Quản lý đơn đặt tour (`/admin/bookings`):** Thống kê theo trạng thái, tìm kiếm, phân trang, xem chi tiết lịch sử thay đổi và cập nhật trạng thái điều hành (`Pending`, `Confirmed`, `Paid`, `Completed`, `Cancelled`, `Refunded`).
 - **Khách hàng, Thanh toán & Khuyến mãi:** Danh bạ khách hàng (đã lược bỏ trường mật khẩu ở tầng query), đối soát giao dịch cổng thanh toán và quản lý mã giảm giá.
+- **Quản trị nội dung CMS (`/admin/cms`):** Quản lý 3 phân hệ dùng chung trực tiếp với ASP.NET Core gồm **Bài viết Cẩm nang (`TravelArticles` — CRUD đầy đủ)**, **Khối nội dung trang (`contentSections`)** và **Hộp thư liên hệ (`ContactMessages`)**.
+- **Phân trang chuẩn hóa toàn bộ bảng quản trị:** Phân trang đánh số (`Trước / 1 2 3 ... / Sau`) kèm bộ lọc & đếm tổng số bản ghi trên tất cả phân hệ `/admin/tours`, `/admin/bookings`, `/admin/customers`, `/admin/payments`, `/admin/promotions`, `/admin/reviews`, `/admin/cms`, `/admin/security`.
 - **Kiểm duyệt đánh giá (`/admin/reviews`):** Phê duyệt hoặc từ chối nhận xét khách hàng ngay trên bảng quản trị.
 - **Trung tâm Bảo mật & Nhật ký kiểm toán (`/admin/security`):** Giám sát nhật ký `AuditLogs` cho các hành động đăng nhập, tạo/cập nhật đơn hàng, chỉnh sửa tour và kiểm duyệt.
 

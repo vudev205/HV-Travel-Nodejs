@@ -1,0 +1,155 @@
+<%- include('../partials/admin-header') %>
+
+<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+  <div>
+    <h1 class="text-[19px] font-bold tracking-tight text-ink">Quản trị Nội dung (CMS)</h1>
+    <p class="mt-0.5 text-[12px] text-ink-muted">Đồng bộ trực tiếp các collection <code>TravelArticles</code>, <code>contentSections</code> và <code>ContactMessages</code> với hệ thống ASP.NET Core.</p>
+  </div>
+  <a href="/admin/cms/articles/create" class="rounded bg-[#0052CC] px-3.5 py-1.5 text-[12.5px] font-semibold text-white hover:bg-[#0747A6]">+ Viết bài Cẩm nang</a>
+</div>
+
+<% if (notice) { %>
+  <div class="mb-4 rounded border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-[12.5px] font-medium text-emerald-800">
+    <%= notice === 'created' ? 'Đã tạo bài viết mới và đồng bộ lên trang khách.' : (notice === 'deleted' ? 'Đã xóa bài viết thành công.' : 'Đã lưu cập nhật nội dung CMS thành công.') %>
+  </div>
+<% } %>
+
+<!-- CMS Tab Strip -->
+<div class="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
+  <div class="inline-flex rounded border border-hairline bg-surface-rail p-0.5 text-[12px] font-medium">
+    <a href="/admin/cms?tab=articles" class="rounded px-3 py-1.5 <%= tab === 'articles' ? 'bg-white font-semibold text-[#0052CC]' : 'text-ink-secondary hover:text-ink' %>">
+      Bài viết Cẩm nang (<span class="tabular-nums"><%= counts.articles %></span>)
+    </a>
+    <a href="/admin/cms?tab=sections" class="rounded px-3 py-1.5 <%= tab === 'sections' ? 'bg-white font-semibold text-[#0052CC]' : 'text-ink-secondary hover:text-ink' %>">
+      Khối nội dung trang (<span class="tabular-nums"><%= counts.sections %></span>)
+    </a>
+    <a href="/admin/cms?tab=contacts" class="rounded px-3 py-1.5 <%= tab === 'contacts' ? 'bg-white font-semibold text-[#0052CC]' : 'text-ink-secondary hover:text-ink' %>">
+      Hộp thư liên hệ (<span class="tabular-nums"><%= counts.contacts %></span>)
+    </a>
+  </div>
+
+  <form method="get" action="/admin/cms" class="flex items-center gap-2">
+    <input type="hidden" name="tab" value="<%= tab %>" />
+    <input type="text" name="search" value="<%= search %>" placeholder="Tìm tiêu đề, chuyên mục, email..." class="w-[260px] rounded border border-[#D5DCE4] bg-white px-3 py-1.5 text-[12.5px] focus:border-[#0052CC] focus:ring-1 focus:ring-[#0052CC]" />
+    <button type="submit" class="rounded border border-hairline bg-white px-3 py-1.5 text-[12.5px] font-semibold text-ink hover:border-[#0052CC] hover:text-[#0052CC]">Tìm</button>
+    <% if (search) { %>
+      <a href="/admin/cms?tab=<%= tab %>" class="text-[12px] text-ink-muted hover:text-ink">Xóa lọc</a>
+    <% } %>
+  </form>
+</div>
+
+<% if (tab === 'articles') { %>
+  <div class="overflow-x-auto rounded border border-hairline bg-white">
+    <table class="w-full border-collapse text-left text-[12.5px]">
+      <thead>
+        <tr class="border-b border-hairline bg-surface-rail text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+          <th class="py-2.5 px-4">Bài viết</th>
+          <th class="py-2.5 px-4">Chuyên mục</th>
+          <th class="py-2.5 px-4">Điểm đến</th>
+          <th class="py-2.5 px-4">Trạng thái</th>
+          <th class="py-2.5 px-4 text-right">Ngày đăng</th>
+          <th class="py-2.5 px-4 text-right">Thao tác</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-hairline">
+        <% items.forEach((art, idx) => {
+          const pub = art.isPublished !== false;
+        %>
+          <tr class="hover:bg-surface-rail">
+            <td class="py-2.5 px-4">
+              <div class="flex items-center gap-3">
+                <img src="<%= h.safeImageUrl(art.heroImageUrl || art.coverImage, idx) %>" alt="<%= art.title %>" class="h-10 w-14 shrink-0 rounded border border-hairline object-cover" />
+                <div class="min-w-0">
+                  <a href="/admin/cms/articles/<%= art._id %>/edit" class="block max-w-[340px] truncate font-semibold text-ink hover:text-[#0052CC]"><%= art.title %></a>
+                  <p class="max-w-[340px] truncate text-[11px] text-ink-muted"><%= h.stripHtml(art.summary || '', 80) %></p>
+                </div>
+              </div>
+            </td>
+            <td class="py-2.5 px-4 whitespace-nowrap text-ink-secondary"><%= art.category || 'Cẩm nang' %></td>
+            <td class="py-2.5 px-4 whitespace-nowrap text-ink-secondary"><%= art.destination || 'Việt Nam' %></td>
+            <td class="py-2.5 px-4 whitespace-nowrap">
+              <span class="inline-block rounded border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap <%= pub ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-slate-100 text-slate-600' %>"><%= pub ? 'Đang xuất bản' : 'Đang ẩn' %></span>
+            </td>
+            <td class="py-2.5 px-4 text-right text-ink-muted tabular-nums whitespace-nowrap"><%= h.formatDate(art.publishedAt || art.createdAt) %></td>
+            <td class="py-2.5 px-4 text-right whitespace-nowrap">
+              <div class="inline-flex items-center gap-1.5">
+                <a href="/inspiration/<%= encodeURIComponent(art.slug || String(art._id)) %>" target="_blank" class="rounded border border-hairline bg-white px-2 py-1 text-[11.5px] font-medium text-ink-secondary hover:text-ink">Xem</a>
+                <a href="/admin/cms/articles/<%= art._id %>/edit" class="rounded border border-hairline bg-white px-2 py-1 text-[11.5px] font-medium text-[#0052CC] hover:border-[#0052CC]">Sửa</a>
+                <form method="post" action="/admin/cms/articles/<%= art._id %>/toggle" class="inline">
+                  <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+                  <button type="submit" class="rounded border border-hairline bg-white px-2 py-1 text-[11.5px] font-medium text-ink-secondary hover:text-ink"><%= pub ? 'Ẩn' : 'Hiện' %></button>
+                </form>
+                <form method="post" action="/admin/cms/articles/<%= art._id %>/delete" class="inline" onsubmit="return confirm('Xóa vĩnh viễn bài viết này?')">
+                  <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+                  <button type="submit" class="rounded border border-red-200 bg-white px-2 py-1 text-[11.5px] font-medium text-red-600 hover:bg-red-50">Xóa</button>
+                </form>
+              </div>
+            </td>
+          </tr>
+        <% }) %>
+      </tbody>
+    </table>
+  </div>
+<% } else if (tab === 'sections') { %>
+  <div class="space-y-3">
+    <% items.forEach((sec) => {
+      const pub = sec.isPublished !== false;
+    %>
+      <form method="post" action="/admin/cms/sections/<%= sec._id %>/edit" class="rounded border border-hairline bg-white p-4">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-2.5">
+          <div class="flex items-center gap-2">
+            <span class="rounded border border-hairline bg-surface-rail px-2 py-0.5 font-mono text-[11px] font-semibold text-[#0052CC]"><%= sec.pageKey || 'global' %></span>
+            <span class="font-mono text-[12px] font-semibold text-ink"><%= sec.sectionKey %></span>
+          </div>
+          <div class="flex items-center gap-3">
+            <label class="inline-flex items-center gap-1.5 text-[12px] font-medium text-ink-secondary">
+              <input type="checkbox" name="isPublished" value="true" <%= pub ? 'checked' : '' %> class="rounded border-[#D5DCE4] text-[#0052CC]" />
+              <span>Xuất bản</span>
+            </label>
+            <button type="submit" class="rounded bg-[#0052CC] px-3 py-1 text-[12px] font-semibold text-white hover:bg-[#0747A6]">Lưu khối</button>
+          </div>
+        </div>
+        <div class="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div>
+            <label class="block text-[11px] font-semibold uppercase tracking-wide text-ink-muted">Tiêu đề khối</label>
+            <input name="title" type="text" value="<%= sec.title || '' %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-1.5 text-[12.5px]" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-semibold uppercase tracking-wide text-ink-muted">Mô tả hiển thị</label>
+            <input name="description" type="text" value="<%= sec.description || '' %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-1.5 text-[12.5px]" />
+          </div>
+        </div>
+      </form>
+    <% }) %>
+  </div>
+<% } else { %>
+  <div class="overflow-x-auto rounded border border-hairline bg-white">
+    <table class="w-full border-collapse text-left text-[12.5px]">
+      <thead>
+        <tr class="border-b border-hairline bg-surface-rail text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+          <th class="py-2.5 px-4">Người gửi</th>
+          <th class="py-2.5 px-4">Chủ đề</th>
+          <th class="py-2.5 px-4">Nội dung yêu cầu</th>
+          <th class="py-2.5 px-4 text-right">Thời gian</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-hairline">
+        <% items.forEach((c) => { %>
+          <tr class="hover:bg-surface-rail">
+            <td class="py-2.5 px-4 whitespace-nowrap">
+              <p class="font-semibold text-ink"><%= c.fullName || 'Khách hàng' %></p>
+              <p class="text-[11px] text-ink-muted"><%= c.email || '—' %><%= c.phoneNumber ? ' · ' + c.phoneNumber : '' %></p>
+            </td>
+            <td class="py-2.5 px-4 font-medium text-ink-secondary"><%= c.subject || 'Tư vấn tour' %></td>
+            <td class="max-w-[440px] py-2.5 px-4 text-ink-secondary"><%= c.message || '—' %></td>
+            <td class="py-2.5 px-4 text-right text-ink-muted tabular-nums whitespace-nowrap"><%= h.formatDate(c.createdAt, true) %></td>
+          </tr>
+        <% }) %>
+      </tbody>
+    </table>
+  </div>
+<% } %>
+
+<%- include('../partials/admin-pagination', { basePath: '/admin/cms', page, pageSize, totalItems, totalPages, queryString }) %>
+<%- include('../partials/admin-footer') %>

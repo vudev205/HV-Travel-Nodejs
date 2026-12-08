@@ -3,13 +3,24 @@
 <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
   <div>
     <h1 class="text-[19px] font-bold tracking-tight text-ink">Đối soát giao dịch thanh toán</h1>
-    <p class="mt-0.5 text-[12px] text-ink-muted">80 giao dịch gần nhất trên hệ thống cổng thanh toán & chuyển khoản.</p>
+    <p class="mt-0.5 text-[12px] text-ink-muted">Tổng cộng <strong class="text-ink tabular-nums"><%= totalItems %></strong> giao dịch thanh toán trên hệ thống.</p>
   </div>
   <div class="rounded border border-hairline bg-surface-rail px-3.5 py-2 text-right">
-    <p class="text-[10.5px] font-semibold uppercase tracking-wider text-ink-muted">Tổng thanh toán thành công (lô hiển thị)</p>
+    <p class="text-[10.5px] font-semibold uppercase tracking-wider text-ink-muted">Tổng thanh toán thành công (toàn hệ thống)</p>
     <p class="text-[16px] font-bold text-emerald-700 tabular-nums"><%= h.formatVnd(successTotal) %></p>
   </div>
 </div>
+
+<form method="get" action="/admin/payments" class="mb-4 flex flex-wrap items-center gap-2 rounded border border-hairline bg-surface-rail p-3">
+  <select name="status" class="rounded border border-[#D5DCE4] bg-white px-3 py-1.5 text-[12.5px]">
+    <option value="">Tất cả trạng thái giao dịch</option>
+    <option value="Success" <%= status === 'Success' ? 'selected' : '' %>>Thành công</option>
+    <option value="Pending" <%= status === 'Pending' ? 'selected' : '' %>>Chờ đối soát</option>
+    <option value="Failed" <%= status === 'Failed' ? 'selected' : '' %>>Thất bại</option>
+  </select>
+  <button type="submit" class="rounded border border-hairline bg-white px-3 py-1.5 text-[12.5px] font-semibold text-ink hover:border-[#0052CC] hover:text-[#0052CC]">Lọc</button>
+  <% if (status) { %><a href="/admin/payments" class="text-[12px] text-ink-muted hover:text-ink">Đặt lại</a><% } %>
+</form>
 
 <div class="overflow-x-auto rounded border border-hairline bg-white">
   <table class="w-full border-collapse text-left text-[12.5px]">
@@ -46,4 +57,5 @@
   </table>
 </div>
 
+<%- include('../partials/admin-pagination', { basePath: '/admin/payments', page, pageSize, totalItems, totalPages, queryString }) %>
 <%- include('../partials/admin-footer') %>

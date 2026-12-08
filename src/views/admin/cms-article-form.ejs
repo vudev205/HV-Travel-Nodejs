@@ -1,0 +1,73 @@
+<%- include('../partials/admin-header') %>
+<%
+  const isEdit = Boolean(article && article._id);
+  const actionUrl = isEdit ? `/admin/cms/articles/${article._id}/edit` : '/admin/cms/articles/create';
+  const curPub = article ? (article.isPublished !== false) : true;
+  const curFeat = Boolean(article && article.featured);
+%>
+
+<div class="mb-4 flex items-center justify-between">
+  <div>
+    <h1 class="text-[19px] font-bold tracking-tight text-ink"><%= isEdit ? 'Chỉnh sửa bài viết Cẩm nang' : 'Tạo bài viết Cẩm nang mới' %></h1>
+    <p class="mt-0.5 text-[12px] text-ink-muted">Lưu trực tiếp vào collection <code>TravelArticles</code> và hiển thị tại trang <code>/inspiration</code>.</p>
+  </div>
+  <a href="/admin/cms?tab=articles" class="rounded border border-hairline bg-white px-3 py-1.5 text-[12px] font-medium text-ink-secondary hover:text-ink">&larr; Quay lại CMS</a>
+</div>
+
+<% if (error) { %>
+  <div class="mb-4 rounded border border-red-200 bg-red-50 px-3.5 py-2.5 text-[12.5px] font-medium text-red-700"><%= error %></div>
+<% } %>
+
+<form method="post" action="<%= actionUrl %>" class="max-w-[920px] space-y-4 rounded border border-hairline bg-white p-5">
+  <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+
+  <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+    <div class="md:col-span-2">
+      <label class="block text-[12px] font-semibold text-ink">Tiêu đề bài viết <span class="text-red-600">*</span></label>
+      <input name="title" type="text" required value="<%= article?.title || '' %>" placeholder="VD: Kinh nghiệm du lịch Phú Quốc 4N3Đ tự túc & trọn gói" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px]" />
+    </div>
+
+    <div>
+      <label class="block text-[12px] font-semibold text-ink">Chuyên mục</label>
+      <input name="category" type="text" value="<%= article?.category || 'Kinh nghiệm' %>" placeholder="Kinh nghiệm, Ẩm thực, Lịch trình..." class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px]" />
+    </div>
+
+    <div>
+      <label class="block text-[12px] font-semibold text-ink">Điểm đến</label>
+      <input name="destination" type="text" value="<%= article?.destination || 'Việt Nam' %>" placeholder="Phú Quốc, Đà Nẵng, Hạ Long..." class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px]" />
+    </div>
+
+    <div class="md:col-span-2">
+      <label class="block text-[12px] font-semibold text-ink">Ảnh bìa bài viết (URL HTTPS)</label>
+      <input name="heroImageUrl" type="url" value="<%= article?.heroImageUrl || '' %>" placeholder="https://images.unsplash.com/..." class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px]" />
+    </div>
+
+    <div class="md:col-span-2">
+      <label class="block text-[12px] font-semibold text-ink">Tóm tắt ngắn</label>
+      <textarea name="summary" rows="2" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px]"><%= article?.summary || '' %></textarea>
+    </div>
+
+    <div class="md:col-span-2">
+      <label class="block text-[12px] font-semibold text-ink">Nội dung chi tiết (hỗ trợ HTML cơ bản) <span class="text-red-600">*</span></label>
+      <textarea name="body" rows="8" required class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px]"><%= article?.body || article?.content || '' %></textarea>
+    </div>
+
+    <div class="flex items-center gap-6 md:col-span-2">
+      <label class="inline-flex items-center gap-2 text-[12.5px] font-medium text-ink">
+        <input type="checkbox" name="isPublished" <%= curPub ? 'checked' : '' %> class="rounded border-[#D5DCE4] text-[#0052CC]" />
+        <span>Xuất bản công khai ngay</span>
+      </label>
+      <label class="inline-flex items-center gap-2 text-[12.5px] font-medium text-ink">
+        <input type="checkbox" name="featured" <%= curFeat ? 'checked' : '' %> class="rounded border-[#D5DCE4] text-[#0052CC]" />
+        <span>Ghim bài viết nổi bật</span>
+      </label>
+    </div>
+  </div>
+
+  <div class="flex items-center justify-end gap-2 border-t border-hairline pt-4">
+    <a href="/admin/cms?tab=articles" class="rounded border border-hairline bg-white px-4 py-2 text-[12.5px] font-medium text-ink-secondary hover:text-ink">Hủy bỏ</a>
+    <button type="submit" class="rounded bg-[#0052CC] px-4 py-2 text-[12.5px] font-semibold text-white hover:bg-[#0747A6]"><%= isEdit ? 'Lưu thay đổi' : 'Đăng bài viết' %></button>
+  </div>
+</form>
+
+<%- include('../partials/admin-footer') %>

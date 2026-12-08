@@ -129,12 +129,22 @@ test('Authenticated Admin flow: login + all Admin SSR pages + /api/dashboard/rev
   const adminPaths = [
     '/admin',
     '/admin/tours',
+    '/admin/tours?page=2',
     '/admin/tours/create',
     '/admin/bookings',
+    '/admin/bookings?page=2',
     '/admin/customers',
+    '/admin/customers?page=2',
     '/admin/payments',
+    '/admin/payments?page=2',
     '/admin/promotions',
+    '/admin/promotions?page=2',
     '/admin/reviews',
+    '/admin/reviews?page=2',
+    '/admin/cms?tab=articles',
+    '/admin/cms?tab=sections',
+    '/admin/cms?tab=contacts',
+    '/admin/cms/articles/create',
     '/admin/ml',
     '/admin/security'
   ];
