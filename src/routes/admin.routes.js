@@ -4,18 +4,18 @@ const { getDb, tryObjectId } = require('../config/db');
 const { signAdminSession, clearAdminSession, requireAdmin } = require('../middlewares/auth');
 const { authRateLimiter, isSafeLocalUrl, writeAuditLog } = require('../middlewares/security');
 const { toNumber, slugify, FALLBACK_IMAGES } = require('../services/dataHelpers');
+const cache = require('../services/cache');
 
 const router = express.Router();
 
-// Short-lived in-memory cache for snappy Admin tab switching (safe on serverless warm instances)
-const adminCache = new Map();
 function getCached(key) {
-  const hit = adminCache.get(key);
-  if (hit && hit.expiresAt > Date.now()) return hit.data;
-  return null;
+  return cache.get(`admin:${key}`);
 }
-function setCached(key, data, ttlMs = 15000) {
-  adminCache.set(key, { data, expiresAt: Date.now() + ttlMs });
+function setCached(key, data, ttlMs = 20000) {
+  cache.set(`admin:${key}`, data, ttlMs);
+}
+function clearAllCaches() {
+  cache.invalidateAll();
 }
 
 router.get('/login', (req, res) => {
@@ -134,10 +134,12 @@ router.get('/', async (req, res, next) => {
 // Tours Management (List + Create + Edit + Soft Delete)
 router.get('/tours', async (req, res, next) => {
   try {
-    const db = await getDb();
     const search = String(req.query.search || '').trim().toLowerCase();
     const status = String(req.query.status || '').trim();
-    const tours = await db.collection('Tours').find({ status: { $ne: 'Deleted' } }).sort({ updatedAt: -1 }).toArray();
+    const tours = await cache.getOrSet('admin:tours_all', 20000, async () => {
+      const db = await getDb();
+      return db.collection('Tours').find({ status: { $ne: 'Deleted' } }).sort({ updatedAt: -1 }).toArray();
+    });
     const filtered = tours.filter((t) => {
       if (status && String(t.status || '').toLowerCase() !== status.toLowerCase()) return false;
       if (search) {
@@ -219,7 +221,7 @@ router.post('/tours/create', async (req, res, next) => {
       updatedAt: now
     });
 
-    adminCache.clear();
+    clearAllCaches();
     await writeAuditLog({ action: 'TOUR_CREATED', category: 'Tours', actor: req.adminUser.email, ip: req.ip, details: `${code} - ${name}` });
     return res.redirect('/admin/tours');
   } catch (err) {
@@ -279,7 +281,7 @@ router.post('/tours/:id/edit', async (req, res, next) => {
     if (imageUrl) updateFields.images = [imageUrl];
 
     await db.collection('Tours').updateOne({ _id: oid }, { $set: updateFields });
-    adminCache.clear();
+    clearAllCaches();
     await writeAuditLog({ action: 'TOUR_UPDATED', category: 'Tours', actor: req.adminUser.email, ip: req.ip, details: name });
     return res.redirect('/admin/tours');
   } catch (err) {
@@ -293,7 +295,7 @@ router.post('/tours/:id/delete', async (req, res, next) => {
     const oid = tryObjectId(req.params.id);
     if (oid) {
       await db.collection('Tours').updateOne({ _id: oid }, { $set: { status: 'Deleted', updatedAt: new Date() } });
-      adminCache.clear();
+      clearAllCaches();
       await writeAuditLog({ action: 'TOUR_SOFT_DELETED', category: 'Tours', severity: 'Warning', actor: req.adminUser.email, ip: req.ip, details: String(oid) });
     }
     return res.redirect('/admin/tours');
@@ -396,7 +398,7 @@ router.post('/bookings/:id/status', async (req, res, next) => {
       }
     );
 
-    adminCache.clear();
+    clearAllCaches();
     await writeAuditLog({ action: 'BOOKING_STATUS_UPDATED', category: 'Booking', actor: req.adminUser.email, ip: req.ip, details: `${oid} -> ${nextStatus}` });
     return res.redirect(`/admin/bookings/${oid}`);
   } catch (err) {
@@ -406,11 +408,13 @@ router.post('/bookings/:id/status', async (req, res, next) => {
 
 router.get('/customers', async (req, res, next) => {
   try {
-    const db = await getDb();
     const search = String(req.query.search || '').trim().toLowerCase();
-    const customers = await db.collection('Customers').find({}, {
-      projection: { password: 0, passwordHash: 0, tokenVersion: 0 }
-    }).sort({ createdAt: -1 }).limit(100).toArray();
+    const customers = await cache.getOrSet('admin:customers_all', 20000, async () => {
+      const db = await getDb();
+      return db.collection('Customers').find({}, {
+        projection: { password: 0, passwordHash: 0, tokenVersion: 0 }
+      }).sort({ createdAt: -1 }).limit(100).toArray();
+    });
 
     const filtered = search
       ? customers.filter((c) => `${c.fullName || ''} ${c.email || ''} ${c.customerCode || ''} ${c.phoneNumber || ''}`.toLowerCase().includes(search))
@@ -429,8 +433,10 @@ router.get('/customers', async (req, res, next) => {
 
 router.get('/payments', async (req, res, next) => {
   try {
-    const db = await getDb();
-    const payments = await db.collection('Payments').find({}).sort({ paymentDate: -1 }).limit(80).toArray();
+    const payments = await cache.getOrSet('admin:payments_recent', 20000, async () => {
+      const db = await getDb();
+      return db.collection('Payments').find({}).sort({ paymentDate: -1 }).limit(80).toArray();
+    });
     const successTotal = payments
       .filter((p) => String(p.status || '').toLowerCase() === 'success')
       .reduce((acc, p) => acc + toNumber(p.amount, 0), 0);
@@ -448,8 +454,10 @@ router.get('/payments', async (req, res, next) => {
 
 router.get('/promotions', async (req, res, next) => {
   try {
-    const db = await getDb();
-    const promos = await db.collection('Promotions').find({}).sort({ priority: 1, validTo: -1 }).limit(50).toArray();
+    const promos = await cache.getOrSet('admin:promotions_all', 30000, async () => {
+      const db = await getDb();
+      return db.collection('Promotions').find({}).sort({ priority: 1, validTo: -1 }).limit(50).toArray();
+    });
     res.render('admin/promotions', {
       title: 'Khuyến mãi',
       adminSection: 'promotions',
@@ -462,8 +470,10 @@ router.get('/promotions', async (req, res, next) => {
 
 router.get('/reviews', async (req, res, next) => {
   try {
-    const db = await getDb();
-    const reviews = await db.collection('Reviews').find({}).sort({ createdAt: -1 }).limit(80).toArray();
+    const reviews = await cache.getOrSet('admin:reviews_recent', 20000, async () => {
+      const db = await getDb();
+      return db.collection('Reviews').find({}).sort({ createdAt: -1 }).limit(80).toArray();
+    });
     res.render('admin/reviews', {
       title: 'Kiểm duyệt đánh giá',
       adminSection: 'reviews',
@@ -491,6 +501,7 @@ router.post('/reviews/:id/moderate', async (req, res, next) => {
           }
         }
       );
+      clearAllCaches();
       await writeAuditLog({ action: `REVIEW_${decision.toUpperCase()}`, category: 'Moderation', actor: req.adminUser.email, ip: req.ip, details: String(oid) });
     }
     return res.redirect('/admin/reviews');

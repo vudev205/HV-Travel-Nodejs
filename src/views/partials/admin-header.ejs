@@ -35,6 +35,12 @@
       -webkit-font-smoothing: antialiased;
     }
     .tabular-nums { font-variant-numeric: tabular-nums; }
+    @keyframes hvAdminShimmer { 0% { background-position: -200% 0; } 100% { background-position: 200% 0; } }
+    .hv-skeleton {
+      background: linear-gradient(90deg, #E8EDF3 25%, #F4F7FA 50%, #E8EDF3 75%);
+      background-size: 200% 100%;
+      animation: hvAdminShimmer 1.3s ease-in-out infinite;
+    }
     .nav-item {
       position: relative;
       display: flex;

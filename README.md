@@ -67,7 +67,9 @@ flowchart LR
   3. Tự động ghi nhận giao dịch vào `Payments`, cập nhật trạng thái `Bookings` và xuất **Vé điện tử (E-Ticket)** cùng **Hóa đơn VAT 8%** chuẩn in PDF.
 - **Tra cứu đặt chỗ công khai (`/lookup`):** Xác thực bằng cặp **Mã đơn hàng + Email/Số điện thoại**, cấp cookie ký số HMAC tạm thời để xem vé và hóa đơn an toàn.
 - **Cổng thành viên (`/portal`):** Đăng ký/đăng nhập, quản lý hồ sơ, xem lịch sử đơn đặt chỗ, gửi yêu cầu hủy tour và viết đánh giá xác thực từ đơn hàng đã mua.
+- **Trợ lý AI Groq (`POST /api/ai/chat`):** Khung chat nổi chuẩn doanh nghiệp kết nối **Groq API (`openai/gpt-oss-120b`)**, nạp dữ liệu thật từ MongoDB (`Tours`, `Promotions` + ngữ cảnh tour đang xem) để tư vấn hành trình và hướng dẫn sử dụng website; hỗ trợ fallback thông minh khi chưa cấu hình API key.
 - **Đa ngôn ngữ VI / EN (`/lang/:code`):** Lưu lựa chọn qua cookie `hv_lang`.
+- **Tối ưu hiệu năng (Multi-Layer Cache & Shimmer Skeleton):** Cache RAM TTL có single-flight coalescing cho cả trang khách và toàn bộ tab `/admin/*` (tự động xóa cache khi cập nhật dữ liệu), kết hợp `Cache-Control` (`s-maxage` + `stale-while-revalidate`) cho Vercel Edge CDN và hiệu ứng Shimmer Skeleton khi tải ảnh, chuyển trang/tab, tải biểu đồ `Chart.js` và chờ AI phản hồi.
 
 ### Cổng quản trị doanh nghiệp (`/admin`)
 - **Bảng điều khiển tổng quan (`/admin`):** Dải chỉ số KPI doanh thu/đơn hàng/khách hàng/sản phẩm đồng bộ thời gian thực, **biểu đồ doanh thu tương tác `Chart.js`** (lọc 7 ngày / Tháng / Năm) và bảng đơn đặt gần nhất.
@@ -153,9 +155,11 @@ Hệ thống đọc/ghi trực tiếp trên database **`HV-Travel`** dùng chung
 ### JSON REST API
 | Method | Endpoint | Quyền truy cập | Mô tả |
 |---|---|---|---|
+| `GET` | `/api/ping` | Công khai | Kiểm tra khởi chạy Serverless, trạng thái view EJS, biến môi trường và cache |
 | `GET` | `/api/health` | Công khai | Kiểm tra trạng thái server và ping MongoDB Atlas |
-| `GET` | `/api/tours?limit=20` | Công khai | Danh sách tour mở bán kèm giá và ảnh chuẩn hóa |
+| `GET` | `/api/tours?limit=20` | Công khai | Danh sách tour mở bán kèm giá và ảnh chuẩn hóa (có Vercel Edge Cache) |
 | `GET` | `/api/tours/:idOrSlug` | Công khai | Chi tiết đầy đủ một sản phẩm tour |
+| `POST` | `/api/ai/chat` | Công khai (CSRF + Rate Limit) | Trợ lý AI Groq tư vấn tour thật từ MongoDB & hướng dẫn sử dụng website |
 | `GET` | `/api/dashboard/revenue?range=week\|month\|year` | Admin JWT | Dữ liệu doanh thu tổng hợp cho biểu đồ `Chart.js` |
 
 ### Tuyến đường giao diện chính
@@ -225,6 +229,7 @@ Dự án đã được cấu hình sẵn cho **Vercel Serverless** với [vercel
    - `MONGODB_DB`: `HV-Travel`
    - `JWT_SECRET`: Chuỗi bí mật ngẫu nhiên (64 ký tự hex)
    - `CSRF_SECRET`: Chuỗi bí mật ngẫu nhiên (64 ký tự hex)
+   - `GROQ_API_KEY`: API key từ [console.groq.com](https://console.groq.com/) cho Trợ lý AI (tùy chọn `GROQ_MODEL=openai/gpt-oss-120b`)
    - `NODE_ENV`: `production`
 4. Nhấn **Deploy** và kiểm tra endpoint `/api/health` sau khi build hoàn tất.
 

@@ -1,0 +1,214 @@
+<!-- Enterprise Groq AI Travel & Website Assistant Widget -->
+<div id="hv-ai-widget" class="fixed bottom-5 right-5 z-50 flex flex-col items-end">
+  <!-- Chat Panel -->
+  <section id="hv-ai-panel" class="mb-3 hidden w-[360px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-lg border border-line bg-white shadow-search" aria-label="Trợ lý AI HV Travel">
+    <header class="flex items-center justify-between bg-[#0A2540] px-4 py-3 text-white">
+      <div class="flex items-center gap-2.5">
+        <span class="flex size-8 items-center justify-center rounded-md bg-brand text-white">
+          <svg class="size-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8.625 9.75a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0H8.25m4.125 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0H12m4.125 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0h-.375m-13.5 3.01c0 1.6 1.123 2.994 2.707 3.227 1.087.16 2.185.283 3.293.369V21l4.184-4.183a1.14 1.14 0 01.778-.332 48.294 48.294 0 005.83-.498c1.585-.233 2.708-1.626 2.708-3.228V6.741c0-1.602-1.123-2.995-2.707-3.228A48.394 48.394 0 0012 3c-2.392 0-4.744.175-7.043.513C3.373 3.746 2.25 5.14 2.25 6.741v6.018z"/></svg>
+        </span>
+        <div>
+          <p class="text-[13.5px] font-bold leading-tight">Trợ lý HV Travel AI</p>
+          <p class="text-[11px] text-slate-300">Tư vấn tour &amp; hướng dẫn sử dụng web</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-1">
+        <button id="hv-ai-reset" type="button" title="Làm mới hội thoại" class="rounded p-1.5 text-slate-300 hover:bg-white/10 hover:text-white">
+          <svg class="size-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99"/></svg>
+        </button>
+        <button id="hv-ai-close" type="button" title="Đóng" class="rounded p-1.5 text-slate-300 hover:bg-white/10 hover:text-white">
+          <svg class="size-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Messages Container -->
+    <div id="hv-ai-messages" class="h-[330px] space-y-3 overflow-y-auto bg-canvas p-3.5 text-[13px]"></div>
+
+    <!-- Quick Suggestion Chips -->
+    <div id="hv-ai-quick" class="flex flex-wrap gap-1.5 border-t border-line bg-white px-3 py-2">
+      <button type="button" data-ai-prompt="Hướng dẫn cách đặt tour và tải vé điện tử trên HV Travel" class="rounded border border-line bg-canvas px-2 py-1 text-[11.5px] font-medium text-ink-secondary hover:border-brand hover:text-brand">Cách đặt tour &amp; tải vé</button>
+      <button type="button" data-ai-prompt="Gợi ý các tour du lịch nổi bật và giá tốt đang mở bán" class="rounded border border-line bg-canvas px-2 py-1 text-[11.5px] font-medium text-ink-secondary hover:border-brand hover:text-brand">Gợi ý tour giá tốt</button>
+      <button type="button" data-ai-prompt="Hiện tại có mã khuyến mãi nào đang áp dụng không?" class="rounded border border-line bg-canvas px-2 py-1 text-[11.5px] font-medium text-ink-secondary hover:border-brand hover:text-brand">Mã giảm giá</button>
+    </div>
+
+    <!-- Input Form -->
+    <form id="hv-ai-form" class="flex items-center gap-2 border-t border-line bg-white p-2.5">
+      <input id="hv-ai-input" type="text" maxlength="600" autocomplete="off" placeholder="<%= t('Hỏi về tour, giá, mã ưu đãi, cách đặt vé...', 'Ask about tours, prices, promos, how to book...') %>" class="flex-1 rounded-md border border-line px-3 py-2 text-[13px] text-ink-primary focus:border-brand focus:ring-1 focus:ring-brand" />
+      <button id="hv-ai-send" type="submit" class="inline-flex items-center justify-center rounded-md bg-brand px-3.5 py-2 text-[13px] font-semibold text-white hover:bg-brand-hover disabled:opacity-50">
+        <%= t('Gửi', 'Send') %>
+      </button>
+    </form>
+  </section>
+
+  <!-- Floating Toggle Button -->
+  <button id="hv-ai-toggle" type="button" class="inline-flex items-center gap-2 rounded-lg border border-[#0A2540]/15 bg-[#0A2540] px-4 py-2.5 text-[13px] font-semibold text-white shadow-search transition hover:bg-brand">
+    <svg class="size-4 text-sky-300" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8.625 9.75a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0H8.25m4.125 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0H12m4.125 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0h-.375m-13.5 3.01c0 1.6 1.123 2.994 2.707 3.227 1.087.16 2.185.283 3.293.369V21l4.184-4.183a1.14 1.14 0 01.778-.332 48.294 48.294 0 005.83-.498c1.585-.233 2.708-1.626 2.708-3.228V6.741c0-1.602-1.123-2.995-2.707-3.228A48.394 48.394 0 0012 3c-2.392 0-4.744.175-7.043.513C3.373 3.746 2.25 5.14 2.25 6.741v6.018z"/></svg>
+    <span><%= t('Trợ lý AI tư vấn', 'AI Travel Assistant') %></span>
+  </button>
+</div>
+
+<script>
+  (function () {
+    const STORAGE_KEY = 'hv_travel_ai_history_v1';
+    const panel = document.getElementById('hv-ai-panel');
+    const toggleBtn = document.getElementById('hv-ai-toggle');
+    const closeBtn = document.getElementById('hv-ai-close');
+    const resetBtn = document.getElementById('hv-ai-reset');
+    const messagesEl = document.getElementById('hv-ai-messages');
+    const form = document.getElementById('hv-ai-form');
+    const input = document.getElementById('hv-ai-input');
+    const sendBtn = document.getElementById('hv-ai-send');
+    if (!panel || !toggleBtn || !messagesEl || !form) return;
+
+    const welcomeText = '<%= t("Xin chào! Tôi là Trợ lý AI của HV Travel (Groq). Bạn có thể hỏi tôi về cách đặt tour, tra cứu vé/hóa đơn, mã giảm giá hoặc nhờ gợi ý hành trình phù hợp ngân sách.", "Hello! I am the HV Travel AI Assistant powered by Groq. Ask me how to use the website, retrieve e-tickets, or get real-time tour recommendations.") %>';
+
+    let history = [];
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(STORAGE_KEY) || '[]');
+      if (Array.isArray(saved)) history = saved.slice(-12);
+    } catch { history = []; }
+
+    function saveHistory() {
+      try { sessionStorage.setItem(STORAGE_KEY, JSON.stringify(history.slice(-12))); } catch {}
+    }
+
+    // XSS-safe renderer supporting **bold**, [label](/internal-path), and bare /internal-path links
+    function appendFormattedText(container, text) {
+      const lines = String(text || '').split('\n');
+      const tokenRegex = /(\*\*[^*]+\*\*|\[([^\]]+)\]\(\s*(\/[a-zA-Z0-9/_-]+)\s*\)|(\/(?:tours(?:\/[a-zA-Z0-9_-]+)?|destinations|promotions|inspiration(?:\/[a-zA-Z0-9_-]+)?|lookup|portal|contact|about|auth\/login|auth\/register|booking\/create\/[a-zA-Z0-9_-]+)))/g;
+      lines.forEach((line, i) => {
+        if (i > 0) container.appendChild(document.createElement('br'));
+        let lastIdx = 0;
+        let m;
+        tokenRegex.lastIndex = 0;
+        while ((m = tokenRegex.exec(line)) !== null) {
+          if (m.index > lastIdx) {
+            container.appendChild(document.createTextNode(line.slice(lastIdx, m.index)));
+          }
+          const full = m[1];
+          if (full.startsWith('**') && full.endsWith('**')) {
+            const strong = document.createElement('strong');
+            strong.className = 'font-semibold';
+            strong.textContent = full.slice(2, -2);
+            container.appendChild(strong);
+          } else if (m[2] && m[3]) {
+            const a = document.createElement('a');
+            a.href = m[3];
+            a.textContent = m[2];
+            a.className = 'font-semibold text-brand underline hover:text-brand-hover';
+            container.appendChild(a);
+          } else if (m[4]) {
+            const a = document.createElement('a');
+            a.href = m[4];
+            a.textContent = m[4];
+            a.className = 'font-semibold text-brand underline hover:text-brand-hover';
+            container.appendChild(a);
+          }
+          lastIdx = m.index + full.length;
+        }
+        if (lastIdx < line.length) {
+          container.appendChild(document.createTextNode(line.slice(lastIdx)));
+        }
+      });
+    }
+
+    function renderBubble(role, text) {
+      const wrap = document.createElement('div');
+      wrap.className = role === 'user' ? 'flex justify-end' : 'flex justify-start';
+      const bubble = document.createElement('div');
+      bubble.className = role === 'user'
+        ? 'max-w-[85%] rounded-lg bg-brand px-3 py-2 text-white leading-relaxed'
+        : 'max-w-[88%] rounded-lg border border-line bg-white px-3 py-2 text-ink-primary leading-relaxed';
+      appendFormattedText(bubble, text);
+      wrap.appendChild(bubble);
+      messagesEl.appendChild(wrap);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+
+    function renderAll() {
+      messagesEl.innerHTML = '';
+      renderBubble('assistant', welcomeText);
+      history.forEach((m) => renderBubble(m.role, m.content));
+    }
+
+    function showThinkingSkeleton() {
+      const wrap = document.createElement('div');
+      wrap.id = 'hv-ai-skeleton';
+      wrap.className = 'flex justify-start';
+      wrap.innerHTML = '<div class="w-[75%] space-y-2 rounded-lg border border-line bg-white p-3"><div class="hv-skeleton h-3 w-11/12 rounded"></div><div class="hv-skeleton h-3 w-4/5 rounded"></div><div class="hv-skeleton h-3 w-1/2 rounded"></div></div>';
+      messagesEl.appendChild(wrap);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+
+    function hideThinkingSkeleton() {
+      const sk = document.getElementById('hv-ai-skeleton');
+      if (sk) sk.remove();
+    }
+
+    let busy = false;
+    async function sendPrompt(text) {
+      const clean = String(text || '').trim();
+      if (!clean || busy) return;
+      busy = true;
+      sendBtn.disabled = true;
+      input.value = '';
+      renderBubble('user', clean);
+      showThinkingSkeleton();
+
+      const csrf = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+      try {
+        const res = await fetch('/api/ai/chat', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-csrf-token': csrf
+          },
+          body: JSON.stringify({
+            message: clean,
+            history: history.slice(-8),
+            currentPath: window.location.pathname
+          })
+        });
+        const data = await res.json().catch(() => ({}));
+        hideThinkingSkeleton();
+        const reply = res.ok && data.reply
+          ? data.reply
+          : (data.error || 'Trợ lý tạm thời bận. Bạn vui lòng thử lại sau vài giây hoặc gọi 1900 1808.');
+        renderBubble('assistant', reply);
+        if (res.ok && data.reply) {
+          history.push({ role: 'user', content: clean }, { role: 'assistant', content: reply });
+          saveHistory();
+        }
+      } catch {
+        hideThinkingSkeleton();
+        renderBubble('assistant', 'Không thể kết nối máy chủ AI lúc này. Vui lòng kiểm tra mạng và thử lại.');
+      } finally {
+        busy = false;
+        sendBtn.disabled = false;
+        input.focus();
+      }
+    }
+
+    toggleBtn.addEventListener('click', () => {
+      panel.classList.toggle('hidden');
+      if (!panel.classList.contains('hidden')) {
+        if (!messagesEl.hasChildNodes()) renderAll();
+        input.focus();
+      }
+    });
+    closeBtn.addEventListener('click', () => panel.classList.add('hidden'));
+    resetBtn.addEventListener('click', () => {
+      history = [];
+      saveHistory();
+      renderAll();
+    });
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      sendPrompt(input.value);
+    });
+    document.querySelectorAll('[data-ai-prompt]').forEach((btn) => {
+      btn.addEventListener('click', () => sendPrompt(btn.getAttribute('data-ai-prompt')));
+    });
+  })();
+</script>

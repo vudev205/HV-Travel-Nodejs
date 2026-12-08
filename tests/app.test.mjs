@@ -154,3 +154,44 @@ test('Authenticated Admin flow: login + all Admin SSR pages + /api/dashboard/rev
   assert.ok(Array.isArray(revJson.labels) && revJson.labels.length === 12);
   assert.ok(Array.isArray(revJson.values) && revJson.values.length === 12);
 });
+
+test('Public Cache-Control headers, hero tagline removal, and Groq AI chat endpoint (with CSRF)', async () => {
+  const homeRes = await fetch(`${baseUrl}/`);
+  assert.equal(homeRes.status, 200);
+  const cc = homeRes.headers.get('cache-control') || '';
+  assert.ok(cc.includes('s-maxage='), `Expected Edge Cache-Control s-maxage on /, got "${cc}"`);
+  const homeHtml = await homeRes.text();
+  assert.ok(!homeHtml.includes('Nền tảng đặt tour & vé trực tuyến chuẩn doanh nghiệp'), 'Removed hero tagline should not be present');
+  assert.ok(homeHtml.includes('hv-ai-widget'), 'AI chat widget must be mounted on public pages');
+
+  const apiToursRes = await fetch(`${baseUrl}/api/tours`);
+  assert.equal(apiToursRes.status, 200);
+  assert.ok((apiToursRes.headers.get('cache-control') || '').includes('s-maxage='), 'Expected Edge cache on /api/tours');
+
+  // CSRF check: POST /api/ai/chat without CSRF must return 403
+  const noCsrf = await fetch(`${baseUrl}/api/ai/chat`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ message: 'Gợi ý tour' })
+  });
+  assert.equal(noCsrf.status, 403);
+
+  // Valid CSRF + live Groq / catalog-grounded response
+  const metaMatch = homeHtml.match(/name="csrf-token"\s+content="([^"]+)"/);
+  assert.ok(metaMatch, 'Missing csrf-token meta tag');
+  const cookieHeader = homeRes.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+
+  const aiRes = await fetch(`${baseUrl}/api/ai/chat`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-csrf-token': metaMatch[1],
+      cookie: cookieHeader
+    },
+    body: JSON.stringify({ message: 'Hướng dẫn đặt tour và tải vé điện tử trên HV Travel', currentPath: '/' })
+  });
+  assert.equal(aiRes.status, 200);
+  const aiJson = await aiRes.json();
+  assert.ok(typeof aiJson.reply === 'string' && aiJson.reply.length > 20, 'Expected non-empty AI reply');
+  assert.ok(['groq', 'fallback'].includes(aiJson.mode));
+});

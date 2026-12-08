@@ -50,6 +50,16 @@
       </div>
     </div>
     <div class="relative h-[270px] w-full">
+      <div id="revenue-chart-skeleton" class="absolute inset-0 z-10 flex items-end gap-3 bg-white px-4 pb-6 pt-8">
+        <div class="hv-skeleton h-[42%] flex-1 rounded-sm"></div>
+        <div class="hv-skeleton h-[68%] flex-1 rounded-sm"></div>
+        <div class="hv-skeleton h-[55%] flex-1 rounded-sm"></div>
+        <div class="hv-skeleton h-[84%] flex-1 rounded-sm"></div>
+        <div class="hv-skeleton h-[61%] flex-1 rounded-sm"></div>
+        <div class="hv-skeleton h-[92%] flex-1 rounded-sm"></div>
+        <div class="hv-skeleton h-[73%] flex-1 rounded-sm"></div>
+        <div class="hv-skeleton h-[50%] flex-1 rounded-sm"></div>
+      </div>
       <canvas id="revenueChart"></canvas>
     </div>
   </div>
@@ -133,9 +143,11 @@
   (function () {
     let chartInstance = null;
     const ctx = document.getElementById('revenueChart');
+    const chartSkeleton = document.getElementById('revenue-chart-skeleton');
     if (!ctx || typeof Chart === 'undefined') return;
 
     async function loadRevenue(range) {
+      if (chartSkeleton) chartSkeleton.classList.remove('hidden');
       try {
         const res = await fetch('/api/dashboard/revenue?range=' + encodeURIComponent(range));
         if (!res.ok) return;
@@ -179,6 +191,8 @@
         });
       } catch (e) {
         console.error('Chart error', e);
+      } finally {
+        if (chartSkeleton) chartSkeleton.classList.add('hidden');
       }
     }
 

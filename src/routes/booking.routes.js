@@ -1,6 +1,7 @@
 const express = require('express');
 const { getDb, tryObjectId } = require('../config/db');
 const { writeAuditLog } = require('../middlewares/security');
+const cache = require('../services/cache');
 const {
   toNumber,
   getTourStartingPrice,
@@ -152,6 +153,7 @@ router.post('/create', async (req, res, next) => {
     };
 
     const result = await db.collection('Bookings').insertOne(doc);
+    cache.invalidatePrefix('admin:');
     const insertedId = String(result.insertedId);
 
     // Issue HMAC proof cookie for guest ownership (anti-IDOR)
@@ -254,6 +256,7 @@ router.post('/pay/:id', async (req, res, next) => {
       paymentDate: now,
       status: isInstantOnline ? 'Success' : 'Pending'
     });
+    cache.invalidatePrefix('admin:');
 
     await writeAuditLog({
       action: 'BOOKING_PAYMENT_PROCESSED',

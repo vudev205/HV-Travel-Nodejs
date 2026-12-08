@@ -3,6 +3,7 @@ const bcrypt = require('bcryptjs');
 const { getDb, tryObjectId } = require('../config/db');
 const { signCustomerSession, clearCustomerSession, requireCustomer } = require('../middlewares/auth');
 const { authRateLimiter, isSafeLocalUrl, writeAuditLog } = require('../middlewares/security');
+const cache = require('../services/cache');
 
 const router = express.Router();
 
@@ -219,6 +220,7 @@ router.post('/portal/review', requireCustomer, async (req, res, next) => {
       moderationStatus: 'Pending',
       createdAt: new Date()
     });
+    cache.invalidatePrefix('admin:');
 
     return res.redirect('/portal?msg=review_submitted');
   } catch (err) {

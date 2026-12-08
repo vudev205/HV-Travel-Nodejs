@@ -1,6 +1,7 @@
 const express = require('express');
 const { getDb, tryObjectId } = require('../config/db');
 const { isSafeLocalUrl, writeAuditLog } = require('../middlewares/security');
+const cache = require('../services/cache');
 const {
   toNumber,
   getTourStartingPrice,
@@ -24,27 +25,28 @@ router.get('/lang/:code', (req, res) => {
 
 router.get('/', async (req, res, next) => {
   try {
-    const db = await getDb();
-    const [tours, articles, promos] = await Promise.all([
-      db.collection('Tours').find({ status: { $ne: 'Deleted' } }).sort({ rating: -1, createdAt: -1 }).limit(24).toArray(),
-      db.collection('TravelArticles').find({ isPublished: { $ne: false } }).sort({ publishedAt: -1 }).limit(4).toArray(),
-      db.collection('Promotions').find({ isActive: true }).sort({ priority: 1 }).limit(6).toArray()
-    ]);
+    const data = await cache.getOrSet('public:home', 45000, async () => {
+      const db = await getDb();
+      const [tours, articles, promos] = await Promise.all([
+        db.collection('Tours').find({ status: { $ne: 'Deleted' } }).sort({ rating: -1, createdAt: -1 }).limit(24).toArray(),
+        db.collection('TravelArticles').find({ isPublished: { $ne: false } }).sort({ publishedAt: -1 }).limit(4).toArray(),
+        db.collection('Promotions').find({ isActive: true }).sort({ priority: 1 }).limit(6).toArray()
+      ]);
 
-    const featuredTours = tours.slice(0, 8);
-    const regionCounts = {};
-    for (const t of tours) {
-      const reg = t.destination?.region || 'Việt Nam';
-      regionCounts[reg] = (regionCounts[reg] || 0) + 1;
-    }
+      const featuredTours = tours.slice(0, 8);
+      const regionCounts = {};
+      for (const t of tours) {
+        const reg = t.destination?.region || 'Việt Nam';
+        regionCounts[reg] = (regionCounts[reg] || 0) + 1;
+      }
+      return { featuredTours, articles, promos, regionCounts };
+    });
 
+    cache.setPublicPageCache(req, res, 30, 120);
     res.render('public/home', {
       title: res.locals.t('Trang chủ', 'Home'),
       activePage: 'home',
-      featuredTours,
-      articles,
-      promos,
-      regionCounts
+      ...data
     });
   } catch (err) {
     next(err);
@@ -53,7 +55,6 @@ router.get('/', async (req, res, next) => {
 
 router.get('/tours', async (req, res, next) => {
   try {
-    const db = await getDb();
     const search = String(req.query.search || '').trim();
     const region = String(req.query.region || '').trim();
     const sort = String(req.query.sort || '').trim();
@@ -63,7 +64,10 @@ router.get('/tours', async (req, res, next) => {
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
     const pageSize = 9;
 
-    const allTours = await db.collection('Tours').find({ status: { $ne: 'Deleted' } }).toArray();
+    const allTours = await cache.getOrSet('public:tours_all', 45000, async () => {
+      const db = await getDb();
+      return db.collection('Tours').find({ status: { $ne: 'Deleted' } }).toArray();
+    });
 
     const regionsSet = new Set();
     allTours.forEach((t) => {
@@ -105,6 +109,7 @@ router.get('/tours', async (req, res, next) => {
     const safePage = Math.min(page, totalPages);
     const items = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
 
+    cache.setPublicPageCache(req, res, 25, 90);
     res.render('public/tours', {
       title: res.locals.t('Tour du lịch', 'Tours'),
       activePage: 'tours',
@@ -163,8 +168,10 @@ router.get('/tours/:idOrSlug', async (req, res, next) => {
 
 router.get('/destinations', async (req, res, next) => {
   try {
-    const db = await getDb();
-    const tours = await db.collection('Tours').find({ status: { $ne: 'Deleted' } }).toArray();
+    const tours = await cache.getOrSet('public:tours_all', 45000, async () => {
+      const db = await getDb();
+      return db.collection('Tours').find({ status: { $ne: 'Deleted' } }).toArray();
+    });
     const byRegion = new Map();
     for (const t of tours) {
       const reg = t.destination?.region || 'Việt Nam';
@@ -177,6 +184,7 @@ router.get('/destinations', async (req, res, next) => {
       tours: list
     }));
 
+    cache.setPublicPageCache(req, res, 45, 180);
     res.render('public/destinations', {
       title: res.locals.t('Điểm đến', 'Destinations'),
       activePage: 'destinations',
@@ -189,13 +197,16 @@ router.get('/destinations', async (req, res, next) => {
 
 router.get('/promotions', async (req, res, next) => {
   try {
-    const db = await getDb();
-    const promos = await db.collection('Promotions')
-      .find({ isActive: true })
-      .sort({ priority: 1, validTo: -1 })
-      .limit(24)
-      .toArray();
+    const promos = await cache.getOrSet('public:promos', 60000, async () => {
+      const db = await getDb();
+      return db.collection('Promotions')
+        .find({ isActive: true })
+        .sort({ priority: 1, validTo: -1 })
+        .limit(24)
+        .toArray();
+    });
 
+    cache.setPublicPageCache(req, res, 45, 180);
     res.render('public/promotions', {
       title: res.locals.t('Khuyến mãi', 'Deals & Vouchers'),
       activePage: 'promotions',
@@ -208,18 +219,16 @@ router.get('/promotions', async (req, res, next) => {
 
 router.get('/inspiration', async (req, res, next) => {
   try {
-    const db = await getDb();
     const category = String(req.query.category || '').trim();
-    const query = { isPublished: { $ne: false } };
-    if (category) query.category = category;
+    const allArticles = await cache.getOrSet('public:articles', 60000, async () => {
+      const db = await getDb();
+      return db.collection('TravelArticles').find({ isPublished: { $ne: false } }).sort({ publishedAt: -1 }).limit(30).toArray();
+    });
 
-    const [articles, allArticles] = await Promise.all([
-      db.collection('TravelArticles').find(query).sort({ publishedAt: -1 }).limit(30).toArray(),
-      db.collection('TravelArticles').find({ isPublished: { $ne: false } }, { projection: { category: 1 } }).toArray()
-    ]);
-
+    const articles = category ? allArticles.filter((a) => a.category === category) : allArticles;
     const categories = Array.from(new Set(allArticles.map((a) => a.category).filter(Boolean)));
 
+    cache.setPublicPageCache(req, res, 45, 180);
     res.render('public/inspiration', {
       title: res.locals.t('Cẩm nang du lịch', 'Travel Guide'),
       activePage: 'inspiration',

@@ -91,6 +91,15 @@ const apiRateLimiter = rateLimit({
   validate: false
 });
 
+const aiRateLimiter = rateLimit({
+  windowMs: 5 * 60 * 1000,
+  max: 25,
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: false,
+  message: { error: 'Bạn đang gửi câu hỏi hơi nhanh. Vui lòng chờ ít phút rồi thử lại.' }
+});
+
 function isSafeLocalUrl(url) {
   if (!url || typeof url !== 'string') return false;
   return url.startsWith('/') && !url.startsWith('//') && !url.startsWith('/\\');
@@ -121,6 +130,7 @@ module.exports = {
   csrfProtection,
   authRateLimiter,
   apiRateLimiter,
+  aiRateLimiter,
   isSafeLocalUrl,
   writeAuditLog
 };
