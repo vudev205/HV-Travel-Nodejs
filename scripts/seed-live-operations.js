@@ -261,7 +261,6 @@ async function run() {
     const minGroupSize = 6;
 
     const departures = [];
-    let tourTotalActivePax = 0;
 
     // A) Half of the tours (5 routes) have a live group CURRENTLY IN PROGRESS TODAY!
     if (tIdx < 5) {
@@ -475,7 +474,6 @@ async function run() {
         status: enrolled >= minGroupSize ? 'Guaranteed' : 'Pooling'
       });
 
-      tourTotalActivePax += enrolled;
       if (enrolled >= minGroupSize) totalGuaranteedUpcoming += 1;
       else totalPoolingUpcoming += 1;
     }

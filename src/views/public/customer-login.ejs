@@ -30,8 +30,21 @@
           </div>
           <input id="password" name="password" type="password" required autocomplete="current-password" class="mt-1.5 w-full rounded-md border border-line px-3.5 py-2.5 text-[14px] focus:border-brand focus:ring-1 focus:ring-brand" />
         </div>
+        <%- include('../partials/recaptcha-widget') %>
         <button type="submit" class="w-full rounded-md bg-brand px-4 py-2.5 text-[14px] font-semibold text-white hover:bg-brand-hover transition-colors"><%= t('Đăng nhập', 'Sign In') %></button>
       </form>
+
+      <div class="my-5 flex items-center gap-3">
+        <div class="h-px flex-1 bg-line"></div>
+        <span class="text-[11.5px] font-medium text-ink-muted"><%= t('hoặc không cần mật khẩu', 'or passwordless') %></span>
+        <div class="h-px flex-1 bg-line"></div>
+      </div>
+
+      <button type="button" data-passkey-login="customer" data-status-target="customer-passkey-login-status" class="flex w-full items-center justify-center gap-2 rounded-md border border-line bg-white px-4 py-2.5 text-[13.5px] font-semibold text-[#0A2540] hover:border-brand hover:bg-canvas transition-colors">
+        <svg class="size-4 shrink-0 text-brand" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 5.25a3 3 0 013 3m3 0a6 6 0 01-7.029 5.912c-.563-.097-1.159.026-1.563.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.818c0-.597.237-1.17.659-1.591l6.499-6.499c.404-.404.527-1 .43-1.563A6 6 0 1121.75 8.25z"/></svg>
+        <span><%= t('Đăng nhập bằng Passkey / Windows Hello', 'Sign in with Passkey / Biometrics') %></span>
+      </button>
+      <p id="customer-passkey-login-status" class="mt-2.5 hidden rounded-md border px-3 py-2 text-[12px] font-medium"></p>
 
       <div class="mt-6 border-t border-line pt-4 text-center text-[13px] text-ink-secondary">
         <%= t('Chưa có tài khoản?', 'New to HV Travel?') %>
@@ -41,4 +54,5 @@
   </div>
 </section>
 
+<script nonce="<%= cspNonce %>" src="/js/hv-passkey.js?v=<%= typeof assetVersion !== 'undefined' ? assetVersion : '1' %>" defer></script>
 <%- include('../partials/public-footer') %>

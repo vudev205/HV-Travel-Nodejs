@@ -1,0 +1,120 @@
+<%# Customer portal · Standalone clean Two-Factor Authentication tab panel. Locals: twoFa, message, csrfToken %>
+<% const tfa = (typeof twoFa !== 'undefined' && twoFa) ? twoFa : { enabled: false, pending: false }; %>
+<% const tfaMessages = {
+  '2fa_disabled': ['ok', t('Đã tắt xác thực 2 lớp. Thông báo xác nhận đã được gửi tới email của bạn.', 'Two-factor authentication is off. A confirmation was emailed to you.')],
+  '2fa_reset': ['warn', t('Đã tắt xác thực 2 lớp qua khôi phục email. Bạn có thể thiết lập lại bất kỳ lúc nào.', '2FA was turned off via email recovery. You can set it up again anytime.')],
+  '2fa_bad_code': ['err', t('Mã 6 số không đúng. Kiểm tra lại mã trên ứng dụng (mã đổi mỗi 30 giây) và đảm bảo giờ điện thoại đặt tự động.', 'Wrong 6-digit code. Check your app (codes refresh every 30 s) and ensure automatic phone time.')],
+  '2fa_bad_password': ['err', t('Mật khẩu hiện tại không chính xác.', 'Current password is incorrect.')],
+  '2fa_locked': ['err', t('Nhập sai mã quá 5 lần — vui lòng thử lại sau 15 phút.', 'Too many wrong codes — please wait 15 minutes.')],
+  '2fa_expired': ['err', t('Phiên thiết lập đã hết hạn (15 phút). Vui lòng bắt đầu lại.', 'Setup session expired (15 minutes). Please start again.')],
+  '2fa_recovery_used': ['warn', t('Bạn vừa đăng nhập bằng mã dự phòng. Mã đó đã hết hiệu lực.', 'You signed in with a recovery code. That code has been used.')],
+  '2fa_recovery_low': ['warn', t('Bạn sắp hết mã dự phòng. Hãy tạo bộ mã mới bên dưới.', 'You are running low on recovery codes. Generate a new set below.')]
+}; %>
+<% const tfaMsg = tfaMessages[message]; %>
+
+<header class="flex flex-wrap items-center justify-between gap-3 border-b border-line px-6 py-4">
+  <div>
+    <div class="flex items-center gap-2">
+      <h2 class="text-[16px] font-bold text-ink-primary"><%= t('Xác thực 2 lớp', 'Two-step verification') %></h2>
+      <% if (tfa.enabled) { %>
+        <span class="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700"><%= t('Đang bật', 'On') %></span>
+      <% } else { %>
+        <span class="rounded-full bg-canvas px-2.5 py-0.5 text-[11px] font-semibold text-ink-muted"><%= t('Đang tắt', 'Off') %></span>
+      <% } %>
+    </div>
+    <p class="mt-0.5 text-[12.5px] text-ink-muted"><%= t('Thêm mã 6 số từ ứng dụng trên điện thoại mỗi khi đăng nhập để bảo vệ tài khoản.', 'Require a 6-digit app code whenever you sign in to protect your account.') %></p>
+  </div>
+</header>
+
+<div class="p-6 space-y-4">
+  <% if (tfaMsg) { %>
+    <div class="rounded-lg border px-3.5 py-2.5 text-[13px] font-medium <%= tfaMsg[0] === 'ok' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : (tfaMsg[0] === 'warn' ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-red-200 bg-red-50 text-red-700') %>"><%= tfaMsg[1] %></div>
+  <% } %>
+
+  <% if (!tfa.enabled && !tfa.pending) { %>
+    <div class="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-line bg-canvas/50 p-5">
+      <div>
+        <p class="text-[14px] font-bold text-ink-primary"><%= t('Ứng dụng xác thực (Google Authenticator / Authy)', 'Authenticator app') %></p>
+        <p class="mt-1 max-w-[520px] text-[12.5px] leading-relaxed text-ink-secondary"><%= t('Mỗi lần đăng nhập, ngoài mật khẩu bạn nhập thêm mã 6 số đổi mới sau mỗi 30 giây. Thiết lập chỉ mất chưa đến 1 phút.', 'Each sign-in asks for a 6-digit code refreshing every 30 seconds. Setup takes less than a minute.') %></p>
+      </div>
+      <form method="post" action="/portal/2fa/start">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+        <button type="submit" class="rounded-lg bg-brand px-4 py-2 text-[13px] font-semibold text-white hover:bg-brand-hover transition-colors"><%= t('Bắt đầu thiết lập', 'Set up now') %></button>
+      </form>
+    </div>
+  <% } %>
+
+  <% if (tfa.pending) { %>
+    <div class="rounded-xl border border-line bg-canvas/40 p-5 space-y-5">
+      <div>
+        <p class="text-[13.5px] font-bold text-ink-primary">1. <%= t('Quét mã QR bằng Google Authenticator, Authy hoặc Microsoft Authenticator', 'Scan the QR code with your authenticator app') %></p>
+        <div class="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-[auto_minmax(0,1fr)] items-start">
+          <div class="inline-flex flex-col items-center rounded-lg border border-line bg-white p-2.5">
+            <%- tfa.qrSvg %>
+          </div>
+          <div class="rounded-lg border border-line bg-white p-4 text-[12.5px]">
+            <p class="font-semibold text-ink-primary"><%= t('Nhập khóa thủ công', 'Enter key manually') %></p>
+            <dl class="mt-2 space-y-1.5 text-[12px]">
+              <div class="flex flex-wrap gap-1.5">
+                <dt class="text-ink-muted"><%= t('Tài khoản:', 'Account:') %></dt>
+                <dd class="font-medium text-ink-primary"><%= tfa.issuer %> (<%= tfa.accountName %>)</dd>
+              </div>
+              <div class="flex flex-wrap gap-1.5">
+                <dt class="text-ink-muted"><%= t('Loại mã:', 'Code type:') %></dt>
+                <dd class="text-ink-primary"><%= t('Mã 6 số đổi mỗi 30 giây', '6-digit code refreshing every 30 s') %></dd>
+              </div>
+            </dl>
+            <div class="mt-3 flex flex-wrap items-center gap-2">
+              <code id="tfa-manual-key" class="select-all rounded border border-line bg-canvas px-2.5 py-1.5 font-mono text-[13px] font-bold tracking-wider text-brand"><% String(tfa.manualKey || '').split(' ').forEach((group, i) => { %><%= i ? ' ' : '' %><span class="inline-block whitespace-nowrap"><%= group %></span><% }) %></code>
+              <button type="button" data-copy-code="<%= tfa.rawKey %>" data-copied-label="<%= t('Đã sao chép ✓', 'Copied ✓') %>" class="rounded-md border border-brand bg-white px-2.5 py-1 text-[12px] font-semibold text-brand hover:bg-brand-tint"><%= t('Sao chép', 'Copy') %></button>
+            </div>
+            <a href="<%= tfa.otpauthUri %>" class="mt-3 inline-flex items-center rounded-md border border-line bg-canvas px-2.5 py-1 text-[12px] font-semibold text-ink-primary hover:border-brand hover:text-brand md:hidden">
+              <%= t('Mở trực tiếp trong ứng dụng xác thực', 'Open in authenticator app') %>
+            </a>
+          </div>
+        </div>
+      </div>
+
+      <div class="border-t border-line pt-4">
+        <p class="text-[13.5px] font-bold text-ink-primary">2. <%= t('Nhập mã 6 số hiển thị trên ứng dụng để hoàn tất', 'Enter the 6-digit code to finish') %></p>
+        <div class="mt-2.5 flex flex-wrap items-center gap-2">
+          <form method="post" action="/portal/2fa/enable" class="flex flex-wrap items-center gap-2">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+            <input name="totpCode" type="text" inputmode="numeric" pattern="[0-9 ]{6,7}" maxlength="7" required autocomplete="one-time-code" placeholder="123456" aria-label="<%= t('Mã 6 số', '6-digit code') %>" class="w-[144px] rounded-lg border border-line bg-white px-3 py-2 font-mono text-[15px] font-bold tracking-[0.25em] tabular-nums focus:border-brand focus:ring-1 focus:ring-brand" />
+            <button type="submit" class="rounded-lg bg-brand px-4 py-2 text-[13px] font-semibold text-white hover:bg-brand-hover"><%= t('Xác nhận bật', 'Confirm & enable') %></button>
+          </form>
+          <form method="post" action="/portal/2fa/cancel">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+            <button type="submit" class="rounded-lg border border-line bg-white px-3.5 py-2 text-[13px] font-medium text-ink-secondary hover:text-ink-primary"><%= t('Hủy', 'Cancel') %></button>
+          </form>
+        </div>
+      </div>
+    </div>
+  <% } %>
+
+  <% if (tfa.enabled) { %>
+    <div class="rounded-lg border border-emerald-200 bg-emerald-50/60 px-4 py-3 text-[13px] font-medium text-emerald-900">
+      <%= t('Xác thực 2 lớp đang bảo vệ tài khoản của bạn · Còn lại', 'Two-step verification is active ·') %> <strong class="tabular-nums"><%= tfa.recoveryRemaining %>/6</strong> <%= t('mã dự phòng.', 'recovery codes left.') %>
+    </div>
+
+    <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+      <form method="post" action="/portal/2fa/recovery-codes" class="rounded-xl border border-line bg-canvas/40 p-4 space-y-2.5">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+        <p class="text-[13.5px] font-bold text-ink-primary"><%= t('Tạo lại bộ mã dự phòng', 'Generate new recovery codes') %></p>
+        <p class="text-[12px] text-ink-muted"><%= t('Bộ mã mới sẽ thay thế hoàn toàn các mã cũ.', 'New codes will invalidate all previous ones.') %></p>
+        <input name="currentPassword" type="password" required autocomplete="current-password" placeholder="<%= t('Mật khẩu hiện tại', 'Current password') %>" class="w-full rounded-lg border border-line bg-white px-3 py-2 text-[13px]" />
+        <input name="code" type="text" required maxlength="12" autocomplete="one-time-code" placeholder="<%= t('Mã 6 số từ ứng dụng', '6-digit app code') %>" class="w-full rounded-lg border border-line bg-white px-3 py-2 font-mono text-[13px]" />
+        <button type="submit" class="w-full rounded-lg border border-brand bg-white px-3.5 py-2 text-[12.5px] font-semibold text-brand hover:bg-brand-tint"><%= t('Tạo bộ mã mới', 'Generate codes') %></button>
+      </form>
+
+      <form method="post" action="/portal/2fa/disable" class="rounded-xl border border-red-100 bg-red-50/30 p-4 space-y-2.5" data-confirm="<%= t('Tắt xác thực 2 lớp cho tài khoản này?', 'Turn off two-step verification?') %>">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+        <p class="text-[13.5px] font-bold text-ink-primary"><%= t('Tắt xác thực 2 lớp', 'Turn off two-step verification') %></p>
+        <p class="text-[12px] text-ink-muted"><%= t('Cần nhập mật khẩu và mã 6 số (hoặc mã dự phòng).', 'Requires your password and a 6-digit or recovery code.') %></p>
+        <input name="currentPassword" type="password" required autocomplete="current-password" placeholder="<%= t('Mật khẩu hiện tại', 'Current password') %>" class="w-full rounded-lg border border-line bg-white px-3 py-2 text-[13px]" />
+        <input name="code" type="text" required maxlength="12" autocomplete="one-time-code" placeholder="<%= t('Mã 6 số hoặc mã dự phòng', '6-digit or recovery code') %>" class="w-full rounded-lg border border-line bg-white px-3 py-2 font-mono text-[13px]" />
+        <button type="submit" class="w-full rounded-lg border border-red-200 bg-white px-3.5 py-2 text-[12.5px] font-semibold text-red-700 hover:bg-red-50"><%= t('Xác nhận tắt', 'Turn off') %></button>
+      </form>
+    </div>
+  <% } %>
+</div>

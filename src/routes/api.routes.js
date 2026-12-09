@@ -9,6 +9,8 @@ const {
   aiRateLimiter,
   checkAiTokenGuard,
   paymentRateLimiter,
+  searchRateLimiter,
+  requireApiClientToken,
   writeAuditLog
 } = require('../middlewares/security');
 const {
@@ -17,17 +19,27 @@ const {
   getTourCover,
   getTourDurationText,
   generateBookingCode,
-  signBookingAccessToken
+  issueBookingAccessCookie,
+  sanitizeRichHtml
 } = require('../services/dataHelpers');
 const cache = require('../services/cache');
 const { askGroqAssistant } = require('../services/groqAi');
 const { recommendTours, getOrTrainModel, updateInteractionOnline } = require('../services/svdRecommender');
 const { isSmtpConfigured } = require('../services/emailService');
 const {
+  exportBackupSnapshot,
+  verifyBackupSnapshot,
+  restoreBackupSnapshot,
+  recordBackupRunMetadata
+} = require('../services/backupService');
+const { isSafeExternalHttpsUrl } = require('../middlewares/security');
+const crypto = require('crypto');
+const {
   verifyVnpayCallback,
   verifyMomoCallback,
   settleGatewayTransaction
 } = require('../services/paymentGateway');
+const { verifyZalopayCallback } = require('../services/qrPayments');
 const {
   getTourDepartures,
   calculateBookingPricing,
@@ -37,9 +49,18 @@ const {
 const router = express.Router();
 router.use(apiRateLimiter);
 
+// Token-gated responses differ per client, so shared/CDN caches must never store or replay them
+function setClientBoundCache(res, maxAgeSec) {
+  res.set('Cache-Control', `private, max-age=${maxAgeSec}`);
+  res.vary('X-HV-Client');
+}
+
 router.get('/ping', (req, res) => {
+  if (process.env.NODE_ENV === 'production') {
+    return res.json({ ok: true, status: 'healthy', timestamp: new Date().toISOString() });
+  }
   const viewsDir = req.app.get('views');
-  res.json({
+  return res.json({
     ok: true,
     runtime: 'nodejs-express',
     nodeVersion: process.version,
@@ -216,13 +237,7 @@ router.post('/ai/book', paymentRateLimiter, async (req, res) => {
     cache.invalidatePrefix('departures:');
     const insertedId = String(result.insertedId);
 
-    const token = signBookingAccessToken(insertedId);
-    res.cookie(`hv_bk_${insertedId}`, token, {
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: process.env.NODE_ENV === 'production',
-      maxAge: 1000 * 60 * 60 * 6
-    });
+    issueBookingAccessCookie(res, insertedId, 1000 * 60 * 60 * 6);
 
     await writeAuditLog({
       action: 'AI_BOOKING_CREATED',
@@ -248,10 +263,10 @@ router.post('/ai/book', paymentRateLimiter, async (req, res) => {
   }
 });
 
-router.get('/ml/status', async (req, res, next) => {
+router.get('/ml/status', requireApiClientToken, async (req, res, next) => {
   try {
     const model = await getOrTrainModel();
-    cache.setPublicApiCache(res, 15, 60, 180);
+    setClientBoundCache(res, 30);
     res.json({
       version: model.version,
       algorithm: model.algorithm,
@@ -266,7 +281,7 @@ router.get('/ml/status', async (req, res, next) => {
   }
 });
 
-router.post('/ml/recommend', async (req, res, next) => {
+router.post('/ml/recommend', requireApiClientToken, searchRateLimiter, async (req, res, next) => {
   try {
     const viewedTourIds = Array.isArray(req.body?.viewedTourIds) ? req.body.viewedTourIds.slice(0, 12) : [];
     const excludeTourId = req.body?.excludeTourId ? String(req.body.excludeTourId) : null;
@@ -288,9 +303,78 @@ router.get('/health', async (req, res) => {
   try {
     const db = await getDb();
     await db.command({ ping: 1 });
-    return res.json({ status: 'ok', runtime: 'nodejs-express', database: db.databaseName, timestamp: new Date().toISOString() });
+    return res.json({
+      status: 'ok',
+      runtime: 'nodejs-express',
+      ...(process.env.NODE_ENV === 'production' ? {} : { database: db.databaseName }),
+      timestamp: new Date().toISOString()
+    });
   } catch (err) {
-    return res.status(503).json({ status: 'error', message: err.message });
+    return res.status(503).json({
+      status: 'error',
+      message: process.env.NODE_ENV === 'production' ? 'Database unavailable' : err.message
+    });
+  }
+});
+
+// Automated Scheduled Backup Endpoint (Vercel Cron / External Scheduler authenticated by CRON_SECRET)
+router.get('/cron/backup', async (req, res) => {
+  const configuredSecret = String(process.env.CRON_SECRET || '').trim();
+  const authHeader = String(req.get('authorization') || '').trim();
+  const bearer = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+  const provided = bearer || String(req.get('x-cron-secret') || '').trim();
+
+  if (!configuredSecret || !provided) {
+    return res.status(401).json({ error: 'Unauthorized cron invocation (missing CRON_SECRET).' });
+  }
+  const a = Buffer.from(configuredSecret);
+  const b = Buffer.from(provided);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return res.status(401).json({ error: 'Invalid CRON_SECRET.' });
+  }
+
+  try {
+    const now = new Date();
+    const tier = now.getUTCDate() === 1 ? 'monthly' : (now.getUTCDay() === 0 ? 'weekly' : 'daily');
+    const snapshot = await exportBackupSnapshot({ actorEmail: `vercel-cron-${tier}`, tier });
+    const rawJson = JSON.stringify(snapshot);
+    const verified = verifyBackupSnapshot(rawJson);
+    const dryRun = await restoreBackupSnapshot(rawJson, { dryRun: true });
+    const storageTargets = ['mongodb-manifest'];
+
+    const offsiteUrl = String(process.env.BACKUP_OFFSITE_WEBHOOK_URL || '').trim();
+    if (offsiteUrl && isSafeExternalHttpsUrl(offsiteUrl)) {
+      try {
+        const headers = { 'content-type': 'application/json', 'x-backup-checksum': snapshot.metadata.checksum };
+        if (process.env.BACKUP_OFFSITE_TOKEN) headers.authorization = `Bearer ${process.env.BACKUP_OFFSITE_TOKEN}`;
+        const up = await fetch(offsiteUrl, { method: 'POST', headers, body: rawJson, signal: AbortSignal.timeout(8000) });
+        if (up.ok) storageTargets.push('offsite-https');
+      } catch {
+        // Non-blocking off-site push error recorded in manifest
+      }
+    }
+
+    await recordBackupRunMetadata({ snapshot, dryRunResult: dryRun, tier, storageTargets });
+    await writeAuditLog({
+      action: 'AUTOMATED_BACKUP_COMPLETED',
+      category: 'Backup',
+      actor: `cron:${tier}`,
+      ip: req.ip,
+      details: `${snapshot.metadata.totalDocuments} docs | SHA-256: ${snapshot.metadata.checksum.slice(0, 16)}... | dryRun=${dryRun.ok}`
+    });
+
+    return res.json({
+      ok: verified.valid && dryRun.ok,
+      tier,
+      checksum: snapshot.metadata.checksum,
+      totalDocuments: snapshot.metadata.totalDocuments,
+      dryRunVerified: dryRun.ok,
+      storageTargets,
+      exportedAt: snapshot.metadata.exportedAt
+    });
+  } catch (err) {
+    console.error('[HV-Travel /api/cron/backup Error]', err);
+    return res.status(500).json({ ok: false, error: 'Automated backup failed.' });
   }
 });
 
@@ -349,7 +433,65 @@ router.post('/payments/momo-ipn', async (req, res) => {
   }
 });
 
-router.get('/tours', async (req, res, next) => {
+// CSP violation reports (legacy "report-uri" application/csp-report and Reporting API application/reports+json).
+// Turns every blocked XSS attempt / injected third-party script into an audit event visible in the Security Center.
+const cspReportParser = express.json({ type: ['application/csp-report', 'application/reports+json', 'application/json'], limit: '16kb' });
+const cspReportBudget = new Map(); // ip -> { count, resetAt }: max 20 logged reports per IP per minute
+
+router.post('/security/csp-report', cspReportParser, async (req, res) => {
+  const ip = req.ip;
+  const now = Date.now();
+  const bucket = cspReportBudget.get(ip);
+  if (!bucket || bucket.resetAt < now) cspReportBudget.set(ip, { count: 1, resetAt: now + 60000 });
+  else bucket.count += 1;
+  if (cspReportBudget.size > 5000) cspReportBudget.clear();
+  if ((cspReportBudget.get(ip)?.count || 0) > 20) return res.status(204).end();
+
+  const raw = Array.isArray(req.body) ? req.body[0]?.body : (req.body?.['csp-report'] || req.body?.body || req.body);
+  const r = raw && typeof raw === 'object' ? raw : {};
+  const pick = (...keys) => String(keys.map((k) => r[k]).find((v) => v) || '').slice(0, 200);
+  await writeAuditLog({
+    action: 'CSP_VIOLATION',
+    category: 'Security',
+    severity: 'Warning',
+    actor: 'browser',
+    ip,
+    userAgent: req.get('user-agent'),
+    details: `Blocked ${pick('blocked-uri', 'blockedURL') || 'inline'} | directive=${pick('violated-directive', 'effectiveDirective', 'effective-directive')} | page=${pick('document-uri', 'documentURL')}`,
+    success: false
+  });
+  return res.status(204).end();
+});
+
+// ZaloPay v2 server-to-server callback (HMAC-SHA256 with key2). Must answer {return_code, return_message}.
+router.post('/payments/zalopay-callback', async (req, res) => {
+  try {
+    const verified = verifyZalopayCallback(req.body || {});
+    if (!verified.validSignature) {
+      await writeAuditLog({ action: 'PAYMENT_SIGNATURE_INVALID', category: 'Payment', severity: 'Warning', actor: 'zalopay-callback', ip: req.ip, details: 'Rejected ZaloPay callback with invalid MAC', success: false });
+      return res.json({ return_code: -1, return_message: 'mac not equal' });
+    }
+    const db = await getDb();
+    const outcome = await settleGatewayTransaction(db, {
+      txnRef: verified.txnRef,
+      provider: 'ZaloPay',
+      amountVnd: verified.amountVnd,
+      gatewayTxNo: verified.gatewayTxNo,
+      bankCode: 'ZALOPAY',
+      isSuccess: true, // ZaloPay only calls back for successful payments
+      actorIp: req.ip
+    });
+    if (outcome.status === 'NOT_FOUND') return res.json({ return_code: 0, return_message: 'order not found' });
+    if (outcome.status === 'AMOUNT_MISMATCH') return res.json({ return_code: 0, return_message: 'amount mismatch' });
+    return res.json({ return_code: 1, return_message: 'success' });
+  } catch (err) {
+    console.error('[HV-Travel ZaloPay Callback Error]', err);
+    // return_code 0 asks ZaloPay to retry later (max 3 times)
+    return res.json({ return_code: 0, return_message: 'internal error' });
+  }
+});
+
+router.get('/tours', requireApiClientToken, searchRateLimiter, async (req, res, next) => {
   try {
     const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 20));
     const items = await cache.getOrSet(`api:tours:${limit}`, 45000, async () => {
@@ -370,23 +512,61 @@ router.get('/tours', async (req, res, next) => {
         image: getTourCover(t, idx)
       }));
     });
-    cache.setPublicApiCache(res, 15, 60, 300);
+    setClientBoundCache(res, 15);
     res.json({ count: items.length, items });
   } catch (err) {
     next(err);
   }
 });
 
-router.get('/tours/:idOrSlug', async (req, res, next) => {
+const PUBLIC_TOUR_STATUS_FILTER = { $nin: ['Deleted', 'Hidden', 'Draft'] };
+
+/**
+ * Explicit allow-list projection of a tour for the public API (OWASP API3: Excessive Data Exposure).
+ * Internal fields — live departure pools / seat counts (competitive intel), audit timestamps, admin notes,
+ * pricing internals — never leave the server, and unpublished (Hidden / Draft / Deleted) tours 404.
+ */
+function toPublicTourDto(t) {
+  const images = Array.isArray(t.images)
+    ? t.images.map((img) => (typeof img === 'string' ? img : img?.url)).filter((u) => typeof u === 'string' && /^https?:\/\//i.test(u)).slice(0, 12)
+    : [];
+  return {
+    id: String(t._id),
+    code: t.code || null,
+    slug: t.slug || null,
+    name: t.name || '',
+    shortDescription: t.shortDescription || '',
+    description: sanitizeRichHtml(t.description || ''),
+    city: t.destination?.city || null,
+    region: t.destination?.region || null,
+    duration: getTourDurationText(t),
+    price: getTourStartingPrice(t),
+    rating: toNumber(t.rating, 0),
+    reviewCount: toNumber(t.reviewCount, 0),
+    image: getTourCover(t, 0),
+    images,
+    highlights: Array.isArray(t.highlights) ? t.highlights.filter((h) => typeof h === 'string').slice(0, 20) : [],
+    schedule: Array.isArray(t.schedule)
+      ? t.schedule.slice(0, 30).map((d) => ({ day: d?.day ?? null, title: d?.title || '', description: sanitizeRichHtml(d?.description || '') }))
+      : [],
+    inclusions: Array.isArray(t.generatedInclusions) ? t.generatedInclusions.filter((x) => typeof x === 'string') : [],
+    exclusions: Array.isArray(t.generatedExclusions) ? t.generatedExclusions.filter((x) => typeof x === 'string') : [],
+    freeCancellation: Boolean(t.cancellationPolicy?.isFreeCancellation),
+    confirmationType: t.confirmationType || null
+  };
+}
+
+router.get('/tours/:idOrSlug', requireApiClientToken, searchRateLimiter, async (req, res, next) => {
   try {
     const db = await getDb();
-    const raw = String(req.params.idOrSlug || '').trim();
+    const raw = String(req.params.idOrSlug || '').trim().slice(0, 160);
     const oid = tryObjectId(raw);
-    const tour = (oid && await db.collection('Tours').findOne({ _id: oid }))
-      || await db.collection('Tours').findOne({ slug: raw });
+    const tour = (oid && await db.collection('Tours').findOne({ _id: oid, status: PUBLIC_TOUR_STATUS_FILTER }))
+      || await db.collection('Tours').findOne({ slug: raw, status: PUBLIC_TOUR_STATUS_FILTER });
 
     if (!tour) return res.status(404).json({ error: 'Tour not found' });
-    res.json(tour);
+    setClientBoundCache(res, 15);
+    res.json(toPublicTourDto(tour));
   } catch (err) {
     next(err);
   }

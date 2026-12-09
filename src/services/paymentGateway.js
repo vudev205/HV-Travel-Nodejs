@@ -249,6 +249,9 @@ async function createMomoSandboxPayment({ orderId, amountVnd, orderInfo, redirec
       return {
         ok: true,
         payUrl: data.payUrl,
+        // Raw string to render as an on-site QR (scanned by the MoMo app); falls back to the pay page URL
+        qrPayload: data.qrCodeUrl || data.payUrl,
+        deeplink: data.deeplink || '',
         orderId,
         requestId,
         resultCode: 0,

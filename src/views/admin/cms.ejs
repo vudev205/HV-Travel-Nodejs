@@ -47,7 +47,7 @@
     <form method="get" action="/admin/cms" class="flex flex-wrap items-center gap-2">
       <input type="hidden" name="tab" value="<%= tab %>" />
       <% if (tab === 'sections') { %>
-        <select name="pageKey" onchange="this.form.submit()" class="rounded border border-[#D5DCE4] bg-white px-2.5 py-1.5 text-[12.5px] focus:border-[#0052CC] focus:ring-1 focus:ring-[#0052CC]">
+        <select name="pageKey" data-autosubmit class="rounded border border-[#D5DCE4] bg-white px-2.5 py-1.5 text-[12.5px] focus:border-[#0052CC] focus:ring-1 focus:ring-[#0052CC]">
           <option value="">Tất cả các trang</option>
           <% pageOptions.forEach((opt) => { %>
             <option value="<%= opt.key %>" <%= pageFilter === opt.key ? 'selected' : '' %>><%= opt.label %></option>
@@ -104,7 +104,7 @@
                   <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
                   <button type="submit" class="rounded border border-hairline bg-white px-2 py-1 text-[11.5px] font-medium text-ink-secondary hover:text-ink"><%= pub ? 'Ẩn' : 'Hiện' %></button>
                 </form>
-                <form method="post" action="/admin/cms/articles/<%= art._id %>/delete" class="inline" onsubmit="return confirm('Xóa vĩnh viễn bài viết này?')">
+                <form method="post" action="/admin/cms/articles/<%= art._id %>/delete" class="inline" data-confirm="Xóa vĩnh viễn bài viết này?">
                   <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
                   <button type="submit" class="rounded border border-red-200 bg-white px-2 py-1 text-[11.5px] font-medium text-red-600 hover:bg-red-50">Xóa</button>
                 </form>
@@ -226,7 +226,7 @@
           </div>
         </form>
         <div class="mt-2 flex justify-end">
-          <form method="post" action="/admin/cms/sections/<%= sec._id %>/delete" onsubmit="return confirm('Xóa khối nội dung này? Trang sẽ quay về văn bản mặc định.')">
+          <form method="post" action="/admin/cms/sections/<%= sec._id %>/delete" data-confirm="Xóa khối nội dung này? Trang sẽ quay về văn bản mặc định.">
             <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
             <button type="submit" class="text-[11.5px] font-medium text-red-600 hover:underline">Xóa khối</button>
           </form>

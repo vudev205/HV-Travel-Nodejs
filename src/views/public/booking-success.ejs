@@ -27,6 +27,23 @@
         <div class="mt-5 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] text-amber-950">
           <strong>Đang giữ chỗ 24 giờ chờ chuyển khoản:</strong> Vui lòng chuyển khoản với nội dung <strong class="font-mono"><%= booking.bookingCode %></strong> trước <strong class="tabular-nums"><%= h.formatDate(booking.holdExpiresAt, true) %></strong> để hoàn tất giữ chỗ.
         </div>
+        <% if (typeof vietQr !== 'undefined' && vietQr) { %>
+          <div class="mt-4 flex flex-col items-center gap-4 rounded-lg border border-line bg-white p-4 sm:flex-row sm:items-start">
+            <div class="shrink-0 rounded-md border-2 border-[#00589F] p-2 [&>svg]:h-[176px] [&>svg]:w-[176px]"><%- vietQr.svg %></div>
+            <div class="text-[13px] text-ink-secondary">
+              <p class="text-[14px] font-bold text-ink-primary"><%= t('Quét VietQR để chuyển khoản', 'Scan VietQR to transfer') %></p>
+              <p class="mt-1"><%= t('Mở bất kỳ app ngân hàng nào → Quét QR. Số tiền và nội dung đã được điền sẵn, không cần gõ tay.', 'Open any banking app → Scan QR. Amount and note are pre-filled.') %></p>
+              <dl class="mt-2 grid grid-cols-[auto,1fr] gap-x-3 gap-y-1">
+                <dt class="text-ink-muted"><%= t('Ngân hàng', 'Bank') %></dt><dd class="font-semibold text-ink-primary"><%= vietQr.bankName %></dd>
+                <dt class="text-ink-muted"><%= t('Số tài khoản', 'Account') %></dt><dd class="font-mono font-semibold text-ink-primary"><%= vietQr.accountNo %></dd>
+                <dt class="text-ink-muted"><%= t('Chủ tài khoản', 'Account name') %></dt><dd class="font-semibold text-ink-primary"><%= vietQr.accountName %></dd>
+                <dt class="text-ink-muted"><%= t('Số tiền', 'Amount') %></dt><dd class="font-semibold text-ink-primary tabular-nums"><%= h.formatVnd(vietQr.amount) %></dd>
+                <dt class="text-ink-muted"><%= t('Nội dung', 'Note') %></dt><dd class="font-mono font-semibold text-ink-primary"><%= vietQr.note %></dd>
+              </dl>
+              <p class="mt-2 text-[11.5px] text-ink-muted"><%= t('Mã QR chuẩn NAPAS 247 / EMVCo, có checksum CRC-16 chống sửa đổi.', 'NAPAS 247 / EMVCo standard QR with CRC-16 integrity check.') %></p>
+            </div>
+          </div>
+        <% } %>
       <% } %>
 
       <dl class="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 text-[13px]">

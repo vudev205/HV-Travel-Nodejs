@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title><%= title %> — HV Travel</title>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="/css/hv-public.css?v=<%= typeof assetVersion !== 'undefined' ? assetVersion : '1' %>" />
+  <script nonce="<%= cspNonce %>" src="/js/hv-ui.js?v=<%= typeof assetVersion !== 'undefined' ? assetVersion : '1' %>" defer></script>
   <style>
     body { font-family: 'Inter', sans-serif; color: #111827; background: #F5F7FA; }
     .tabular-nums { font-variant-numeric: tabular-nums; }
@@ -27,7 +28,7 @@
   %>
   <div class="no-print mx-auto mb-4 flex max-w-[820px] items-center justify-between">
     <a href="/lookup" class="text-[13px] font-semibold text-[#0064D2] hover:underline">&larr; Quay lại tra cứu đơn</a>
-    <button type="button" onclick="window.print()" class="rounded-md bg-[#0064D2] px-4 py-2 text-[13px] font-semibold text-white hover:bg-[#0052AD]">In / Lưu PDF Vé điện tử</button>
+    <button type="button" data-action="print" class="rounded-md bg-[#0064D2] px-4 py-2 text-[13px] font-semibold text-white hover:bg-[#0052AD]">In / Lưu PDF Vé điện tử</button>
   </div>
 
   <article class="ticket-shell mx-auto max-w-[820px] overflow-hidden rounded-lg border border-slate-200 bg-white shadow-sm">
@@ -122,6 +123,13 @@
             <%- qrSvg %>
           </div>
           <p class="mt-2 font-mono text-[11px] font-semibold text-slate-700"><%= booking.receiptNumber || booking.bookingCode %></p>
+          <% if (typeof signedTicket !== 'undefined' && signedTicket) { %>
+            <div class="mt-2.5 rounded border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[10.5px] text-emerald-800">
+              <p class="font-bold">Chữ ký số HMAC-SHA256 xác thực</p>
+              <p class="mt-0.5 break-all font-mono text-[9.5px] text-emerald-700"><%= signedTicket.signature %></p>
+            </div>
+            <p class="no-print mt-1.5 break-all rounded border border-slate-200 bg-white px-2 py-1 font-mono text-[9.5px] text-slate-500 select-all" title="Chuỗi QR đã ký số"><%= signedTicket.payload %></p>
+          <% } %>
         </div>
         <p class="mt-4 text-[11px] leading-relaxed text-slate-500">Xuất trình vé điện tử này cùng CCCD/Hộ chiếu cho hướng dẫn viên trước giờ khởi hành 30 phút.</p>
       </div>

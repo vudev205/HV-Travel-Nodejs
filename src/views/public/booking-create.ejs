@@ -275,7 +275,7 @@
   </div>
 </section>
 
-<script>
+<script nonce="<%= cspNonce %>">
   (function () {
     const depCards = Array.from(document.querySelectorAll('[data-dep-card]'));
     const nearestGuaranteed = <%- JSON.stringify(nearestGuaranteed || null).replace(/</g, '\\u003c') %>;

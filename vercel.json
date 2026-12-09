@@ -5,6 +5,12 @@
       "includeFiles": "{src/views/**,public/**}"
     }
   },
+  "crons": [
+    {
+      "path": "/api/cron/backup",
+      "schedule": "0 2 * * *"
+    }
+  ],
   "rewrites": [
     {
       "source": "/(.*)",

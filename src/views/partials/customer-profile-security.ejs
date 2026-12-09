@@ -1,0 +1,336 @@
+<%# Customer portal · Focused single-screen tabbed settings panels. Locals: customer, security, twoFa, passkeys, activeSessions, activity, emailVerified, message, csrfToken, defaultAccountPanel %>
+<% const sec = (typeof security !== 'undefined' && security) ? security : {}; %>
+<% const activePanel = (typeof defaultAccountPanel === 'string' && defaultAccountPanel) ? defaultAccountPanel : 'thong-tin'; %>
+<% const flash = {
+  password_breached: ['err', t('Mật khẩu này quá phổ biến hoặc từng bị lộ trên internet. Vui lòng chọn một mật khẩu khác an toàn hơn.', 'This password is unsafe or previously exposed. Please choose a different one.')],
+  passkey_deleted: ['ok', t('Đã gỡ khóa đăng nhập sinh trắc học khỏi tài khoản.', 'Passkey removed from your account.')],
+  session_revoked: ['ok', t('Đã đăng xuất thiết bị khỏi tài khoản của bạn.', 'Device session signed out.')],
+  privacy_bad_password: ['err', t('Mật khẩu xác nhận không đúng.', 'Password confirmation is incorrect.')],
+  privacy_confirm_text: ['err', t('Vui lòng gõ chính xác cụm XOA TAI KHOAN để xác nhận.', 'Please type XOA TAI KHOAN exactly to confirm.')],
+  privacy_delete_requested: ['warn', t('Đã ghi nhận yêu cầu xóa tài khoản. Bạn có 30 ngày để hủy yêu cầu.', 'Deletion requested. You have 30 days to cancel.')],
+  privacy_delete_cancelled: ['ok', t('Đã hủy yêu cầu xóa tài khoản.', 'Deletion request cancelled.')]
+}[message]; %>
+<% const toneDot = { ok: 'bg-emerald-500', warn: 'bg-amber-500', bad: 'bg-red-500', info: 'bg-slate-400' }; %>
+<% const fmtTime = (d) => { try { return new Date(d).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' }); } catch (e) { return ''; } }; %>
+
+<div class="space-y-4">
+  <% if (flash) { %>
+    <div class="rounded-xl border px-4 py-3 text-[13px] font-medium <%= flash[0] === 'ok' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : (flash[0] === 'warn' ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-red-200 bg-red-50 text-red-700') %>"><%= flash[1] %></div>
+  <% } %>
+
+  <!-- PANEL 1: Thông tin cá nhân (Compact, 1-screen focus) -->
+  <div id="panel-thong-tin" data-account-panel="thong-tin" class="<%= activePanel === 'thong-tin' ? '' : 'hidden ' %>overflow-hidden rounded-xl border border-line bg-white shadow-card">
+    <header class="border-b border-line px-6 py-4">
+      <h2 class="text-[16px] font-bold text-ink-primary"><%= t('Thông tin cá nhân', 'Personal details') %></h2>
+      <p class="mt-0.5 text-[12.5px] text-ink-muted"><%= t('Thông tin liên hệ được tự động điền khi đặt tour và dùng để gửi vé điện tử.', 'Pre-filled on bookings and used to deliver your e-tickets.') %></p>
+    </header>
+
+    <div class="p-6">
+      <% if (!emailVerified) { %>
+        <form id="hv-verify-email-form" method="post" action="/portal/verify-email" class="hidden">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+        </form>
+      <% } %>
+
+      <form method="post" action="/portal/profile" class="space-y-4">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div>
+            <label for="pf-name" class="block text-[12.5px] font-semibold text-ink-primary"><%= t('Họ và tên', 'Full name') %></label>
+            <input id="pf-name" name="fullName" type="text" required maxlength="100" autocomplete="name" value="<%= customer.fullName || '' %>" class="mt-1.5 w-full rounded-lg border border-line px-3 py-2 text-[13.5px] text-ink-primary focus:border-brand focus:ring-1 focus:ring-brand" />
+          </div>
+          <div>
+            <label for="pf-phone" class="block text-[12.5px] font-semibold text-ink-primary"><%= t('Số điện thoại', 'Phone number') %></label>
+            <input id="pf-phone" name="phoneNumber" type="tel" maxlength="24" autocomplete="tel" placeholder="0901 234 567" value="<%= customer.phoneNumber || '' %>" class="mt-1.5 w-full rounded-lg border border-line px-3 py-2 text-[13.5px] text-ink-primary focus:border-brand focus:ring-1 focus:ring-brand" />
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-[12.5px] font-semibold text-ink-primary">Email</label>
+          <div class="mt-1.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-line bg-canvas px-3.5 py-2.5 text-[13.5px]">
+            <span class="min-w-0 flex-1 truncate text-ink-secondary"><%= customer.email %></span>
+            <% if (emailVerified) { %>
+              <span class="inline-flex shrink-0 items-center gap-1.5 text-[12px] font-semibold text-emerald-700">
+                <span class="size-1.5 rounded-full bg-emerald-500"></span><%= t('Đã xác minh', 'Verified') %>
+              </span>
+            <% } else { %>
+              <div class="flex shrink-0 items-center gap-2.5">
+                <span class="inline-flex items-center gap-1.5 text-[12px] font-medium text-amber-700">
+                  <span class="size-1.5 rounded-full bg-amber-500"></span><%= t('Chưa xác minh', 'Unverified') %>
+                </span>
+                <button type="submit" form="hv-verify-email-form" formnovalidate class="rounded-md border border-brand/40 bg-white px-2.5 py-1 text-[12px] font-semibold text-brand hover:bg-brand-tint transition-colors"><%= t('Xác minh ngay', 'Verify now') %></button>
+              </div>
+            <% } %>
+          </div>
+          <% if (!emailVerified) { %>
+            <p class="mt-1.5 text-[12px] text-ink-muted"><%= t('Xác minh email giúp đồng bộ các đơn đặt tour bạn từng đặt trước khi đăng nhập.', 'Verifying your email syncs any past guest bookings made with this address.') %></p>
+          <% } %>
+        </div>
+
+        <div class="flex items-center justify-end border-t border-line pt-4">
+          <button type="submit" class="rounded-lg bg-brand px-4 py-2 text-[13px] font-semibold text-white hover:bg-brand-hover transition-colors"><%= t('Lưu thay đổi', 'Save changes') %></button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- PANEL 2: Mật khẩu & Passkey -->
+  <div id="panel-mat-khau" data-account-panel="mat-khau" class="<%= activePanel === 'mat-khau' ? '' : 'hidden ' %>space-y-5">
+    <section class="overflow-hidden rounded-xl border border-line bg-white shadow-card">
+      <header class="border-b border-line px-6 py-4">
+        <h2 class="text-[16px] font-bold text-ink-primary"><%= t('Đổi mật khẩu', 'Change password') %></h2>
+        <p class="mt-0.5 text-[12.5px] text-ink-muted">
+          <% if (sec.pwAgeDays !== null && sec.pwAgeDays !== undefined) { %><%= t('Cập nhật gần nhất', 'Last updated') %> <%= sec.pwAgeDays %> <%= t('ngày trước. Đổi mật khẩu sẽ tự đăng xuất các thiết bị khác.', 'days ago. Changing your password signs out other devices.') %><% } else { %><%= t('Đổi mật khẩu sẽ tự đăng xuất các thiết bị khác đang đăng nhập.', 'Changing your password automatically signs out other active devices.') %><% } %>
+        </p>
+      </header>
+      <form method="post" action="/portal/password" class="space-y-4 p-6">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+        <div>
+          <label for="pw-current" class="block text-[12.5px] font-semibold text-ink-primary"><%= t('Mật khẩu hiện tại', 'Current password') %></label>
+          <input id="pw-current" name="currentPassword" type="password" required autocomplete="current-password" class="mt-1.5 w-full rounded-lg border border-line px-3 py-2 text-[13.5px] focus:border-brand focus:ring-1 focus:ring-brand" />
+        </div>
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div>
+            <label for="portalNewPassword" class="block text-[12.5px] font-semibold text-ink-primary"><%= t('Mật khẩu mới', 'New password') %></label>
+            <input id="portalNewPassword" name="newPassword" type="password" minlength="8" maxlength="64" required autocomplete="new-password" class="mt-1.5 w-full rounded-lg border border-line px-3 py-2 text-[13.5px] focus:border-brand focus:ring-1 focus:ring-brand" />
+          </div>
+          <div>
+            <label for="portalConfirmPassword" class="block text-[12.5px] font-semibold text-ink-primary"><%= t('Nhập lại mật khẩu mới', 'Confirm new password') %></label>
+            <input id="portalConfirmPassword" name="confirmPassword" type="password" minlength="8" maxlength="64" required autocomplete="new-password" class="mt-1.5 w-full rounded-lg border border-line px-3 py-2 text-[13.5px] focus:border-brand focus:ring-1 focus:ring-brand" />
+          </div>
+        </div>
+        <div>
+          <%- include('./password-requirements', { inputId: 'portalNewPassword', confirmId: 'portalConfirmPassword' }) %>
+        </div>
+        <div class="flex items-center justify-end border-t border-line pt-4">
+          <button type="submit" class="rounded-lg bg-brand px-4 py-2 text-[13px] font-semibold text-white hover:bg-brand-hover transition-colors"><%= t('Cập nhật mật khẩu', 'Update password') %></button>
+        </div>
+      </form>
+    </section>
+
+    <!-- Passkey / Biometric Login -->
+    <section id="panel-passkey" class="overflow-hidden rounded-xl border border-line bg-white shadow-card">
+      <header class="border-b border-line px-6 py-4">
+        <h2 class="text-[16px] font-bold text-ink-primary"><%= t('Đăng nhập sinh trắc học (Passkey)', 'Passkeys') %></h2>
+        <p class="mt-0.5 text-[12.5px] text-ink-muted"><%= t('Đăng nhập nhanh bằng vân tay, Face ID hoặc khóa thiết bị mà không cần nhập mật khẩu.', 'Sign in quickly with fingerprint, Face ID, or your device lock.') %></p>
+      </header>
+      <div class="space-y-3 p-6">
+        <% const pkList = (typeof passkeys !== 'undefined' && Array.isArray(passkeys)) ? passkeys : []; %>
+        <div class="flex flex-wrap items-center gap-2">
+          <input id="customer-passkey-name" type="text" maxlength="60" placeholder="<%= t('Tên thiết bị (VD: Laptop cá nhân)', 'Device name (e.g. My Laptop)') %>" class="min-w-[220px] flex-1 rounded-lg border border-line px-3 py-2 text-[13px] focus:border-brand focus:ring-1 focus:ring-brand" />
+          <button type="button" data-passkey-register="customer" data-name-input="customer-passkey-name" data-status-target="customer-passkey-status" class="rounded-lg border border-brand bg-white px-4 py-2 text-[13px] font-semibold text-brand hover:bg-brand-tint transition-colors"><%= t('+ Thêm Passkey', '+ Add Passkey') %></button>
+        </div>
+        <p id="customer-passkey-status" class="hidden rounded-lg border px-3 py-2 text-[12.5px] font-medium"></p>
+
+        <% if (pkList.length > 0) { %>
+          <div class="divide-y divide-line overflow-hidden rounded-lg border border-line">
+            <% pkList.forEach((pk) => { %>
+              <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-canvas/50">
+                <div class="min-w-0">
+                  <p class="text-[13.5px] font-semibold text-ink-primary"><%= pk.deviceName %></p>
+                  <p class="mt-0.5 text-[12px] text-ink-muted">
+                    <%= t('Thêm lúc:', 'Added:') %> <span class="tabular-nums"><%= fmtTime(pk.createdAt) %></span>
+                    <% if (pk.lastUsedAt) { %> · <%= t('Dùng gần nhất:', 'Last used:') %> <span class="tabular-nums"><%= fmtTime(pk.lastUsedAt) %></span><% } %>
+                  </p>
+                </div>
+                <form method="post" action="/portal/passkeys/<%= encodeURIComponent(pk.credentialId) %>/delete" data-confirm="<%= t('Xóa khóa đăng nhập này khỏi tài khoản?', 'Remove this Passkey?') %>">
+                  <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+                  <button type="submit" class="rounded-lg border border-red-200 bg-white px-3 py-1.5 text-[12px] font-semibold text-red-600 hover:bg-red-50 transition-colors"><%= t('Gỡ khóa', 'Remove') %></button>
+                </form>
+              </div>
+            <% }) %>
+          </div>
+        <% } else { %>
+          <p class="text-[12.5px] text-ink-muted"><%= t('Chưa có thiết bị sinh trắc học nào được liên kết.', 'No biometric keys linked yet.') %></p>
+        <% } %>
+      </div>
+    </section>
+  </div>
+
+  <!-- PANEL 3: Xác thực 2 lớp -->
+  <div id="panel-bao-mat-2fa" data-account-panel="bao-mat-2fa" class="<%= activePanel === 'bao-mat-2fa' ? '' : 'hidden ' %>overflow-hidden rounded-xl border border-line bg-white shadow-card">
+    <%- include('./customer-2fa-card') %>
+  </div>
+
+  <!-- PANEL 4: Thiết bị & Hoạt động -->
+  <div id="panel-thiet-bi" data-account-panel="thiet-bi" class="<%= activePanel === 'thiet-bi' ? '' : 'hidden ' %>space-y-5">
+    <section class="overflow-hidden rounded-xl border border-line bg-white shadow-card">
+      <header class="flex flex-wrap items-center justify-between gap-3 border-b border-line px-6 py-4">
+        <div>
+          <h2 class="text-[16px] font-bold text-ink-primary"><%= t('Thiết bị đang đăng nhập', 'Active devices') %></h2>
+          <p class="mt-0.5 text-[12.5px] text-ink-muted"><%= t('Kiểm tra và đăng xuất từ xa bất kỳ thiết bị lạ nào.', 'Review and remotely sign out any unfamiliar devices.') %></p>
+        </div>
+        <form method="post" action="/portal/logout-all" data-confirm="<%= t('Đăng xuất tất cả các thiết bị khác đang dùng tài khoản này?', 'Sign out all other devices?') %>">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+          <button type="submit" class="rounded-lg border border-line bg-white px-3 py-1.5 text-[12.5px] font-semibold text-ink-secondary hover:border-red-200 hover:text-red-600 transition-colors"><%= t('Đăng xuất mọi thiết bị khác', 'Sign out other devices') %></button>
+        </form>
+      </header>
+      <div class="p-6">
+        <% const sessionsList = (typeof activeSessions !== 'undefined' && Array.isArray(activeSessions)) ? activeSessions : []; %>
+        <% if (sessionsList.length === 0) { %>
+          <p class="text-[13px] text-ink-muted"><%= t('Chỉ có phiên đăng nhập hiện tại đang hoạt động.', 'Only your current session is active.') %></p>
+        <% } else { %>
+          <div class="divide-y divide-line overflow-hidden rounded-lg border border-line">
+            <% sessionsList.forEach((s) => { %>
+              <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-canvas/50">
+                <div class="min-w-0">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="text-[13.5px] font-semibold text-ink-primary"><%= s.device %></span>
+                    <% if (s.isCurrent) { %>
+                      <span class="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700"><%= t('Thiết bị này', 'Current device') %></span>
+                    <% } %>
+                  </div>
+                  <p class="mt-0.5 text-[12px] text-ink-muted">
+                    IP: <span class="font-mono"><%= s.ip %></span> · <%= t('Hoạt động gần nhất:', 'Last seen:') %> <span class="tabular-nums"><%= fmtTime(s.lastSeenAt) %></span>
+                  </p>
+                </div>
+                <% if (!s.isCurrent) { %>
+                  <form method="post" action="/portal/sessions/<%= encodeURIComponent(s.sid) %>/revoke" data-confirm="<%= t('Đăng xuất thiết bị này ngay lập tức?', 'Sign out this device immediately?') %>">
+                    <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+                    <button type="submit" class="rounded-lg border border-red-200 bg-white px-3 py-1.5 text-[12px] font-semibold text-red-600 hover:bg-red-50 transition-colors"><%= t('Đăng xuất', 'Sign out') %></button>
+                  </form>
+                <% } %>
+              </div>
+            <% }) %>
+          </div>
+        <% } %>
+      </div>
+    </section>
+
+    <section id="panel-hoat-dong" class="overflow-hidden rounded-xl border border-line bg-white shadow-card">
+      <header class="border-b border-line px-6 py-4">
+        <h2 class="text-[16px] font-bold text-ink-primary"><%= t('Lịch sử đăng nhập', 'Recent sign-in history') %></h2>
+        <p class="mt-0.5 text-[12.5px] text-ink-muted"><%= t('Các lần truy cập gần đây vào tài khoản của bạn.', 'Recent access events on your account.') %></p>
+      </header>
+      <div class="p-6">
+        <% if (!activity || activity.length === 0) { %>
+          <p class="text-[13px] text-ink-muted"><%= t('Chưa có hoạt động nào được ghi nhận.', 'No activity recorded yet.') %></p>
+        <% } else { %>
+          <div class="overflow-x-auto rounded-lg border border-line">
+            <table class="w-full min-w-[460px] text-left text-[12.5px]">
+              <thead class="border-b border-line bg-canvas text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+                <tr>
+                  <th class="px-4 py-2.5"><%= t('Hoạt động', 'Activity') %></th>
+                  <th class="px-3 py-2.5"><%= t('Thiết bị', 'Device') %></th>
+                  <th class="px-3 py-2.5">IP</th>
+                  <th class="px-4 py-2.5 text-right"><%= t('Thời gian', 'Time') %></th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-line">
+                <% activity.slice(0, 8).forEach((a) => { %>
+                  <tr class="hover:bg-canvas/50">
+                    <td class="px-4 py-2.5"><span class="inline-flex items-center gap-2 font-medium text-ink-primary"><span class="size-1.5 shrink-0 rounded-full <%= toneDot[a.tone] || toneDot.info %>"></span><%= a.label %></span></td>
+                    <td class="px-3 py-2.5 text-ink-secondary"><%= a.device %></td>
+                    <td class="px-3 py-2.5 font-mono text-[11.5px] text-ink-muted"><%= a.ip %></td>
+                    <td class="px-4 py-2.5 text-right tabular-nums text-ink-muted"><%= fmtTime(a.at) %></td>
+                  </tr>
+                <% }) %>
+              </tbody>
+            </table>
+          </div>
+        <% } %>
+      </div>
+    </section>
+  </div>
+
+  <!-- PANEL 5: Quyền riêng tư & Dữ liệu cá nhân -->
+  <div id="panel-du-lieu" data-account-panel="du-lieu" class="<%= activePanel === 'du-lieu' ? '' : 'hidden ' %>overflow-hidden rounded-xl border border-line bg-white shadow-card">
+    <header class="border-b border-line px-6 py-4">
+      <h2 class="text-[16px] font-bold text-ink-primary"><%= t('Quyền riêng tư & Dữ liệu cá nhân', 'Privacy & personal data') %></h2>
+      <p class="mt-0.5 text-[12.5px] text-ink-muted"><%= t('Tải bản sao dữ liệu hoặc quản lý việc đóng tài khoản của bạn.', 'Download a copy of your data or manage account closure.') %></p>
+    </header>
+    <div class="grid grid-cols-1 gap-5 p-6 md:grid-cols-2">
+      <form method="post" action="/portal/privacy/export" class="flex flex-col justify-between rounded-xl border border-line bg-canvas/40 p-5">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+        <div>
+          <p class="text-[14px] font-bold text-ink-primary"><%= t('Tải bản sao dữ liệu cá nhân', 'Download my personal data') %></p>
+          <p class="mt-1 text-[12.5px] leading-relaxed text-ink-muted"><%= t('Bao gồm hồ sơ cá nhân, lịch sử đặt tour và đánh giá của bạn (không gồm mật khẩu hay khóa bảo mật).', 'Includes your profile, bookings, and reviews (excludes passwords and security keys).') %></p>
+        </div>
+        <div class="mt-4 space-y-2.5">
+          <input name="currentPassword" type="password" required autocomplete="current-password" placeholder="<%= t('Nhập mật khẩu hiện tại', 'Current password') %>" class="w-full rounded-lg border border-line bg-white px-3 py-2 text-[13px]" />
+          <button type="submit" class="w-full rounded-lg border border-brand bg-white px-3.5 py-2 text-[13px] font-semibold text-brand hover:bg-brand-tint transition-colors"><%= t('Tải bản sao dữ liệu', 'Download data') %></button>
+        </div>
+      </form>
+
+      <% if (sec.deletionScheduledFor) { %>
+        <div class="flex flex-col justify-between rounded-xl border border-amber-200 bg-amber-50 p-5">
+          <div>
+            <p class="text-[14px] font-bold text-amber-950"><%= t('Tài khoản đang chờ xóa', 'Account scheduled for deletion') %></p>
+            <p class="mt-1 text-[12.5px] leading-relaxed text-amber-900"><%= t('Dự kiến xử lý vào', 'Scheduled for') %> <strong class="tabular-nums"><%= fmtTime(sec.deletionScheduledFor) %></strong>. <%= t('Bạn có thể hủy yêu cầu bất kỳ lúc nào trước thời điểm này.', 'You can cancel this request anytime before that date.') %></p>
+          </div>
+          <form method="post" action="/portal/privacy/delete/cancel" class="mt-4">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+            <button type="submit" class="w-full rounded-lg bg-amber-600 px-3.5 py-2 text-[13px] font-semibold text-white hover:bg-amber-700 transition-colors"><%= t('Hủy yêu cầu xóa tài khoản', 'Cancel deletion request') %></button>
+          </form>
+        </div>
+      <% } else { %>
+        <form method="post" action="/portal/privacy/delete" class="flex flex-col justify-between rounded-xl border border-red-100 bg-red-50/30 p-5" data-confirm="<%= t('Gửi yêu cầu xóa tài khoản? Bạn có 30 ngày để hủy.', 'Request account deletion? You have 30 days to cancel.') %>">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+          <div>
+            <p class="text-[14px] font-bold text-ink-primary"><%= t('Yêu cầu xóa tài khoản', 'Delete account') %></p>
+            <p class="mt-1 text-[12.5px] leading-relaxed text-ink-muted"><%= t('Hiệu lực sau 30 ngày (có thể hủy trong thời gian chờ). Hóa đơn đã phát hành vẫn được lưu theo quy định kế toán.', 'Processed after 30 days (cancellable). Issued invoices are retained per accounting rules.') %></p>
+          </div>
+          <div class="mt-4 space-y-2">
+            <input name="currentPassword" type="password" required autocomplete="current-password" placeholder="<%= t('Mật khẩu hiện tại', 'Current password') %>" class="w-full rounded-lg border border-line bg-white px-3 py-2 text-[13px]" />
+            <input name="confirmText" type="text" required placeholder="<%= t('Gõ: XOA TAI KHOAN', 'Type: XOA TAI KHOAN') %>" class="w-full rounded-lg border border-line bg-white px-3 py-2 font-mono text-[13px]" />
+            <button type="submit" class="w-full rounded-lg border border-red-200 bg-white px-3.5 py-2 text-[13px] font-semibold text-red-700 hover:bg-red-50 transition-colors"><%= t('Gửi yêu cầu xóa', 'Request deletion') %></button>
+          </div>
+        </form>
+      <% } %>
+    </div>
+  </div>
+</div>
+
+<script nonce="<%= cspNonce %>">
+  (function () {
+    var aliasMap = {
+      'thong-tin': 'thong-tin',
+      'mat-khau': 'mat-khau',
+      'passkey': 'mat-khau',
+      'bao-mat-2fa': 'bao-mat-2fa',
+      'thiet-bi': 'thiet-bi',
+      'hoat-dong': 'thiet-bi',
+      'du-lieu': 'du-lieu'
+    };
+    var panels = Array.prototype.slice.call(document.querySelectorAll('[data-account-panel]'));
+    var navLinks = Array.prototype.slice.call(document.querySelectorAll('[data-account-nav]'));
+    if (!panels.length) return;
+
+    function showPanel(rawId, syncHash) {
+      var target = aliasMap[rawId] || '<%= activePanel %>';
+      panels.forEach(function (el) {
+        el.classList.toggle('hidden', el.getAttribute('data-account-panel') !== target);
+      });
+      navLinks.forEach(function (a) {
+        var on = a.getAttribute('data-account-nav') === target;
+        a.classList.toggle('bg-brand-tint', on);
+        a.classList.toggle('text-brand', on);
+        a.classList.toggle('text-ink-secondary', !on);
+      });
+      if (syncHash && window.history && window.history.replaceState) {
+        window.history.replaceState(null, '', '/portal?tab=profile#' + target);
+      }
+      window.requestAnimationFrame(function () {
+        if (window.scrollY > 0) window.scrollTo(0, 0);
+      });
+    }
+
+    navLinks.forEach(function (a) {
+      a.addEventListener('click', function (e) {
+        e.preventDefault();
+        showPanel(a.getAttribute('data-account-nav'), true);
+      });
+    });
+
+    function syncFromHash() {
+      var h = (window.location.hash || '').replace(/^#/, '');
+      if (h && aliasMap[h]) {
+        showPanel(h, false);
+        window.setTimeout(function () { window.scrollTo(0, 0); }, 0);
+      }
+    }
+
+    window.addEventListener('hashchange', syncFromHash);
+    syncFromHash();
+  })();
+</script>

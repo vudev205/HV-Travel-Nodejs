@@ -6,9 +6,17 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
+    "tunnel:start": "powershell -ExecutionPolicy Bypass -File scripts/start-cloudflare-tunnel.ps1",
+    "tunnel:dev": "powershell -ExecutionPolicy Bypass -File scripts/start-cloudflare-tunnel.ps1 -Watch",
+    "demo:security": "powershell -ExecutionPolicy Bypass -File scripts/demo-security-live.ps1",
     "backup": "node scripts/backup-db.js",
+    "restore:dryrun": "node scripts/restore-db.js",
+    "security:audit": "npm audit --omit=dev --audit-level=moderate",
+    "lint": "eslint .",
     "seed:live": "node scripts/seed-live-operations.js",
-    "test": "node --test tests/app.test.mjs"
+    "email:update-blocklist": "node scripts/update-disposable-domains.js",
+    "build:css": "tailwindcss -c tailwind.public.config.js -i src/styles/tailwind.css -o public/css/hv-public.css --minify && tailwindcss -c tailwind.admin.config.js -i src/styles/tailwind.css -o public/css/hv-admin.css --minify",
+    "test": "node --test tests/app.test.mjs tests/security-p0.test.mjs tests/security-hardening.test.mjs tests/customer-2fa.test.mjs tests/security-demo.test.mjs tests/security-demo-upgrades.test.mjs"
   },
   "engines": {
     "node": ">=18.0.0"
@@ -22,9 +30,18 @@
     "express-rate-limit": "^7.5.0",
     "helmet": "^8.0.0",
     "jsonwebtoken": "^9.0.2",
-    "mongodb": "^6.12.0",
+    "mongodb": "^7.10.0",
     "nodemailer": "^10.6.4",
     "qrcode": "^1.5.4",
     "xss": "^1.0.17"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.17.0",
+    "@tailwindcss/forms": "^0.5.10",
+    "@tailwindcss/typography": "^0.5.16",
+    "eslint": "^9.17.0",
+    "eslint-plugin-security": "^3.0.1",
+    "globals": "^15.14.0",
+    "tailwindcss": "^3.4.17"
   }
 }

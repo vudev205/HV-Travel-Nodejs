@@ -1,13 +1,15 @@
 const express = require('express');
 const QRCode = require('qrcode');
 const { getDb, tryObjectId } = require('../config/db');
+const { signEticketPayload } = require('../services/eticketService');
 const { paymentRateLimiter, writeAuditLog } = require('../middlewares/security');
+const { COOKIE, readCookie } = require('../services/cookies');
 const cache = require('../services/cache');
 const {
   toNumber,
   getTourDurationText,
   generateBookingCode,
-  signBookingAccessToken,
+  issueBookingAccessCookie,
   verifyBookingAccessToken,
   joinModeVi
 } = require('../services/dataHelpers');
@@ -28,6 +30,17 @@ const {
   verifyMomoCallback,
   settleGatewayTransaction
 } = require('../services/paymentGateway');
+const {
+  isTrustedCheckoutUrl,
+  zalopayAppTransId,
+  createZalopayOrder,
+  queryZalopayOrder,
+  verifyZalopayRedirect,
+  queryMomoOrder,
+  buildVietQrPayload
+} = require('../services/qrPayments');
+
+const QR_PAYMENT_TTL_MS = 15 * 60 * 1000;
 
 const router = express.Router();
 
@@ -37,7 +50,7 @@ function canAccessBooking(req, booking) {
   if (req.customerUser && booking.customerId && String(booking.customerId) === String(req.customerUser.sub)) {
     return true;
   }
-  const cookieToken = req.cookies && req.cookies[`hv_bk_${booking._id}`];
+  const cookieToken = readCookie(req, COOKIE.bookingAccess(booking._id));
   return verifyBookingAccessToken(booking._id, cookieToken);
 }
 
@@ -280,13 +293,7 @@ router.post('/create', paymentRateLimiter, async (req, res, next) => {
     const insertedId = String(result.insertedId);
 
     // Issue HMAC proof cookie for guest ownership (anti-IDOR)
-    const token = signBookingAccessToken(insertedId);
-    res.cookie(`hv_bk_${insertedId}`, token, {
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: process.env.NODE_ENV === 'production',
-      maxAge: 1000 * 60 * 60 * 6
-    });
+    issueBookingAccessCookie(res, insertedId, 1000 * 60 * 60 * 6);
 
     await writeAuditLog({
       action: 'BOOKING_CREATED',
@@ -346,7 +353,7 @@ router.post('/pay/:id', paymentRateLimiter, async (req, res, next) => {
       return res.status(403).send('Không có quyền thao tác trên đơn đặt chỗ này.');
     }
 
-    const method = ['VNPay', 'MoMo', 'BankTransfer', 'CreditCard', 'Cash'].includes(req.body.paymentMethod)
+    const method = ['VNPay', 'MoMo', 'ZaloPay', 'BankTransfer', 'CreditCard', 'Cash'].includes(req.body.paymentMethod)
       ? req.body.paymentMethod
       : 'BankTransfer';
     const paymentPlan = req.body.paymentPlan === 'Deposit30' ? 'Deposit30' : 'Full100';
@@ -433,19 +440,42 @@ router.post('/pay/:id', paymentRateLimiter, async (req, res, next) => {
       }
     );
 
-    if (method === 'MoMo') {
-      const momoRes = await createMomoSandboxPayment({
-        orderId: txRef,
-        amountVnd: chargeAmount,
-        orderInfo: `HV Travel ${booking.bookingCode} - ${paymentPlan === 'Deposit30' ? 'Coc 30%' : 'Thanh toan 100%'}`,
-        redirectUrl: `${baseUrl}/booking/momo-return`,
-        ipnUrl: `${baseUrl}/api/payments/momo-ipn`
-      });
-      if (momoRes.ok && momoRes.payUrl) {
-        return res.redirect(momoRes.payUrl);
+    // E-wallet QR rails: create the gateway order server-side, then show the QR on our own checkout page
+    if (method === 'MoMo' || method === 'ZaloPay') {
+      const orderInfo = `HV Travel ${booking.bookingCode} - ${paymentPlan === 'Deposit30' ? 'Coc 30%' : 'Thanh toan 100%'}`;
+      const gw = method === 'MoMo'
+        ? await createMomoSandboxPayment({
+          orderId: txRef,
+          amountVnd: chargeAmount,
+          orderInfo,
+          redirectUrl: `${baseUrl}/booking/momo-return`,
+          ipnUrl: `${baseUrl}/api/payments/momo-ipn`
+        })
+        : await createZalopayOrder({
+          txRef,
+          amountVnd: chargeAmount,
+          description: orderInfo,
+          redirectUrl: `${baseUrl}/booking/zalopay-return`,
+          callbackUrl: `${baseUrl}/api/payments/zalopay-callback`,
+          appUser: String(booking.customerId || 'guest')
+        });
+      if (gw.ok && gw.qrPayload) {
+        await db.collection('Bookings').updateOne(
+          { _id: booking._id, 'paymentTransactions.transactionId': txRef },
+          {
+            $set: {
+              'paymentTransactions.$.gatewayOrderId': gw.appTransId || txRef,
+              'paymentTransactions.$.qrPayload': gw.qrPayload,
+              'paymentTransactions.$.checkoutUrl': isTrustedCheckoutUrl(gw.payUrl) ? gw.payUrl : '',
+              'paymentTransactions.$.expiresAt': new Date(now.getTime() + QR_PAYMENT_TTL_MS)
+            }
+          }
+        );
+        await writeAuditLog({ action: 'PAYMENT_QR_CREATED', category: 'Payment', actor: booking.contactInfo?.email || 'guest', ip: req.ip, details: `${booking.bookingCode} ${method} QR ${txRef} (${chargeAmount} VND)` });
+        return res.redirect(`/booking/qr/${booking._id}?tx=${encodeURIComponent(txRef)}`);
       }
-      // Graceful fallback to built-in signed Sandbox test gateway if MoMo Sandbox rejects amount > 50M or is unreachable
-      return res.redirect(`/booking/sandbox-gateway/${booking._id}?tx=${encodeURIComponent(txRef)}&provider=MoMo`);
+      // Graceful fallback to the built-in signed sandbox gateway if the provider rejects the amount or is unreachable
+      return res.redirect(`/booking/sandbox-gateway/${booking._id}?tx=${encodeURIComponent(txRef)}&provider=${method}`);
     }
 
     if (method === 'VNPay' && isVnpayLiveSandboxConfigured()) {
@@ -537,12 +567,7 @@ router.get('/vnpay-return', async (req, res, next) => {
 
     // Re-issue guest anti-IDOR ownership cookie safely after cross-domain gateway redirect
     const bkId = String(booking._id);
-    res.cookie(`hv_bk_${bkId}`, signBookingAccessToken(bkId), {
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: process.env.NODE_ENV === 'production',
-      maxAge: 1000 * 60 * 60 * 6
-    });
+    issueBookingAccessCookie(res, bkId, 1000 * 60 * 60 * 6);
 
     if (!verified.validSignature) {
       return res.redirect(`/booking/payment/${bkId}?err=invalid_signature`);
@@ -585,12 +610,7 @@ router.get('/momo-return', async (req, res, next) => {
     }
 
     const bkId = String(booking._id);
-    res.cookie(`hv_bk_${bkId}`, signBookingAccessToken(bkId), {
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: process.env.NODE_ENV === 'production',
-      maxAge: 1000 * 60 * 60 * 6
-    });
+    issueBookingAccessCookie(res, bkId, 1000 * 60 * 60 * 6);
 
     if (!verified.validSignature) {
       return res.redirect(`/booking/payment/${bkId}?err=invalid_signature`);
@@ -619,6 +639,116 @@ router.get('/momo-return', async (req, res, next) => {
   }
 });
 
+// ---------------------------------------------------------------------------
+// On-site QR checkout (MoMo / ZaloPay sandbox)
+// ---------------------------------------------------------------------------
+async function loadQrTransaction(req) {
+  const db = await getDb();
+  const oid = tryObjectId(req.params.id);
+  const booking = oid ? await db.collection('Bookings').findOne({ _id: oid }) : null;
+  if (!booking || !canAccessBooking(req, booking)) return { db, booking: null, tx: null };
+  const txRef = String(req.query.tx || '').slice(0, 80);
+  const tx = (booking.paymentTransactions || []).find((t) => t.transactionId === txRef && t.qrPayload);
+  return { db, booking, tx };
+}
+
+router.get('/qr/:id', async (req, res, next) => {
+  try {
+    const { booking, tx } = await loadQrTransaction(req);
+    if (!booking) return res.status(403).render('public/not-found', { title: 'Không có quyền xem đơn hàng', activePage: 'lookup' });
+    if (!tx) return res.redirect(`/booking/payment/${booking._id}`);
+    if (tx.status === 'Success') return res.redirect(`/booking/success/${booking._id}`);
+
+    const qrSvg = await QRCode.toString(tx.qrPayload, { type: 'svg', margin: 1, width: 232, errorCorrectionLevel: 'M' });
+    res.set('Cache-Control', 'no-store, private');
+    return res.render('public/booking-qr', {
+      title: `Quét mã ${tx.provider} #${booking.bookingCode}`,
+      activePage: 'tours',
+      booking,
+      tx,
+      qrSvg,
+      checkoutUrl: isTrustedCheckoutUrl(tx.checkoutUrl) ? tx.checkoutUrl : '',
+      expiresAtMs: new Date(tx.expiresAt || Date.now() + QR_PAYMENT_TTL_MS).getTime()
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * Polled by the QR page every few seconds. The browser is never trusted with the result: the server asks the
+ * gateway directly (signed, server-to-server) and settles only through the amount-checked, idempotent ledger.
+ */
+router.get('/qr/:id/status', async (req, res, next) => {
+  try {
+    const { db, booking, tx } = await loadQrTransaction(req);
+    if (!booking || !tx) return res.status(404).json({ status: 'unknown' });
+    res.set('Cache-Control', 'no-store');
+    if (tx.status === 'Success') return res.json({ status: 'paid', redirect: `/booking/success/${booking._id}` });
+    if (tx.status === 'Failed') return res.json({ status: 'failed' });
+    if (tx.expiresAt && new Date(tx.expiresAt).getTime() < Date.now()) return res.json({ status: 'expired' });
+
+    const result = tx.provider === 'ZaloPay'
+      ? await queryZalopayOrder(tx.gatewayOrderId || zalopayAppTransId(tx.transactionId))
+      : await queryMomoOrder(tx.transactionId);
+    if (result.status === 'pending') return res.json({ status: 'pending' });
+
+    const outcome = await settleGatewayTransaction(db, {
+      txnRef: tx.transactionId,
+      provider: tx.provider,
+      amountVnd: result.amountVnd,
+      gatewayTxNo: result.gatewayTxNo,
+      bankCode: tx.provider === 'ZaloPay' ? 'ZALOPAY' : 'MOMO',
+      isSuccess: result.status === 'paid',
+      failureReason: result.message,
+      actorIp: req.ip
+    });
+    if (outcome.status === 'CONFIRMED' || outcome.status === 'ALREADY_CONFIRMED') {
+      return res.json({ status: 'paid', redirect: `/booking/success/${booking._id}` });
+    }
+    return res.json({ status: outcome.status === 'AMOUNT_MISMATCH' ? 'amount_mismatch' : 'failed' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ZaloPay browser redirect after hosted checkout: verify checksum, then confirm with a server-side query
+router.get('/zalopay-return', async (req, res, next) => {
+  try {
+    const verified = verifyZalopayRedirect(req.query || {});
+    const db = await getDb();
+    const booking = verified.txnRef
+      ? await db.collection('Bookings').findOne({ 'paymentTransactions.transactionId': verified.txnRef })
+      : null;
+    if (!booking) return res.status(404).render('public/not-found', { title: 'Không tìm thấy giao dịch', activePage: 'lookup' });
+
+    const bkId = String(booking._id);
+    issueBookingAccessCookie(res, bkId, 1000 * 60 * 60 * 6);
+    if (!verified.validSignature) {
+      await writeAuditLog({ action: 'PAYMENT_SIGNATURE_INVALID', category: 'Payment', severity: 'Warning', actor: 'zalopay-redirect', ip: req.ip, details: `Bad ZaloPay checksum for ${verified.txnRef}`, success: false });
+      return res.redirect(`/booking/payment/${bkId}?err=invalid_signature`);
+    }
+
+    const status = await queryZalopayOrder(verified.appTransId);
+    if (status.status === 'pending') return res.redirect(`/booking/qr/${bkId}?tx=${encodeURIComponent(verified.txnRef)}`);
+    const outcome = await settleGatewayTransaction(db, {
+      txnRef: verified.txnRef,
+      provider: 'ZaloPay',
+      amountVnd: status.amountVnd,
+      gatewayTxNo: status.gatewayTxNo,
+      bankCode: 'ZALOPAY',
+      isSuccess: status.status === 'paid',
+      failureReason: status.message,
+      actorIp: req.ip
+    });
+    if (outcome.status === 'AMOUNT_MISMATCH') return res.redirect(`/booking/payment/${bkId}?err=amount_mismatch`);
+    if (outcome.status === 'CONFIRMED' || outcome.status === 'ALREADY_CONFIRMED') return res.redirect(`/booking/success/${bkId}`);
+    return res.redirect(`/booking/payment/${bkId}?err=payment_cancelled`);
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get('/success/:id', async (req, res, next) => {
   try {
     const db = await getDb();
@@ -627,10 +757,20 @@ router.get('/success/:id', async (req, res, next) => {
     if (!booking || !canAccessBooking(req, booking)) {
       return res.status(403).render('public/not-found', { title: 'Không có quyền truy cập', activePage: 'lookup' });
     }
+    // Pending bank transfer: dynamic VietQR with the exact amount + booking code pre-filled
+    let vietQr = null;
+    const pendingTransfer = [...(booking.paymentTransactions || [])].reverse()
+      .find((t) => t.status === 'Pending' && (t.provider === 'BankTransfer' || t.method === 'BankTransfer'));
+    if (booking.holdExpiresAt && pendingTransfer) {
+      const amount = toNumber(pendingTransfer.amount, booking.totalAmount);
+      const qr = buildVietQrPayload({ amountVnd: amount, note: booking.bookingCode });
+      vietQr = { ...qr, amount, svg: await QRCode.toString(qr.payload, { type: 'svg', margin: 1, width: 176 }) };
+    }
     res.render('public/booking-success', {
       title: `Hoàn tất đặt tour #${booking.bookingCode}`,
       activePage: 'tours',
-      booking
+      booking,
+      vietQr
     });
   } catch (err) {
     next(err);
@@ -645,12 +785,13 @@ router.get('/eticket/:id', async (req, res, next) => {
     if (!booking || !canAccessBooking(req, booking)) {
       return res.status(403).render('public/not-found', { title: 'Không có quyền xem vé', activePage: 'lookup' });
     }
-    const qrPayload = `HVTRAVEL|${booking.bookingCode}|${booking.receiptNumber || booking.bookingCode}|${booking.participantsCount || 1}`;
-    const qrSvg = await QRCode.toString(qrPayload, { type: 'svg', margin: 1, width: 150 });
+    const signedTicket = signEticketPayload(booking);
+    const qrSvg = await QRCode.toString(signedTicket.payload, { type: 'svg', margin: 1, width: 150 });
     res.render('public/booking-eticket', {
       title: `Vé điện tử #${booking.bookingCode}`,
       booking,
-      qrSvg
+      qrSvg,
+      signedTicket
     });
   } catch (err) {
     next(err);

@@ -6,31 +6,12 @@
   <title><%= title %> — HV Travel</title>
   <link rel="icon" type="image/svg+xml" href="/images/hv-travel-mark.svg?v=2" />
   <meta name="csrf-token" content="<%= csrfToken %>" />
+  <meta name="hv-api-token" content="<%= typeof apiClientToken !== 'undefined' ? apiClientToken : '' %>" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <script src="https://cdn.tailwindcss.com?plugins=forms,typography"></script>
-  <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          colors: {
-            brand: { DEFAULT: '#0064D2', hover: '#0052AD', dark: '#003B82', light: '#EBF4FF', tint: '#F2F7FE' },
-            cta: { DEFAULT: '#FF5E1F', hover: '#E64A0E', light: '#FFF3EE' },
-            ink: { primary: '#111827', secondary: '#4B5563', muted: '#6B7280', subtle: '#9CA3AF' },
-            line: { DEFAULT: '#E5E7EB', strong: '#D1D5DB' },
-            canvas: '#F5F7FA'
-          },
-          fontFamily: { sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'sans-serif'] },
-          boxShadow: {
-            card: '0 1px 3px rgba(17,24,39,0.06)',
-            'card-hover': '0 10px 24px -4px rgba(17,24,39,0.10)',
-            search: '0 8px 28px rgba(17,24,39,0.12)'
-          }
-        }
-      }
-    };
-  </script>
+  <link rel="stylesheet" href="/css/hv-public.css?v=<%= typeof assetVersion !== 'undefined' ? assetVersion : '1' %>" />
+  <script nonce="<%= cspNonce %>" src="/js/hv-ui.js?v=<%= typeof assetVersion !== 'undefined' ? assetVersion : '1' %>" defer></script>
   <style>
     html { scroll-behavior: smooth; }
     body {
@@ -47,6 +28,7 @@
     @keyframes hvShimmer { 0% { background-position: -200% 0; } 100% { background-position: 200% 0; } }
     .hv-skeleton { background: linear-gradient(90deg, #E8EDF3 25%, #F4F7FA 50%, #E8EDF3 75%); background-size: 200% 100%; animation: hvShimmer 1.4s ease-in-out infinite; }
     @media (min-width: 1024px) { #mobile-menu-btn { display: none !important; } }
+    .hv-hp-field { position: absolute !important; left: -10000px !important; top: auto; width: 1px; height: 1px; overflow: hidden; }
   </style>
 </head>
 <body class="min-h-screen flex flex-col bg-white text-ink-primary">
@@ -116,7 +98,7 @@
         <% } %>
       </div>
 
-      <button id="mobile-menu-btn" type="button" onclick="document.getElementById('mobile-menu').classList.toggle('hidden')" class="inline-flex size-10 items-center justify-center rounded-lg border border-line text-ink-primary lg:hidden" aria-label="Menu">
+      <button id="mobile-menu-btn" type="button" data-toggle-target="mobile-menu" class="inline-flex size-10 items-center justify-center rounded-lg border border-line text-ink-primary lg:hidden" aria-label="Menu">
         <svg class="size-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5"/></svg>
       </button>
     </div>

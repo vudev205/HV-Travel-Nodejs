@@ -1,13 +1,20 @@
 const express = require('express');
 const { getDb, tryObjectId } = require('../config/db');
-const { isSafeLocalUrl, authRateLimiter, paymentRateLimiter, writeAuditLog } = require('../middlewares/security');
+const {
+  isSafeLocalUrl,
+  paymentRateLimiter,
+  contactRateLimiter,
+  searchRateLimitWhenQueried,
+  isFormHoneypotTripped,
+  getClientIp,
+  writeAuditLog
+} = require('../middlewares/security');
+const { verifyRecaptchaResponse } = require('../services/recaptchaService');
 const cache = require('../services/cache');
 const {
   toNumber,
   getTourStartingPrice,
-  getTourCover,
-  getTourRemainingSpots,
-  signBookingAccessToken
+  issueBookingAccessCookie
 } = require('../services/dataHelpers');
 const { getTourDepartures } = require('../services/departureService');
 
@@ -63,9 +70,9 @@ router.get('/', async (req, res, next) => {
   }
 });
 
-router.get('/tours', async (req, res, next) => {
+router.get('/tours', searchRateLimitWhenQueried, async (req, res, next) => {
   try {
-    const search = String(req.query.search || '').trim();
+    const search = String(req.query.search || '').trim().slice(0, 100);
     const region = String(req.query.region || '').trim();
     const city = String(req.query.city || '').trim();
     const sort = String(req.query.sort || '').trim();
@@ -337,13 +344,7 @@ router.post('/lookup', paymentRateLimiter, async (req, res, next) => {
     }
 
     // Issue HMAC proof cookie so the verified guest can open E-Ticket / Invoice safely (anti-IDOR)
-    const token = signBookingAccessToken(booking._id);
-    res.cookie(`hv_bk_${booking._id}`, token, {
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: process.env.NODE_ENV === 'production',
-      maxAge: 1000 * 60 * 60 * 4
-    });
+    issueBookingAccessCookie(res, booking._id, 1000 * 60 * 60 * 4);
 
     return res.render('public/lookup', {
       title: `Đơn #${booking.bookingCode}`,
@@ -381,8 +382,24 @@ router.get('/contact', (req, res) => {
   });
 });
 
-router.post('/contact', authRateLimiter, async (req, res, next) => {
+router.post('/contact', contactRateLimiter, async (req, res, next) => {
   try {
+    // Bot filled the invisible field: pretend success so it learns nothing, store nothing
+    if (isFormHoneypotTripped(req)) {
+      await writeAuditLog({ action: 'HONEYPOT_FORM_TRIPPED', category: 'Security', severity: 'Warning', actor: 'bot', ip: getClientIp(req), details: 'Contact form honeypot field filled', success: false });
+      return res.redirect('/contact?sent=1');
+    }
+    const captchaCheck = await verifyRecaptchaResponse(req);
+    if (!captchaCheck.ok) {
+      await writeAuditLog({ action: 'RECAPTCHA_FAILED', category: 'Security', severity: 'Warning', actor: 'anonymous', ip: getClientIp(req), details: `Contact reCAPTCHA failed (${captchaCheck.reason})`, success: false });
+      return res.render('public/contact', {
+        title: 'Liên hệ & Hỗ trợ',
+        activePage: 'contact',
+        success: false,
+        error: captchaCheck.message
+      });
+    }
+
     const fullName = String(req.body.fullName || '').trim().slice(0, 100);
     const email = String(req.body.email || '').trim().toLowerCase().slice(0, 140);
     const phoneNumber = String(req.body.phoneNumber || '').trim().slice(0, 24);

@@ -1,0 +1,71 @@
+name: Scheduled Multi-Tier Backup & Restore Drill (3-2-1 DR)
+
+on:
+  schedule:
+    # Daily backup at 02:00 UTC (09:00 Asia/Ho_Chi_Minh)
+    - cron: "0 2 * * *"
+    # Weekly backup on Sunday 03:00 UTC
+    - cron: "0 3 * * 0"
+    # Monthly backup on 1st of month 04:00 UTC
+    - cron: "0 4 1 * *"
+  workflow_dispatch:
+    inputs:
+      tier:
+        description: "Backup tier (daily, weekly, monthly)"
+        required: true
+        default: "daily"
+
+permissions:
+  contents: read
+
+jobs:
+  automated-backup:
+    name: Export, SHA-256 Verify & Restore Dry-Run Drill
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Determine backup tier & retention
+        id: tier
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TIER="${{ github.event.inputs.tier }}"
+          elif [ "${{ github.event.schedule }}" = "0 4 1 * *" ]; then
+            TIER="monthly"
+          elif [ "${{ github.event.schedule }}" = "0 3 * * 0" ]; then
+            TIER="weekly"
+          else
+            TIER="daily"
+          fi
+          RETENTION=7
+          if [ "$TIER" = "weekly" ]; then RETENTION=30; fi
+          if [ "$TIER" = "monthly" ]; then RETENTION=90; fi
+          echo "name=$TIER" >> "$GITHUB_OUTPUT"
+          echo "retention=$RETENTION" >> "$GITHUB_OUTPUT"
+
+      - name: Run Automated Backup + SHA-256 Verification + Restore Dry-Run
+        if: ${{ secrets.MONGODB_URI != '' }}
+        env:
+          MONGODB_URI: ${{ secrets.MONGODB_URI }}
+          MONGODB_DB: ${{ secrets.MONGODB_DB || 'HV-Travel' }}
+          BACKUP_OFFSITE_WEBHOOK_URL: ${{ secrets.BACKUP_OFFSITE_WEBHOOK_URL || '' }}
+          BACKUP_OFFSITE_TOKEN: ${{ secrets.BACKUP_OFFSITE_TOKEN || '' }}
+        run: node scripts/backup-db.js --tier=${{ steps.tier.outputs.name }}
+
+      - name: Upload Cloud Redundant Backup Artifact
+        if: ${{ secrets.MONGODB_URI != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: hv-travel-backup-${{ steps.tier.outputs.name }}-${{ github.run_id }}
+          path: backups/${{ steps.tier.outputs.name }}/*.json
+          retention-days: ${{ steps.tier.outputs.retention }}

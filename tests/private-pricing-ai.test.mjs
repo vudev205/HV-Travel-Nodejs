@@ -190,7 +190,7 @@ test('End-to-end PrivateRequest booking persists surcharge and displays on booki
   assert.ok(csrfMatch, 'Missing CSRF meta token');
   const cookieHeader = createRes.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
 
-  const departures = await getTourDepartures(tour);
+  await getTourDepartures(tour);
   const expectedPricing = calculateBookingPricing({
     tour,
     departure: null,

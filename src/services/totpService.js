@@ -38,6 +38,8 @@ function base32Decode(str) {
   return Buffer.from(bytes);
 }
 
+const { getSecret } = require('./secrets');
+
 function generateTotpSecret() {
   return base32Encode(crypto.randomBytes(20));
 }
@@ -64,19 +66,35 @@ function generateTotpCode(secretBase32, timestampMs = Date.now(), stepSec = 30) 
   return generateHotp(secretBase32, counter);
 }
 
-function verifyTotpCode(secretBase32, token, window = 1, timestampMs = Date.now(), stepSec = 30) {
+/**
+ * Returns the matching time-step counter (so callers can reject replays of an already-used code),
+ * or null when the code is invalid for the current ±window steps.
+ */
+function matchTotpCounter(secretBase32, token, window = 1, timestampMs = Date.now(), stepSec = 30) {
   const clean = String(token || '').replace(/\s+/g, '');
-  if (!secretBase32 || !/^\d{6}$/.test(clean)) return false;
+  if (!secretBase32 || !/^\d{6}$/.test(clean)) return null;
   const counter = Math.floor(timestampMs / 1000 / stepSec);
+  let matched = null;
+  // Check every step (no early exit) so timing does not reveal which window position matched
   for (let delta = -window; delta <= window; delta++) {
     const expected = generateHotp(secretBase32, counter + delta);
     const a = Buffer.from(clean);
     const b = Buffer.from(expected);
-    if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
-      return true;
+    if (a.length === b.length && crypto.timingSafeEqual(a, b) && matched === null) {
+      matched = counter + delta;
     }
   }
-  return false;
+  return matched;
+}
+
+function verifyTotpCode(secretBase32, token, window = 1, timestampMs = Date.now(), stepSec = 30) {
+  return matchTotpCounter(secretBase32, token, window, timestampMs, stepSec) !== null;
+}
+
+// Manual-entry fallback when the QR code cannot be scanned: base32 key in groups of 4 ("ABCD EFGH ...").
+// Authenticator apps ignore the spaces; grouping just makes it easy to read and type.
+function formatManualKey(secretBase32) {
+  return (String(secretBase32 || '').replace(/\s+/g, '').toUpperCase().match(/.{1,4}/g) || []).join(' ');
 }
 
 function buildOtpAuthUri({ secret, accountName, issuer = 'HV Travel Admin' }) {
@@ -94,16 +112,36 @@ function generateRecoveryCodes(count = 6) {
   return codes;
 }
 
+function normalizeRecoveryCode(code) {
+  return String(code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
 function hashRecoveryCode(code) {
+  return crypto.createHmac('sha256', getSecret('recovery-code')).update(normalizeRecoveryCode(code)).digest('hex');
+}
+
+// Recovery codes issued before per-purpose key separation were keyed directly with JWT_SECRET
+function hashRecoveryCodeLegacy(code) {
   const secret = process.env.JWT_SECRET || 'hv-travel-2fa-salt';
-  const norm = String(code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-  return crypto.createHmac('sha256', secret).update(norm).digest('hex');
+  return crypto.createHmac('sha256', secret).update(normalizeRecoveryCode(code)).digest('hex');
+}
+
+/** Returns the stored hash that matches (current or legacy scheme) so it can be $pull-ed, or null. */
+function findMatchingRecoveryHash(code, storedHashes = []) {
+  if (!Array.isArray(storedHashes) || !normalizeRecoveryCode(code)) return null;
+  for (const candidate of [hashRecoveryCode(code), hashRecoveryCodeLegacy(code)]) {
+    if (storedHashes.includes(candidate)) return candidate;
+  }
+  return null;
 }
 
 module.exports = {
   generateTotpSecret,
   generateTotpCode,
   verifyTotpCode,
+  matchTotpCounter,
+  findMatchingRecoveryHash,
+  formatManualKey,
   buildOtpAuthUri,
   generateRecoveryCodes,
   hashRecoveryCode

@@ -17,20 +17,28 @@
         <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
         <div>
           <label for="fullName" class="block text-[13px] font-semibold text-ink-primary"><%= t('Họ và tên', 'Full Name') %> <span class="text-red-600">*</span></label>
-          <input id="fullName" name="fullName" type="text" required class="mt-1.5 w-full rounded-md border border-line px-3.5 py-2 text-[14px] focus:border-brand focus:ring-1 focus:ring-brand" />
+          <input id="fullName" name="fullName" type="text" required maxlength="100" autocomplete="name" value="<%= (typeof form !== 'undefined' && form.fullName) || '' %>" class="mt-1.5 w-full rounded-md border border-line px-3.5 py-2 text-[14px] focus:border-brand focus:ring-1 focus:ring-brand" />
         </div>
         <div>
           <label for="email" class="block text-[13px] font-semibold text-ink-primary">Email <span class="text-red-600">*</span></label>
-          <input id="email" name="email" type="email" required class="mt-1.5 w-full rounded-md border border-line px-3.5 py-2 text-[14px] focus:border-brand focus:ring-1 focus:ring-brand" />
+          <input id="email" name="email" type="email" required maxlength="254" autocomplete="email" value="<%= (typeof form !== 'undefined' && form.email) || '' %>" class="mt-1.5 w-full rounded-md border border-line px-3.5 py-2 text-[14px] focus:border-brand focus:ring-1 focus:ring-brand" />
+          <p class="mt-1 text-[11.5px] text-ink-muted"><%= t('Chúng tôi sẽ gửi mã xác minh tới email này. Không chấp nhận email tạm thời / dùng một lần.', 'A verification code will be sent to this address. Temporary / disposable emails are not accepted.') %></p>
         </div>
         <div>
           <label for="phoneNumber" class="block text-[13px] font-semibold text-ink-primary"><%= t('Số điện thoại', 'Phone Number') %></label>
-          <input id="phoneNumber" name="phoneNumber" type="tel" class="mt-1.5 w-full rounded-md border border-line px-3.5 py-2 text-[14px] focus:border-brand focus:ring-1 focus:ring-brand" />
+          <input id="phoneNumber" name="phoneNumber" type="tel" maxlength="24" autocomplete="tel" value="<%= (typeof form !== 'undefined' && form.phoneNumber) || '' %>" class="mt-1.5 w-full rounded-md border border-line px-3.5 py-2 text-[14px] focus:border-brand focus:ring-1 focus:ring-brand" />
         </div>
         <div>
-          <label for="password" class="block text-[13px] font-semibold text-ink-primary"><%= t('Mật khẩu (tối thiểu 6 ký tự)', 'Password (min. 6 characters)') %> <span class="text-red-600">*</span></label>
-          <input id="password" name="password" type="password" required minlength="6" class="mt-1.5 w-full rounded-md border border-line px-3.5 py-2 text-[14px] focus:border-brand focus:ring-1 focus:ring-brand" />
+          <label for="password" class="block text-[13px] font-semibold text-ink-primary"><%= t('Mật khẩu', 'Password') %> <span class="text-red-600">*</span></label>
+          <input id="password" name="password" type="password" required minlength="8" maxlength="64" autocomplete="new-password" class="mt-1.5 w-full rounded-md border border-line px-3.5 py-2 text-[14px] focus:border-brand focus:ring-1 focus:ring-brand" />
         </div>
+        <div>
+          <label for="confirmPassword" class="block text-[13px] font-semibold text-ink-primary"><%= t('Xác nhận mật khẩu', 'Confirm Password') %> <span class="text-red-600">*</span></label>
+          <input id="confirmPassword" name="confirmPassword" type="password" required minlength="8" maxlength="64" autocomplete="new-password" class="mt-1.5 w-full rounded-md border border-line px-3.5 py-2 text-[14px] focus:border-brand focus:ring-1 focus:ring-brand" />
+          <%- include('../partials/password-requirements', { inputId: 'password', confirmId: 'confirmPassword' }) %>
+        </div>
+        <%- include('../partials/honeypot-field') %>
+        <%- include('../partials/recaptcha-widget') %>
         <button type="submit" class="w-full rounded-md bg-brand px-4 py-2.5 text-[14px] font-semibold text-white hover:bg-brand-hover transition-colors"><%= t('Đăng ký tài khoản', 'Create Account') %></button>
       </form>
 

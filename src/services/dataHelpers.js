@@ -1,5 +1,7 @@
 const crypto = require('crypto');
 const xss = require('xss');
+const { getSecret } = require('./secrets');
+const { COOKIE, cookieName, cookieOptions } = require('./cookies');
 
 const FALLBACK_IMAGES = [
   'https://images.unsplash.com/photo-1589394815804-964ed0be2eb5?auto=format&fit=crop&w=1080&q=80',
@@ -87,10 +89,14 @@ function stripHtml(raw, maxLength = 150) {
 }
 
 function safeImageUrl(url, seedIndex = 0) {
-  if (!url || typeof url !== 'string' || /cdn\.hvtravel\.vn/i.test(url) || !/^https?:\/\//i.test(url)) {
+  if (!url || typeof url !== 'string' || /cdn\.hvtravel\.vn/i.test(url)) {
     return FALLBACK_IMAGES[Math.abs(seedIndex) % FALLBACK_IMAGES.length];
   }
-  return url;
+  const trimmed = url.trim();
+  if (/^https:\/\//i.test(trimmed)) return trimmed;
+  // Upgrade legacy http:// URLs to https:// to eliminate mixed content warnings
+  if (/^http:\/\//i.test(trimmed)) return trimmed.replace(/^http:\/\//i, 'https://');
+  return FALLBACK_IMAGES[Math.abs(seedIndex) % FALLBACK_IMAGES.length];
 }
 
 function getTourCover(tour, index = 0) {
@@ -188,17 +194,38 @@ function generateBookingCode() {
   return `HV${stamp}${rand}`;
 }
 
-function signBookingAccessToken(bookingId) {
-  const secret = process.env.JWT_SECRET || 'hv-travel-dev-fallback-key';
-  return crypto.createHmac('sha256', secret).update(String(bookingId)).digest('hex').slice(0, 32);
+const BOOKING_TOKEN_TTL_MS = 4 * 60 * 60 * 1000;
+
+function bookingTokenSignature(bookingId, expSec) {
+  return crypto.createHmac('sha256', getSecret('booking-token'))
+    .update(`${String(bookingId)}|${expSec}`)
+    .digest('hex')
+    .slice(0, 32);
+}
+
+/**
+ * Guest proof-of-access token for e-ticket / invoice / payment pages: "<expiry-unix-seconds>.<hmac>".
+ * The expiry is inside the signed data, so a leaked token stops working after 4h (old tokens never expired).
+ */
+function signBookingAccessToken(bookingId, ttlMs = BOOKING_TOKEN_TTL_MS) {
+  const expSec = Math.floor((Date.now() + ttlMs) / 1000);
+  return `${expSec}.${bookingTokenSignature(bookingId, expSec)}`;
+}
+
+// Sets the guest proof-of-access cookie; the signed token expires together with the cookie
+function issueBookingAccessCookie(res, bookingId, ttlMs = BOOKING_TOKEN_TTL_MS) {
+  const id = String(bookingId);
+  res.cookie(cookieName(COOKIE.bookingAccess(id)), signBookingAccessToken(id, ttlMs), cookieOptions({ maxAge: ttlMs }));
 }
 
 function verifyBookingAccessToken(bookingId, token) {
-  if (!bookingId || !token) return false;
-  const expected = signBookingAccessToken(bookingId);
-  const a = Buffer.from(String(expected));
-  const b = Buffer.from(String(token));
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
+  if (!bookingId || !token || typeof token !== 'string') return false;
+  const [expRaw, sig] = token.split('.');
+  const expSec = Number(expRaw);
+  if (!Number.isInteger(expSec) || !sig || expSec * 1000 < Date.now()) return false;
+  const expected = Buffer.from(bookingTokenSignature(bookingId, expSec));
+  const given = Buffer.from(sig);
+  return expected.length === given.length && crypto.timingSafeEqual(expected, given);
 }
 
 function slugify(str) {
@@ -232,6 +259,7 @@ module.exports = {
   joinModeVi,
   generateBookingCode,
   signBookingAccessToken,
+  issueBookingAccessCookie,
   verifyBookingAccessToken,
   slugify
 };

@@ -1,0 +1,69 @@
+<%- include('../partials/public-header') %>
+
+<section class="bg-canvas py-14">
+  <div class="mx-auto max-w-[460px] px-4">
+    <div class="rounded-lg border border-line bg-white p-7 shadow-card">
+      <div class="mb-6">
+        <p class="text-[11px] font-bold uppercase tracking-wider text-brand"><%= t('Xác thực 2 lớp', 'Two-Factor Authentication') %></p>
+        <h1 class="mt-1 text-[22px] font-extrabold text-[#0A2540]">
+          <%= mode === 'email' ? t('Khôi phục qua email', 'Recover by email') : t('Nhập mã xác thực', 'Enter your code') %>
+        </h1>
+        <p class="mt-1 text-[13px] text-ink-muted">
+          <% if (mode === 'email') { %>
+            <%= t('Nhập mã 6 số vừa gửi tới', 'Enter the 6-digit code sent to') %> <strong class="text-ink-primary"><%= maskedEmail %></strong>. <%= t('Xác thực 2 lớp sẽ được tắt để bạn đăng nhập và thiết lập lại.', '2FA will be turned off so you can sign in and set it up again.') %>
+          <% } else { %>
+            <%= t('Mở ứng dụng xác thực (Google Authenticator, Microsoft Authenticator...) và nhập mã 6 số của', 'Open your authenticator app and enter the 6-digit code for') %> <strong class="text-ink-primary">HV Travel · <%= maskedEmail %></strong>.
+          <% } %>
+        </p>
+      </div>
+
+      <% if (notice === 'sent') { %>
+        <div class="mb-4 rounded-md border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-[13px] font-medium text-emerald-800"><%= t('Đã gửi mã tới email của bạn (hiệu lực 10 phút).', 'A code has been sent to your email (valid for 10 minutes).') %></div>
+      <% } %>
+      <% if (error) { %>
+        <div class="mb-4 rounded-md border border-red-200 bg-red-50 px-3.5 py-2.5 text-[13px] font-medium text-red-700"><%= error %></div>
+      <% } %>
+
+      <% if (mode === 'email') { %>
+        <form method="post" action="/auth/login/2fa/email-reset/confirm" class="space-y-4">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+          <div>
+            <label for="otp" class="block text-[13px] font-semibold text-ink-primary"><%= t('Mã từ email (6 chữ số)', 'Email code (6 digits)') %></label>
+            <input id="otp" name="otp" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="one-time-code" autofocus placeholder="000000" class="mt-1.5 w-full rounded-md border border-line px-3.5 py-2 font-mono text-[18px] font-bold tracking-[0.35em] text-[#0A2540] tabular-nums focus:border-brand focus:ring-1 focus:ring-brand" />
+          </div>
+          <button type="submit" class="w-full rounded-md bg-brand px-4 py-2.5 text-[14px] font-semibold text-white hover:bg-brand-hover transition-colors"><%= t('Tắt 2FA và đăng nhập', 'Turn off 2FA & sign in') %></button>
+        </form>
+        <a href="/auth/login/2fa" class="mt-4 block text-center text-[13px] font-semibold text-brand hover:underline"><%= t('← Quay lại nhập mã từ ứng dụng', '← Back to authenticator code') %></a>
+      <% } else { %>
+        <form method="post" action="/auth/login/2fa" class="space-y-4">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+          <div>
+            <label for="code" class="block text-[13px] font-semibold text-ink-primary"><%= t('Mã 6 số hoặc mã dự phòng', '6-digit code or recovery code') %></label>
+            <input id="code" name="code" type="text" required maxlength="12" autocomplete="one-time-code" autofocus placeholder="123456" class="mt-1.5 w-full rounded-md border border-line px-3.5 py-2 font-mono text-[18px] font-bold tracking-[0.25em] text-[#0A2540] tabular-nums focus:border-brand focus:ring-1 focus:ring-brand" />
+            <p class="mt-1.5 text-[12px] text-ink-muted"><%= t('Không có điện thoại? Nhập một mã dự phòng dạng XXXX-XXXX (mỗi mã dùng 1 lần).', 'No phone? Enter a recovery code like XXXX-XXXX (each works once).') %></p>
+          </div>
+          <button type="submit" class="w-full rounded-md bg-brand px-4 py-2.5 text-[14px] font-semibold text-white hover:bg-brand-hover transition-colors"><%= t('Xác nhận đăng nhập', 'Verify & sign in') %></button>
+        </form>
+
+        <details class="mt-6 border-t border-line pt-4 text-[13px] text-ink-secondary">
+          <summary class="cursor-pointer font-semibold text-ink-primary"><%= t('Mất điện thoại và cả mã dự phòng?', 'Lost your phone and recovery codes?') %></summary>
+          <p class="mt-2 leading-relaxed"><%= t('Chúng tôi sẽ gửi mã tới email đăng ký. Nhập đúng mã sẽ tắt xác thực 2 lớp, đăng xuất mọi thiết bị khác và gửi email cảnh báo.', 'We will email a code to your registered address. Entering it turns 2FA off, signs out all other devices and sends you a security alert.') %></p>
+          <% if (smtpReady) { %>
+            <form method="post" action="/auth/login/2fa/email-reset" class="mt-3">
+              <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+              <button type="submit" class="rounded-md border border-line px-3.5 py-2 text-[13px] font-semibold text-ink-primary hover:border-brand hover:text-brand"><%= t('Gửi mã tới', 'Email a code to') %> <%= maskedEmail %></button>
+            </form>
+          <% } else { %>
+            <p class="mt-2 font-semibold"><%= t('Vui lòng gọi Hotline 1900 1808 để được hỗ trợ.', 'Please call 1900 1808 for help.') %></p>
+          <% } %>
+        </details>
+      <% } %>
+
+      <div class="mt-6 border-t border-line pt-4 text-center text-[13px]">
+        <a href="/auth/login" class="text-ink-secondary hover:text-brand"><%= t('Đăng nhập bằng tài khoản khác', 'Use a different account') %></a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<%- include('../partials/public-footer') %>

@@ -47,3 +47,4 @@ Disallow: /admin/
 Disallow: /portal/
 Disallow: /booking/
 Disallow: /api/
+Disallow: /hv-internal/

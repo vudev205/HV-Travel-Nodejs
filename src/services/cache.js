@@ -2,6 +2,7 @@
 // and Vercel Edge CDN Cache-Control helpers.
 
 const MAX_ENTRIES = 120;
+const { COOKIE, readCookie } = require('./cookies');
 
 if (!global._hvTravelCacheStore) {
   global._hvTravelCacheStore = new Map();
@@ -78,7 +79,7 @@ function setPublicPageCache(req, res, sMaxAge = 30, swr = 120) {
   const hasSession = Boolean(
     req.customerUser ||
     req.adminUser ||
-    (req.cookies && (req.cookies.hv_node_customer || req.cookies.hv_node_admin))
+    Boolean(readCookie(req, COOKIE.CUSTOMER) || readCookie(req, COOKIE.ADMIN))
   );
   if (hasSession) {
     res.set('Cache-Control', 'private, no-cache');

@@ -14,8 +14,6 @@ const {
   formatDate,
   stripHtml,
   getTourStartingPrice,
-  getTourDiscount,
-  getTourRemainingSpots,
   getTourDurationText
 } = require('./dataHelpers');
 
@@ -91,7 +89,8 @@ function cleanAssistantReply(rawText) {
   for (const rawLine of rawLines) {
     const trimmed = rawLine.trim();
     // Skip Markdown table separator lines (|---|---|)
-    if (/^\|?[\s:-]+(?:\|[\s:-]+)+\|?$/.test(trimmed)) {
+    // Character-class check instead of a nested-quantifier regex (ReDoS-safe)
+    if (/^[|:\s-]+$/.test(trimmed) && trimmed.includes('|') && trimmed.includes('-')) {
       continue;
     }
     // Convert Markdown pipe table rows into clean bullet lines
@@ -411,6 +410,8 @@ function extractDateFromText(text, departures = []) {
     return `${vnFull[3]}-${vnFull[2].padStart(2, '0')}-${vnFull[1].padStart(2, '0')}`;
   }
 
+  // Input is the user chat message (capped at 500 chars) and the pattern has no ambiguous nested repetition
+  // eslint-disable-next-line security/detect-unsafe-regex
   const vnWordDate = str.match(/(?:ngày\s*)(\d{1,2})\s+tháng\s+(\d{1,2})(?:\s+năm\s+(\d{4}))?/i);
   if (vnWordDate) {
     const dd = vnWordDate[1].padStart(2, '0');
@@ -424,6 +425,7 @@ function extractDateFromText(text, departures = []) {
     return `${year}-${mm}-${dd}`;
   }
 
+  // eslint-disable-next-line security/detect-unsafe-regex -- bounded 500-char chat input, linear pattern
   const vnShort = str.match(/(?:ngày\s*)?(\d{1,2})[/-](\d{1,2})(?!\d)/i);
   if (vnShort) {
     const dd = vnShort[1].padStart(2, '0');

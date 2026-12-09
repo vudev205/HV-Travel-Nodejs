@@ -82,6 +82,8 @@
             <label for="message" class="block text-[13px] font-semibold text-ink-primary"><%= t('Nội dung yêu cầu', 'Message') %> <span class="text-red-600">*</span></label>
             <textarea id="message" name="message" rows="4" required class="mt-1.5 w-full rounded-md border border-line px-3.5 py-2 text-[14px] focus:border-brand focus:ring-1 focus:ring-brand" placeholder="<%= t('Mô tả nhu cầu, số lượng khách hoặc mã đơn hàng của bạn...', 'Describe your travel needs, group size, or booking reference...') %>"></textarea>
           </div>
+          <%- include('../partials/honeypot-field') %>
+          <%- include('../partials/recaptcha-widget') %>
           <button type="submit" class="rounded-md bg-brand px-5 py-2.5 text-[14px] font-semibold text-white hover:bg-brand-hover transition-colors"><%= t('Gửi yêu cầu', 'Submit Request') %></button>
         </form>
       </div>

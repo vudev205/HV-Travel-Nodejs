@@ -62,7 +62,7 @@
               </dl>
             </div>
             <div class="mt-4 flex items-center gap-2 border-t border-line pt-4">
-              <button type="button" data-copy-code="<%= p.code %>" onclick="copyVoucher(this)" class="flex-1 rounded-md border border-brand bg-white px-3 py-2 text-[13px] font-semibold text-brand hover:bg-brand-tint transition-colors">
+              <button type="button" data-copy-code="<%= p.code %>" class="flex-1 rounded-md border border-brand bg-white px-3 py-2 text-[13px] font-semibold text-brand hover:bg-brand-tint transition-colors">
                 <%= t('Sao chép mã', 'Copy Code') %>
               </button>
               <a href="/tours" class="rounded-md bg-brand px-3.5 py-2 text-[13px] font-semibold text-white hover:bg-brand-hover transition-colors">
@@ -76,17 +76,5 @@
   </div>
 </section>
 
-<script>
-  function copyVoucher(btn) {
-    const code = btn.getAttribute('data-copy-code');
-    if (navigator.clipboard && code) {
-      navigator.clipboard.writeText(code).then(() => {
-        const orig = btn.textContent;
-        btn.textContent = '<%= t("Đã sao chép: ", "Copied: ") %>' + code;
-        setTimeout(() => { btn.textContent = orig; }, 1800);
-      });
-    }
-  }
-</script>
-
+<%# Voucher copy buttons (data-copy-code) are handled by /js/hv-ui.js %>
 <%- include('../partials/public-footer') %>

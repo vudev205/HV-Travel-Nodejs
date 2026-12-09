@@ -136,7 +136,7 @@
   </div>
 </section>
 
-<script>
+<script nonce="<%= cspNonce %>">
   document.getElementById('tours-filter-form')?.addEventListener('submit', () => {
     document.getElementById('tours-grid')?.classList.add('hidden');
     const sk = document.getElementById('tours-skeleton');

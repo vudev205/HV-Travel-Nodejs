@@ -1,7 +1,10 @@
 const crypto = require('crypto');
+const net = require('net');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
 const { getDb } = require('../config/db');
+const { getSecret } = require('../services/secrets');
+const { cookieName, cookieOptions, readCookie } = require('../services/cookies');
 
 const CSRF_COOKIE = 'hv_csrf';
 
@@ -21,17 +24,125 @@ function isLoopbackIp(ip) {
   return norm === '127.0.0.1' || norm === '::1' || norm === 'localhost';
 }
 
+// Published Cloudflare edge ranges (https://www.cloudflare.com/ips/). Only these hosts may vouch for CF-Connecting-IP.
+const CLOUDFLARE_IPV4_RANGES = [
+  '173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22', '141.101.64.0/18',
+  '108.162.192.0/18', '190.93.240.0/20', '188.114.96.0/20', '197.234.240.0/22', '198.41.128.0/17',
+  '162.158.0.0/15', '104.16.0.0/13', '104.24.0.0/14', '172.64.0.0/13', '131.0.72.0/22'
+];
+const CLOUDFLARE_IPV6_RANGES = [
+  '2400:cb00::/32', '2606:4700::/32', '2803:f800::/32', '2405:b500::/32',
+  '2405:8100::/32', '2a06:98c0::/29', '2c0f:f248::/32'
+];
+const cloudflareBlockList = new net.BlockList();
+for (const cidr of CLOUDFLARE_IPV4_RANGES) {
+  const [addr, prefix] = cidr.split('/');
+  cloudflareBlockList.addSubnet(addr, Number(prefix), 'ipv4');
+}
+for (const cidr of CLOUDFLARE_IPV6_RANGES) {
+  const [addr, prefix] = cidr.split('/');
+  cloudflareBlockList.addSubnet(addr, Number(prefix), 'ipv6');
+}
+
+function isCloudflareIp(rawIp) {
+  const ip = normalizeClientIp(rawIp);
+  const family = net.isIP(ip);
+  if (!family) return false;
+  return cloudflareBlockList.check(ip, family === 6 ? 'ipv6' : 'ipv4');
+}
+
+/**
+ * Resolves the real visitor IP.
+ * CF-Connecting-IP is a plain request header that any client can forge, so it is honoured ONLY when the
+ * request provably arrived through Cloudflare:
+ *   - via Cloudflare Tunnel: cloudflared runs on this host, so the TCP peer is loopback;
+ *   - via Cloudflare proxy (TRUST_CLOUDFLARE=true): the TCP peer, or the hop Express resolved via
+ *     `trust proxy`, sits inside Cloudflare's published edge ranges.
+ * Anything else (e.g. someone hitting the *.vercel.app origin directly with a spoofed header) falls back to req.ip.
+ */
+function getClientIp(req) {
+  if (!req) return 'unknown';
+  const peer = normalizeClientIp(req.socket?.remoteAddress || '');
+  const hop = normalizeClientIp(req.ip || peer);
+  const cfIp = typeof req.get === 'function' ? normalizeClientIp(req.get('cf-connecting-ip') || '') : 'unknown';
+
+  if (cfIp !== 'unknown' && net.isIP(cfIp)) {
+    const viaTunnel = isLoopbackIp(peer);
+    const viaCloudflareEdge = process.env.TRUST_CLOUDFLARE === 'true' && (isCloudflareIp(peer) || isCloudflareIp(hop));
+    if (viaTunnel || viaCloudflareEdge) return cfIp;
+  }
+  return hop;
+}
+
+function expandIpv6(ip) {
+  let addr = String(ip).split('%')[0].toLowerCase();
+  // Embedded IPv4 tail (e.g. 64:ff9b::1.2.3.4) -> two hextets
+  const v4Tail = addr.match(/(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (v4Tail) {
+    const [a, b, c, d] = v4Tail.slice(1).map(Number);
+    addr = addr.slice(0, v4Tail.index) + `${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const [head, tail] = addr.includes('::') ? addr.split('::') : [addr, null];
+  const headParts = head ? head.split(':') : [];
+  const tailParts = tail ? tail.split(':') : [];
+  const fill = tail === null ? [] : new Array(8 - headParts.length - tailParts.length).fill('0');
+  return [...headParts, ...fill, ...tailParts].map((h) => h.padStart(4, '0'));
+}
+
+/**
+ * Rate-limit bucket key. IPv4 -> the address itself. IPv6 -> its /64 prefix, because a single home/VPS
+ * customer is routinely handed a whole /64 (2^64 addresses) and could otherwise rotate past every limiter.
+ */
+function getRateLimitKey(req) {
+  const ip = getClientIp(req);
+  if (net.isIP(ip) === 6) {
+    return `${expandIpv6(ip).slice(0, 4).join(':')}::/64`;
+  }
+  return ip;
+}
+
+/**
+ * Bounded-map eviction: drop expired entries first, then the oldest insertions, until size <= max.
+ * Replaces the previous `map.clear()` which let an attacker rotating many IPs wipe EVERY visitor's counters.
+ */
+function pruneMap(map, max, isExpired) {
+  if (map.size <= max) return;
+  if (typeof isExpired === 'function') {
+    for (const [k, v] of map) {
+      if (isExpired(v)) map.delete(k);
+    }
+  }
+  const target = Math.floor(max * 0.9);
+  for (const k of map.keys()) {
+    if (map.size <= target) break;
+    map.delete(k);
+  }
+}
+
 function enforceHttps(req, res, next) {
   const shouldForce = process.env.FORCE_HTTPS === 'true' || (process.env.NODE_ENV === 'production' && process.env.FORCE_HTTPS !== 'false');
   if (!shouldForce) return next();
 
-  const host = String(req.get('host') || '').toLowerCase();
+  const host = String(req.get('host') || '').trim().toLowerCase();
   if (!host || host.startsWith('localhost') || host.startsWith('127.0.0.1') || host.startsWith('[::1]')) {
     return next();
   }
+  // eslint-disable-next-line security/detect-unsafe-regex -- single character class + optional port, linear time
+  if (!/^[a-z0-9.-]+(?::\d+)?$/i.test(host)) {
+    return res.status(400).send('Invalid Host header.');
+  }
 
   const forwardedProto = String(req.get('x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();
-  const isHttps = req.secure || forwardedProto === 'https';
+  let cfScheme = '';
+  const cfVisitorRaw = String(req.get('cf-visitor') || '').trim();
+  if (cfVisitorRaw) {
+    try {
+      cfScheme = String(JSON.parse(cfVisitorRaw).scheme || '').toLowerCase();
+    } catch {
+      // Ignore malformed cf-visitor
+    }
+  }
+  const isHttps = req.secure || forwardedProto === 'https' || cfScheme === 'https';
   if (!isHttps) {
     return res.redirect(301, `https://${host}${req.originalUrl}`);
   }
@@ -39,7 +150,7 @@ function enforceHttps(req, res, next) {
 }
 
 function securityHeaders() {
-  return helmet({
+  const helmetMw = helmet({
     hsts: {
       maxAge: 31536000,
       includeSubDomains: true,
@@ -48,21 +159,52 @@ function securityHeaders() {
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'", "'unsafe-inline'", 'https://cdn.tailwindcss.com', 'https://cdnjs.cloudflare.com'],
-        scriptSrcAttr: ["'unsafe-inline'"],
-        styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com', 'https://cdn.tailwindcss.com'],
+        // No 'unsafe-inline' for scripts: every legitimate <script> carries this request's random nonce,
+        // so an injected <script> or javascript: payload (XSS) is refused by the browser
+        scriptSrc: [
+          "'self'",
+          (req, res) => `'nonce-${res.locals.cspNonce}'`,
+          'https://cdnjs.cloudflare.com',
+          'https://www.google.com/recaptcha/',
+          'https://www.gstatic.com/recaptcha/'
+        ],
+        // Inline event-handler attributes (onclick=, onerror=...) are banned outright; see public/js/hv-ui.js
+        scriptSrcAttr: ["'none'"],
+        // Styles keep 'unsafe-inline' (style="" attributes + reCAPTCHA); CSS injection cannot execute script
+        styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
         fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
         imgSrc: ["'self'", 'https:', 'data:', 'blob:'],
-        connectSrc: ["'self'", 'https://fonts.googleapis.com', 'https://fonts.gstatic.com'],
-        frameSrc: ["'self'", 'https://www.google.com', 'https://maps.google.com'],
+        connectSrc: [
+          "'self'",
+          'https://fonts.googleapis.com',
+          'https://fonts.gstatic.com',
+          'https://www.google.com/recaptcha/'
+        ],
+        frameSrc: [
+          "'self'",
+          'https://www.google.com',
+          'https://maps.google.com',
+          'https://www.google.com/recaptcha/',
+          'https://recaptcha.google.com/recaptcha/'
+        ],
         objectSrc: ["'none'"],
         frameAncestors: ["'self'"],
-        baseUri: ["'self'"]
+        baseUri: ["'self'"],
+        // Browsers POST every blocked script/style/frame here -> logged as CSP_VIOLATION in the Security Center
+        reportUri: ['/api/security/csp-report'],
+        reportTo: ['csp-endpoint']
       }
     },
     referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
     crossOriginEmbedderPolicy: false
   });
+  return function combinedSecurityHeaders(req, res, next) {
+    // Fresh 128-bit CSP nonce per response, exposed to EJS as `cspNonce`
+    res.locals.cspNonce = crypto.randomBytes(16).toString('base64');
+    res.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()');
+    res.set('Reporting-Endpoints', 'csp-endpoint="/api/security/csp-report"');
+    return helmetMw(req, res, next);
+  };
 }
 
 // OWASP A05: Prevent browsers/proxies from caching sensitive authenticated views
@@ -154,8 +296,7 @@ function isSafeExternalHttpsUrl(rawUrl) {
 }
 
 function signCsrfValue(nonce) {
-  const secret = process.env.CSRF_SECRET || process.env.JWT_SECRET || 'hv-travel-csrf-dev';
-  const sig = crypto.createHmac('sha256', secret).update(nonce).digest('hex').slice(0, 24);
+  const sig = crypto.createHmac('sha256', getSecret('csrf')).update(nonce).digest('hex').slice(0, 24);
   return `${nonce}.${sig}`;
 }
 
@@ -170,16 +311,11 @@ function verifyCsrfValue(token) {
 }
 
 function csrfProtection(req, res, next) {
-  let token = req.cookies && req.cookies[CSRF_COOKIE];
+  let token = readCookie(req, CSRF_COOKIE);
   if (!verifyCsrfValue(token)) {
     const nonce = crypto.randomBytes(16).toString('hex');
     token = signCsrfValue(nonce);
-    res.cookie(CSRF_COOKIE, token, {
-      httpOnly: false,
-      sameSite: 'lax',
-      secure: process.env.NODE_ENV === 'production',
-      maxAge: 1000 * 60 * 60 * 12
-    });
+    res.cookie(cookieName(CSRF_COOKIE), token, cookieOptions({ httpOnly: false, sameSite: 'lax', maxAge: 1000 * 60 * 60 * 12 }));
   }
 
   res.locals.csrfToken = token;
@@ -190,13 +326,16 @@ function csrfProtection(req, res, next) {
   }
 
   // Server-to-server payment gateway IPN webhooks authenticate via HMAC signatures instead of browser CSRF cookies
-  if ((req.originalUrl || '').startsWith('/api/payments/momo-ipn')) {
+  const webhookPath = String(req.originalUrl || '').split('?')[0];
+  // Signed gateway webhooks and browser-generated CSP reports never carry a user's CSRF token
+  if (webhookPath === '/api/payments/momo-ipn' || webhookPath === '/api/payments/zalopay-callback' || webhookPath === '/api/security/csp-report') {
     return next();
   }
 
   // Allow stateless read-only JSON APIs if any; enforce CSRF on all form/state-changing routes
-  const submitted = (req.body && req.body._csrf) || req.get('x-csrf-token') || '';
-  if (!submitted || submitted !== token || !verifyCsrfValue(submitted)) {
+  const submitted = String((req.body && req.body._csrf) || req.get('x-csrf-token') || '');
+  const matches = submitted.length === token.length && crypto.timingSafeEqual(Buffer.from(submitted), Buffer.from(token));
+  if (!submitted || !matches || !verifyCsrfValue(submitted)) {
     if (req.xhr || (req.get('accept') || '').includes('application/json')) {
       return res.status(403).json({ error: 'Invalid or missing CSRF token.' });
     }
@@ -305,7 +444,7 @@ async function listBlockedIps() {
 }
 
 async function ipBlocklistGuard(req, res, next) {
-  const ip = normalizeClientIp(req.ip);
+  const ip = getClientIp(req);
   const blockedMap = await refreshBlockedIpsCache(false);
   const entry = blockedMap.get(ip);
   if (entry && (!entry.expiresAt || new Date(entry.expiresAt).getTime() > Date.now())) {
@@ -322,8 +461,12 @@ async function ipBlocklistGuard(req, res, next) {
 
 const WAF_PROBE_PATH_REGEX = /(?:^|\/)(?:\.env(?:\.|$)|\.git(?:\/|$)|\.htaccess|\.aws(?:\/|$)|wp-admin(?:\/|$)|wp-login\.php|xmlrpc\.php|phpmyadmin(?:\/|$)|pma(?:\/|$)|adminer(?:\.php|$)|config\.php|backup\.sql|cgi-bin(?:\/|$)|actuator\/env)/i;
 const WAF_TRAVERSAL_REGEX = /(?:\.\.[/\\]|%2e%2e(?:%2f|%5c|[/\\])|%252e%252e)/i;
+// WAF signatures run on strings capped at 4000 chars (collectInspectableStrings) and use bounded {1,80} gaps
+// eslint-disable-next-line security/detect-unsafe-regex
 const WAF_SQLI_REGEX = /(?:\bunion\b[\s/+]+(?:all[\s/+]+)?\bselect\b|\bselect\b[\s\S]{1,80}\bfrom\b[\s\S]{1,80}\bwhere\b|(?:'|")\s*(?:or|and)\s+(?:'|")?\d+(?:'|")?\s*=\s*(?:'|")?\d+|\b(?:sleep|benchmark)\s*\(\s*\d+|\bwaitfor\s+delay\b|\b(?:drop|truncate)\s+table\b|\binformation_schema\b)/i;
 const WAF_XSS_REGEX = /(?:<\s*script\b[^>]*>|javascript\s*:|on(?:error|load|click|mouseover|focus|submit)\s*=\s*['"]?|<\s*(?:iframe|object|embed)\b[^>]*>|\bdocument\.cookie\b)/i;
+// \x00 (null byte) is matched on purpose: null-byte injection is one of the blocked payload classes
+// eslint-disable-next-line no-control-regex
 const WAF_CMDI_REGEX = /(?:\x00|%00|\$\([^)]{1,80}\)|(?:;|&&|\|\|)\s*(?:cat|ls|wget|curl|nc|bash|sh|powershell|whoami|id)\b)/i;
 
 function collectInspectableStrings(obj, opts = {}, depth = 0, out = []) {
@@ -357,7 +500,7 @@ function recordWafStrikeAndMaybeBan(ip, ruleName, pathStr) {
     ? { count: prev.count + 1, firstAt: prev.firstAt }
     : { count: 1, firstAt: now };
   global._hvWafState.strikesByIp.set(normIp, strikes);
-  if (global._hvWafState.strikesByIp.size > 1000) global._hvWafState.strikesByIp.clear();
+  pruneMap(global._hvWafState.strikesByIp, 5000, (s) => now - s.firstAt >= windowMs);
 
   if (strikes.count >= 5) {
     blockIpAddress({
@@ -391,7 +534,7 @@ function wafGuard(req, res, next) {
   }
 
   const pathname = String(req.path || decodedUrl.split('?')[0] || '');
-  const ip = normalizeClientIp(req.ip);
+  const ip = getClientIp(req);
   const blockWith = (action, ruleDesc) => {
     recordWafStrikeAndMaybeBan(ip, action, pathname);
     writeAuditLog({
@@ -480,8 +623,9 @@ class MongoRateLimitStore {
     const existing = this.localCounts.get(key);
     if (!existing || existing.resetMs <= now) {
       const next = { hits: 1, resetMs: now + this.windowMs };
+      this.localCounts.delete(key);
       this.localCounts.set(key, next);
-      if (this.localCounts.size > 1500) this.localCounts.clear();
+      pruneMap(this.localCounts, 10000, (entry) => entry.resetMs <= now);
       return { totalHits: 1, resetTime: new Date(next.resetMs) };
     }
     existing.hits += 1;
@@ -534,6 +678,7 @@ const authRateLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   validate: false,
+  keyGenerator: (req) => getRateLimitKey(req),
   store: new MongoRateLimitStore({ prefix: 'auth', windowMs: 15 * 60 * 1000, persistThreshold: 1 }),
   message: 'Quá nhiều yêu cầu xác thực. Vui lòng thử lại sau 15 phút.'
 });
@@ -545,6 +690,7 @@ const globalDdosLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   validate: false,
+  keyGenerator: (req) => getRateLimitKey(req),
   store: new MongoRateLimitStore({ prefix: 'global', windowMs: 60 * 1000, persistThreshold: 40 }),
   skip: (req) => req.path === '/api/health' || req.path === '/api/ping',
   handler: (req, res) => {
@@ -553,7 +699,7 @@ const globalDdosLimiter = rateLimit({
       category: 'Security',
       severity: 'Warning',
       actor: req.adminUser?.email || req.customerUser?.email || 'anonymous',
-      ip: req.ip,
+      ip: getClientIp(req),
       details: `Exceeded global 180 req/min limit on ${req.originalUrl}`,
       success: false
     });
@@ -571,6 +717,7 @@ const paymentRateLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   validate: false,
+  keyGenerator: (req) => getRateLimitKey(req),
   store: new MongoRateLimitStore({ prefix: 'pay', windowMs: 15 * 60 * 1000, persistThreshold: 1 }),
   handler: (req, res) => {
     writeAuditLog({
@@ -578,7 +725,7 @@ const paymentRateLimiter = rateLimit({
       category: 'Payment',
       severity: 'Warning',
       actor: req.customerUser?.email || 'guest',
-      ip: req.ip,
+      ip: getClientIp(req),
       details: `Exceeded payment/booking limit on ${req.originalUrl}`,
       success: false
     });
@@ -589,12 +736,79 @@ const paymentRateLimiter = rateLimit({
   }
 });
 
+function rateLimitResponder(action, { apiMessage, htmlMessage, category = 'Security' }) {
+  return (req, res) => {
+    writeAuditLog({
+      action,
+      category,
+      severity: 'Warning',
+      actor: req.adminUser?.email || req.customerUser?.email || 'anonymous',
+      ip: getClientIp(req),
+      details: `Rate limit exceeded on ${req.method} ${String(req.originalUrl || '').slice(0, 180)}`,
+      success: false
+    });
+    if ((req.originalUrl || '').startsWith('/api') || (req.get('accept') || '').includes('application/json')) {
+      return res.status(429).json({ error: apiMessage });
+    }
+    return res.status(429).type('text/plain; charset=utf-8').send(htmlMessage);
+  };
+}
+
+// Public JSON API: persisted in MongoDB so the quota is shared by every Vercel / Node instance
 const apiRateLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 100,
   standardHeaders: true,
   legacyHeaders: false,
-  validate: false
+  validate: false,
+  keyGenerator: (req) => getRateLimitKey(req),
+  store: new MongoRateLimitStore({ prefix: 'api', windowMs: 60 * 1000, persistThreshold: 20 }),
+  handler: rateLimitResponder('API_RATE_LIMIT_TRIGGERED', {
+    apiMessage: 'Bạn gọi API quá nhanh. Vui lòng thử lại sau 1 phút.',
+    htmlMessage: 'Bạn gửi yêu cầu quá nhanh. Vui lòng thử lại sau 1 phút.'
+  })
+});
+
+// Search / filter / catalogue enumeration (tour search page, tour JSON, recommender): anti-scraping quota
+const searchRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: parseInt(process.env.SEARCH_RATE_LIMIT_PER_MIN, 10) || 40,
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: false,
+  keyGenerator: (req) => getRateLimitKey(req),
+  store: new MongoRateLimitStore({ prefix: 'search', windowMs: 60 * 1000, persistThreshold: 10 }),
+  handler: rateLimitResponder('SEARCH_RATE_LIMIT_TRIGGERED', {
+    apiMessage: 'Bạn tìm kiếm / tra cứu quá nhanh. Vui lòng thử lại sau 1 phút.',
+    htmlMessage: 'Bạn tìm kiếm quá nhanh. Vui lòng chờ 1 phút rồi thử lại.'
+  })
+});
+
+const SEARCH_QUERY_KEYS = ['search', 'q', 'region', 'city', 'sort', 'minPrice', 'maxPrice', 'freeCancel', 'page'];
+
+// Applies searchRateLimiter only when the listing is actually being searched / filtered / paginated,
+// so ordinary first-page browsing keeps using just the global limiter
+function searchRateLimitWhenQueried(req, res, next) {
+  const q = req.query || {};
+  if (SEARCH_QUERY_KEYS.some((k) => q[k] !== undefined && q[k] !== '')) {
+    return searchRateLimiter(req, res, next);
+  }
+  return next();
+}
+
+// Contact form gets its own bucket so spamming it can no longer burn the login/register quota
+const contactRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: false,
+  keyGenerator: (req) => getRateLimitKey(req),
+  store: new MongoRateLimitStore({ prefix: 'contact', windowMs: 15 * 60 * 1000, persistThreshold: 1 }),
+  handler: rateLimitResponder('CONTACT_RATE_LIMIT_TRIGGERED', {
+    apiMessage: 'Bạn đã gửi quá nhiều yêu cầu liên hệ. Vui lòng thử lại sau 15 phút.',
+    htmlMessage: 'Bạn đã gửi quá nhiều yêu cầu liên hệ. Vui lòng thử lại sau 15 phút hoặc gọi Hotline 1900 1808.'
+  })
 });
 
 // Two-tier AI bot anti-token-drain protection (burst + hourly)
@@ -604,6 +818,7 @@ const aiBurstLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   validate: false,
+  keyGenerator: (req) => getRateLimitKey(req),
   message: { error: 'Bạn đang gửi tin nhắn hơi nhanh (tối đa 6 câu/phút). Vui lòng đợi vài giây.' }
 });
 
@@ -613,6 +828,7 @@ const aiRateLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   validate: false,
+  keyGenerator: (req) => getRateLimitKey(req),
   message: { error: 'Bạn đã dùng hết hạn mức hỏi trợ lý trong giờ này. Vui lòng thử lại sau hoặc gọi 1900 1808.' }
 });
 
@@ -630,8 +846,7 @@ if (!global._hvAiQuota) {
 }
 
 function hashIpKey(ip) {
-  const secret = process.env.JWT_SECRET || 'hv-travel-ip-salt';
-  return crypto.createHmac('sha256', secret).update(String(ip || 'unknown')).digest('hex').slice(0, 16);
+  return crypto.createHmac('sha256', getSecret('ip-hash')).update(String(ip || 'unknown')).digest('hex').slice(0, 16);
 }
 
 function resetLocalAiQuotaIfNewDay(today) {
@@ -655,7 +870,7 @@ async function ensureAiQuotaTtlIndex(db) {
 }
 
 async function checkAiTokenGuard(req, res, next) {
-  const ip = req.ip || 'unknown';
+  const ip = getClientIp(req);
   const ipHash = hashIpKey(ip);
   const msg = String(req.body?.message || '').trim();
 
@@ -817,7 +1032,7 @@ function antiAiScraperGuard(req, res, next) {
       category: 'Security',
       severity: 'Warning',
       actor: 'bot',
-      ip: req.ip,
+      ip: getClientIp(req),
       details: `Blocked crawler UA: ${ua.slice(0, 100)} on ${req.originalUrl}`,
       success: false
     });
@@ -826,30 +1041,208 @@ function antiAiScraperGuard(req, res, next) {
   return next();
 }
 
+// =============================================================================
+// Anti-scraping: signed short-lived API client token
+// =============================================================================
+// Pages embed <meta name="hv-api-token">; catalogue JSON endpoints require it in the X-HV-Client header.
+// The token is bound to the client's rate-limit key (IPv4 / IPv6 /64) and expires after 30 minutes, so a
+// scraper cannot mint one token and replay it from a whole proxy pool, and must render a page per IP.
+const API_TOKEN_TTL_MS = 30 * 60 * 1000;
+
+function apiTokenSignature(expSec, clientKey) {
+  return crypto.createHmac('sha256', getSecret('api-token')).update(`${expSec}|${clientKey}`).digest('hex').slice(0, 32);
+}
+
+function issueApiClientToken(req) {
+  const expSec = Math.floor((Date.now() + API_TOKEN_TTL_MS) / 1000);
+  return `${expSec}.${apiTokenSignature(expSec, getRateLimitKey(req))}`;
+}
+
+function verifyApiClientToken(req, token) {
+  if (!token || typeof token !== 'string') return false;
+  const [expRaw, sig] = token.split('.');
+  const expSec = Number(expRaw);
+  if (!Number.isInteger(expSec) || !sig || expSec * 1000 < Date.now()) return false;
+  const expected = Buffer.from(apiTokenSignature(expSec, getRateLimitKey(req)));
+  const given = Buffer.from(sig);
+  return expected.length === given.length && crypto.timingSafeEqual(expected, given);
+}
+
+function requireApiClientToken(req, res, next) {
+  if (req.adminUser) return next();
+  if (verifyApiClientToken(req, String(req.get('x-hv-client') || ''))) return next();
+  writeAuditLog({
+    action: 'API_CLIENT_TOKEN_REJECTED',
+    category: 'Security',
+    severity: 'Info',
+    actor: req.customerUser?.email || 'anonymous',
+    ip: getClientIp(req),
+    details: `Missing/invalid X-HV-Client on ${req.method} ${String(req.originalUrl || '').slice(0, 120)}`,
+    success: false
+  });
+  return res.status(401).json({
+    error: 'Thiếu hoặc sai mã truy cập API. Vui lòng tải lại trang.',
+    code: 'API_CLIENT_TOKEN_REQUIRED'
+  });
+}
+
+// =============================================================================
+// Honeypots: invisible trap link (crawler) + invisible form field (form-filling bot)
+// =============================================================================
+const HONEYPOT_TRAP_PATH = '/hv-internal/catalog-export';
+
+// Only reachable through a link hidden from humans and disallowed in robots.txt -> visitor is a scraper
+async function honeypotTrap(req, res) {
+  const ip = getClientIp(req);
+  const exempt = isLoopbackIp(ip) || Boolean(req.adminUser);
+  writeAuditLog({
+    action: 'HONEYPOT_TRAP_HIT',
+    category: 'Security',
+    severity: 'Critical',
+    actor: 'bot',
+    ip,
+    details: `Scraper followed hidden trap link (UA: ${String(req.get('user-agent') || '').slice(0, 100)})${exempt ? ' [exempt: not banned]' : ' -> IP banned 6h'}`,
+    success: false
+  });
+  if (!exempt) {
+    await blockIpAddress({ ip, reason: 'Honeypot: followed hidden anti-scraping trap link', blockedBy: 'honeypot', durationMinutes: 360, autoBanned: true }).catch(() => {});
+  }
+  return res.status(404).type('text/plain; charset=utf-8').send('404 - Không tìm thấy trang');
+}
+
+function isFormHoneypotTripped(req) {
+  return Boolean(String((req.body && req.body.website) || '').trim());
+}
+
 function isSafeLocalUrl(url) {
   if (!url || typeof url !== 'string') return false;
   return url.startsWith('/') && !url.startsWith('//') && !url.startsWith('/\\');
 }
 
-async function writeAuditLog({ action, category = 'Security', severity = 'Info', actor = 'system', ip = '', details = '', success = true }) {
+// ---------------------------------------------------------------------------
+// Tamper-evident audit trail: every entry carries:
+//   1. `integrity`: HMAC-SHA256 over canonical fields (detects editing a row in MongoDB), AND
+//   2. Blockchain-style Hash Chain (`chainSeq`, `prevHash`, `chainHash`): links each entry to its
+//      predecessor so deleting or inserting rows in the middle of MongoDB breaks the chain immediately.
+// ---------------------------------------------------------------------------
+const AUDIT_SIGNED_FIELDS = ['action', 'category', 'severity', 'actorEmail', 'ipAddress', 'userAgent', 'details', 'success', 'source', 'timestamp'];
+const AUDIT_CHAIN_GENESIS = 'GENESIS';
+
+function computeAuditIntegrity(entry) {
+  const canonical = AUDIT_SIGNED_FIELDS.map((k) => {
+    const v = entry[k];
+    return `${k}=${v instanceof Date ? v.toISOString() : String(v ?? '')}`;
+  }).join('\n');
+  return crypto.createHmac('sha256', getSecret('audit-log')).update(canonical).digest('hex');
+}
+
+function computeAuditChainHash(entry) {
+  const payload = `${entry.chainSeq}|${entry.prevHash || AUDIT_CHAIN_GENESIS}|${entry.integrity || ''}`;
+  return crypto.createHmac('sha256', getSecret('audit-log')).update(payload).digest('hex');
+}
+
+/** @returns {'valid'|'tampered'|'unsigned'} */
+function verifyAuditEntry(entry) {
+  if (!entry || !entry.integrity) return 'unsigned';
+  const normalized = { ...entry, timestamp: entry.timestamp ? new Date(entry.timestamp) : entry.timestamp };
+  const expected = Buffer.from(computeAuditIntegrity(normalized));
+  const given = Buffer.from(String(entry.integrity));
+  if (expected.length !== given.length || !crypto.timingSafeEqual(expected, given)) return 'tampered';
+  if (entry.chainHash) {
+    const expectedChain = Buffer.from(computeAuditChainHash({ ...normalized, integrity: String(entry.integrity) }));
+    const givenChain = Buffer.from(String(entry.chainHash));
+    if (expectedChain.length !== givenChain.length || !crypto.timingSafeEqual(expectedChain, givenChain)) return 'tampered';
+  }
+  return 'valid';
+}
+
+/**
+ * Verifies a collection of audit entries for BOTH in-place edits (HMAC) AND deleted/inserted rows (Hash Chain).
+ * Expects entries in any order; chained entries are sorted by `chainSeq` ascending.
+ */
+function verifyAuditChain(rows = []) {
+  const counts = { valid: 0, tampered: 0, unsigned: 0, chained: 0, brokenLinks: 0, deletedRows: 0 };
+  const tamperedIds = [];
+  const brokenSeqs = [];
+  const chainedRows = [];
+
+  for (const row of rows) {
+    const verdict = verifyAuditEntry(row);
+    counts[verdict] += 1;
+    if (verdict === 'tampered' && tamperedIds.length < 5) tamperedIds.push(String(row._id || 'unknown'));
+    if (Number.isInteger(row.chainSeq) && row.chainHash) {
+      chainedRows.push(row);
+    }
+  }
+
+  chainedRows.sort((a, b) => a.chainSeq - b.chainSeq);
+  counts.chained = chainedRows.length;
+
+  for (let i = 1; i < chainedRows.length; i += 1) {
+    const prev = chainedRows[i - 1];
+    const curr = chainedRows[i];
+    const seqGap = curr.chainSeq - prev.chainSeq;
+    if (seqGap > 1) {
+      counts.deletedRows += (seqGap - 1);
+      counts.brokenLinks += 1;
+      if (brokenSeqs.length < 5) brokenSeqs.push(`#${prev.chainSeq}->#${curr.chainSeq}`);
+    } else if (seqGap <= 0 || String(curr.prevHash || '') !== String(prev.chainHash || '')) {
+      counts.brokenLinks += 1;
+      if (brokenSeqs.length < 5) brokenSeqs.push(`#${curr.chainSeq}`);
+    }
+  }
+
+  return {
+    ...counts,
+    scanned: rows.length,
+    tamperedIds,
+    brokenSeqs,
+    ok: counts.tampered === 0 && counts.brokenLinks === 0 && counts.deletedRows === 0
+  };
+}
+
+let _auditChainQueue = Promise.resolve();
+
+async function writeAuditLog({ action, category = 'Security', severity = 'Info', actor = 'system', ip = '', details = '', success = true, userAgent = '' }) {
+  const now = new Date();
   const entry = {
     action,
     category,
     severity,
     actorEmail: actor,
     ipAddress: normalizeClientIp(ip),
+    userAgent: String(userAgent || '').slice(0, 200),
     details,
     success,
     source: 'NodeJS-Web',
-    timestamp: new Date(),
-    createdAt: new Date()
+    timestamp: now,
+    createdAt: now
   };
-  try {
-    const db = await getDb();
-    await db.collection('AuditLogs').insertOne(entry);
-  } catch {
-    // Non-blocking audit logging
-  }
+  entry.integrity = computeAuditIntegrity(entry);
+
+  const persistTask = _auditChainQueue.then(async () => {
+    try {
+      const db = await getDb();
+      const headColl = db.collection('AuditChainHead');
+      const head = await headColl.findOne({ _id: 'main' });
+      const prevSeq = Number.isInteger(head?.seq) ? head.seq : 0;
+      const prevHash = typeof head?.hash === 'string' && head.hash ? head.hash : AUDIT_CHAIN_GENESIS;
+      entry.chainSeq = prevSeq + 1;
+      entry.prevHash = prevHash;
+      entry.chainHash = computeAuditChainHash(entry);
+      await db.collection('AuditLogs').insertOne(entry);
+      await headColl.updateOne(
+        { _id: 'main' },
+        { $set: { seq: entry.chainSeq, hash: entry.chainHash, updatedAt: now } },
+        { upsert: true }
+      );
+    } catch {
+      // Non-blocking audit logging
+    }
+  });
+  _auditChainQueue = persistTask.catch(() => {});
+  await persistTask;
+
   if (_securityAlertNotifier) {
     Promise.resolve(_securityAlertNotifier(entry)).catch(() => {});
   }
@@ -868,7 +1261,20 @@ module.exports = {
   listBlockedIps,
   refreshBlockedIpsCache,
   wafGuard,
+  getClientIp,
+  getRateLimitKey,
+  issueApiClientToken,
+  verifyApiClientToken,
+  requireApiClientToken,
+  HONEYPOT_TRAP_PATH,
+  honeypotTrap,
+  isFormHoneypotTripped,
+  isCloudflareIp,
+  pruneMap,
   normalizeClientIp,
+  searchRateLimiter,
+  searchRateLimitWhenQueried,
+  contactRateLimiter,
   antiAiScraperGuard,
   csrfProtection,
   globalDdosLimiter,
@@ -882,5 +1288,9 @@ module.exports = {
   hashIpKey,
   isSafeLocalUrl,
   setSecurityAlertNotifier,
-  writeAuditLog
+  writeAuditLog,
+  computeAuditIntegrity,
+  computeAuditChainHash,
+  verifyAuditEntry,
+  verifyAuditChain
 };

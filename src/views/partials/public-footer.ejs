@@ -54,6 +54,8 @@
         <p>&copy; <%= new Date().getFullYear() %> HV Travel JSC. Bảo lưu mọi quyền.</p>
         <span>Giấy phép Kinh doanh Lữ hành Quốc tế · Thanh toán an toàn</span>
       </div>
+      <%# Anti-scraping trap: hidden from people & screen readers, disallowed in robots.txt; crawlers that follow it get banned %>
+      <a href="<%= typeof honeypotTrapPath !== 'undefined' ? honeypotTrapPath : '/hv-internal/catalog-export' %>" rel="nofollow" tabindex="-1" aria-hidden="true" class="hv-hp-field">catalog export</a>
     </div>
   </footer>
 
@@ -62,7 +64,7 @@
   <!-- Clean Non-Blocking Top Navigation Progress Bar -->
   <div id="hv-nav-progress" class="pointer-events-none fixed left-0 top-0 z-[70] h-[2.5px] w-0 bg-brand transition-all duration-300 opacity-0"></div>
 
-  <script>
+  <script nonce="<%= cspNonce %>">
     document.querySelectorAll('[data-copy-voucher]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const code = btn.getAttribute('data-copy-voucher');

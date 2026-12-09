@@ -1,0 +1,6 @@
+<% if (typeof recaptcha !== 'undefined' && recaptcha && recaptcha.enabled && recaptcha.siteKey) { %>
+  <div class="pt-1">
+    <div class="g-recaptcha" data-sitekey="<%= recaptcha.siteKey %>"></div>
+  </div>
+  <script nonce="<%= cspNonce %>" src="https://www.google.com/recaptcha/api.js?hl=<%= (typeof lang !== 'undefined' && lang === 'en') ? 'en' : 'vi' %>" async defer></script>
+<% } %>

@@ -93,10 +93,21 @@
                 <input type="radio" name="paymentMethod" value="MoMo" class="mt-1 text-brand focus:ring-brand" />
                 <div class="flex-1">
                   <div class="flex items-center justify-between gap-2">
-                    <span class="text-[14px] font-bold text-ink-primary"><%= t('Ví điện tử MoMo (Cổng Sandbox trực tiếp)', 'MoMo E-Wallet (Live Sandbox)') %></span>
-                    <span class="rounded bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700"><%= t('Chuyển cổng MoMo', 'MoMo Redirect') %></span>
+                    <span class="text-[14px] font-bold text-ink-primary"><%= t('Ví MoMo — Quét mã QR', 'MoMo Wallet — Scan QR') %></span>
+                    <span class="rounded bg-[#FCE7F3] px-2 py-0.5 text-[11px] font-semibold text-[#A50064]">QR · Sandbox</span>
                   </div>
-                  <p class="mt-0.5 text-[12px] text-ink-secondary"><%= t('Chuyển hướng trực tiếp sang cổng thanh toán MoMo thử nghiệm và tự động quay về xuất vé ngay khi hoàn tất.', 'Redirects directly to MoMo test gateway and returns automatically for instant e-ticket issuance.') %></p>
+                  <p class="mt-0.5 text-[12px] text-ink-secondary"><%= t('Hiện mã QR ngay trên trang, quét bằng app MoMo; tự động xác nhận và xuất vé khi thanh toán xong.', 'Shows a QR right here, scan with the MoMo app; confirmed and ticketed automatically.') %></p>
+                </div>
+              </label>
+
+              <label class="flex cursor-pointer items-start gap-3 rounded-lg border border-line p-4 hover:border-brand transition-colors">
+                <input type="radio" name="paymentMethod" value="ZaloPay" class="mt-1 text-brand focus:ring-brand" />
+                <div class="flex-1">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-[14px] font-bold text-ink-primary"><%= t('Ví ZaloPay — Quét mã QR', 'ZaloPay Wallet — Scan QR') %></span>
+                    <span class="rounded bg-[#E8F1FF] px-2 py-0.5 text-[11px] font-semibold text-[#0068FF]">QR · Sandbox</span>
+                  </div>
+                  <p class="mt-0.5 text-[12px] text-ink-secondary"><%= t('Quét mã bằng app ZaloPay hoặc thanh toán trên cổng web ZaloPay; xác nhận tự động qua tra cứu máy chủ.', 'Scan with ZaloPay or pay on its hosted page; confirmed automatically by server-side lookup.') %></p>
                 </div>
               </label>
 
@@ -194,7 +205,7 @@
   </div>
 </section>
 
-<script>
+<script nonce="<%= cspNonce %>">
   (function () {
     const totalAmt = <%= totalAmt %>;
     const dep30 = <%= dep30 %>;

@@ -1,0 +1,130 @@
+<%- include('../partials/public-header') %>
+<% const isMomo = tx.provider === 'MoMo'; %>
+<% const brand = isMomo ? { name: 'MoMo', color: '#A50064', tint: '#FCE7F3', app: 'MoMo' } : { name: 'ZaloPay', color: '#0068FF', tint: '#E8F1FF', app: 'ZaloPay' }; %>
+
+<section class="bg-canvas py-10">
+  <div class="mx-auto max-w-[960px] px-4">
+    <a href="/booking/payment/<%= booking._id %>" class="text-[13px] font-semibold text-brand hover:underline">← <%= t('Đổi phương thức thanh toán', 'Change payment method') %></a>
+
+    <div class="mt-3 grid grid-cols-1 gap-5 md:grid-cols-[minmax(0,1fr),minmax(0,1.1fr)]">
+      <!-- QR card -->
+      <div class="overflow-hidden rounded-xl border border-line bg-white shadow-card">
+        <div class="flex items-center justify-between px-5 py-3 text-white" style="background: <%= brand.color %>">
+          <span class="text-[15px] font-extrabold tracking-tight"><%= brand.name %></span>
+          <span class="rounded bg-white/20 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider">Sandbox</span>
+        </div>
+        <div class="flex flex-col items-center px-6 pb-6 pt-5">
+          <p class="text-[12px] font-semibold uppercase tracking-wider text-ink-muted"><%= t('Số tiền thanh toán', 'Amount due') %></p>
+          <p class="mt-0.5 text-[28px] font-extrabold text-[#0A2540] tabular-nums"><%= h.formatVnd(tx.amount) %></p>
+          <p class="text-[12px] text-ink-muted"><%= tx.paymentPlan === 'Deposit30' ? t('Đặt cọc giữ chỗ 30%', '30% deposit') : t('Thanh toán toàn bộ', 'Full payment') %> · #<%= booking.bookingCode %></p>
+
+          <div id="qr-box" class="relative mt-4 rounded-xl border-2 p-3" style="border-color: <%= brand.color %>">
+            <div class="[&>svg]:h-[232px] [&>svg]:w-[232px]"><%- qrSvg %></div>
+            <div id="qr-overlay" class="absolute inset-0 hidden items-center justify-center rounded-xl bg-white/95 text-center"></div>
+          </div>
+
+          <div class="mt-4 flex items-center gap-2 text-[13px]" aria-live="polite">
+            <span id="qr-dot" class="inline-block size-2.5 animate-pulse rounded-full bg-amber-500"></span>
+            <span id="qr-status" class="font-semibold text-ink-primary"><%= t('Đang chờ bạn quét mã và xác nhận…', 'Waiting for you to scan and confirm…') %></span>
+          </div>
+          <p class="mt-1 text-[12px] text-ink-muted"><%= t('Mã hết hạn sau', 'Code expires in') %> <strong id="qr-countdown" class="tabular-nums text-ink-primary">15:00</strong></p>
+        </div>
+      </div>
+
+      <!-- Instructions -->
+      <div class="space-y-4">
+        <div class="rounded-xl border border-line bg-white p-5 shadow-card">
+          <h1 class="text-[18px] font-bold text-ink-primary"><%= t('Thanh toán bằng', 'Pay with') %> <%= brand.name %></h1>
+          <ol class="mt-3 space-y-2.5 text-[13.5px] text-ink-secondary">
+            <li class="flex gap-2.5"><span class="flex size-6 shrink-0 items-center justify-center rounded-full text-[12px] font-bold text-white" style="background: <%= brand.color %>">1</span><span><%= t('Mở ứng dụng', 'Open the') %> <strong><%= brand.app %></strong> <%= t('trên điện thoại (bản Sandbox / thử nghiệm).', 'app on your phone (sandbox build).') %></span></li>
+            <li class="flex gap-2.5"><span class="flex size-6 shrink-0 items-center justify-center rounded-full text-[12px] font-bold text-white" style="background: <%= brand.color %>">2</span><span><%= t('Chọn "Quét mã" và hướng camera vào mã QR bên cạnh.', 'Tap "Scan" and point the camera at the QR code.') %></span></li>
+            <li class="flex gap-2.5"><span class="flex size-6 shrink-0 items-center justify-center rounded-full text-[12px] font-bold text-white" style="background: <%= brand.color %>">3</span><span><%= t('Kiểm tra số tiền, xác nhận. Trang này tự chuyển sang vé điện tử khi thanh toán thành công.', 'Check the amount and confirm. This page moves to your e-ticket automatically.') %></span></li>
+          </ol>
+        </div>
+
+        <% if (checkoutUrl) { %>
+          <div class="rounded-xl border p-5" style="border-color: <%= brand.color %>33; background: <%= brand.tint %>">
+            <p class="text-[13.5px] font-bold text-ink-primary"><%= t('Không có app trên điện thoại?', 'No app on your phone?') %></p>
+            <p class="mt-1 text-[12.5px] text-ink-secondary"><%= t('Thanh toán ngay trên trang web của cổng (môi trường thử nghiệm, dùng thẻ test do cổng cung cấp).', 'Pay on the provider\'s hosted checkout page (test environment, use the provider\'s test cards).') %></p>
+            <a href="<%= checkoutUrl %>" rel="noopener" class="mt-3 inline-flex items-center gap-2 rounded-md px-4 py-2 text-[13.5px] font-semibold text-white" style="background: <%= brand.color %>"><%= t('Mở cổng', 'Open') %> <%= brand.name %> <%= t('trên web', 'checkout') %> →</a>
+          </div>
+        <% } %>
+
+        <div class="rounded-xl border border-line bg-white p-5 text-[12.5px] text-ink-secondary shadow-card">
+          <p class="font-bold text-ink-primary"><%= t('Thanh toán an toàn', 'Secure payment') %></p>
+          <ul class="mt-2 space-y-1.5">
+            <li>• <%= t('Đơn hàng được ký HMAC-SHA256 và tạo trực tiếp từ máy chủ HV Travel tới cổng', 'Order is HMAC-SHA256 signed and created server-to-server') %> <%= brand.name %>.</li>
+            <li>• <%= t('Trạng thái "đã thanh toán" chỉ được ghi nhận sau khi máy chủ tự tra cứu lại với cổng và đối chiếu đúng số tiền.', 'Payment is confirmed only after the server re-queries the gateway and matches the exact amount.') %></li>
+            <li>• <%= t('Mã QR chỉ dùng cho đơn này, hết hạn sau 15 phút; giao dịch trùng lặp tự động bị bỏ qua.', 'The QR is single-order, expires in 15 minutes; duplicate notifications are ignored.') %></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script nonce="<%= cspNonce %>">
+  (function () {
+    var statusUrl = <%- JSON.stringify('/booking/qr/' + booking._id + '/status?tx=' + encodeURIComponent(tx.transactionId)) %>;
+    var paymentUrl = <%- JSON.stringify('/booking/payment/' + booking._id) %>;
+    var expiresAt = <%- JSON.stringify(expiresAtMs) %>;
+    var statusEl = document.getElementById('qr-status');
+    var dot = document.getElementById('qr-dot');
+    var overlay = document.getElementById('qr-overlay');
+    var countdown = document.getElementById('qr-countdown');
+    var done = false;
+    var pollTimer = null;
+
+    function finish(message, tone, withRetry) {
+      done = true;
+      if (pollTimer) clearTimeout(pollTimer);
+      statusEl.textContent = message;
+      dot.className = 'inline-block size-2.5 rounded-full ' + (tone === 'ok' ? 'bg-emerald-500' : 'bg-red-500');
+      overlay.innerHTML = '';
+      var p = document.createElement('p');
+      p.className = 'px-4 text-[14px] font-bold ' + (tone === 'ok' ? 'text-emerald-700' : 'text-red-600');
+      p.textContent = message;
+      overlay.appendChild(p);
+      if (withRetry) {
+        var a = document.createElement('a');
+        a.href = paymentUrl;
+        a.className = 'mt-2 block text-[13px] font-semibold text-brand underline';
+        a.textContent = <%- JSON.stringify(t('Tạo mã mới', 'Create a new code')) %>;
+        p.appendChild(a);
+      }
+      overlay.classList.remove('hidden');
+      overlay.classList.add('flex');
+    }
+
+    function tick() {
+      var left = Math.max(0, Math.floor((expiresAt - Date.now()) / 1000));
+      countdown.textContent = String(Math.floor(left / 60)).padStart(2, '0') + ':' + String(left % 60).padStart(2, '0');
+      if (left <= 0 && !done) finish(<%- JSON.stringify(t('Mã QR đã hết hạn.', 'The QR code has expired.')) %>, 'err', true);
+      if (!done) setTimeout(tick, 1000);
+    }
+
+    function poll() {
+      if (done) return;
+      fetch(statusUrl, { headers: { accept: 'application/json' }, credentials: 'same-origin' })
+        .then(function (r) { return r.json(); })
+        .then(function (d) {
+          if (d.status === 'paid') {
+            finish(<%- JSON.stringify(t('Thanh toán thành công! Đang mở vé điện tử…', 'Payment received! Opening your e-ticket…')) %>, 'ok', false);
+            setTimeout(function () { window.location.href = d.redirect; }, 1200);
+          } else if (d.status === 'expired') {
+            finish(<%- JSON.stringify(t('Mã QR đã hết hạn.', 'The QR code has expired.')) %>, 'err', true);
+          } else if (d.status === 'failed' || d.status === 'amount_mismatch') {
+            finish(<%- JSON.stringify(t('Giao dịch không thành công hoặc đã bị hủy.', 'The payment failed or was cancelled.')) %>, 'err', true);
+          } else {
+            pollTimer = setTimeout(poll, 3000);
+          }
+        })
+        .catch(function () { pollTimer = setTimeout(poll, 5000); });
+    }
+
+    tick();
+    pollTimer = setTimeout(poll, 2500);
+  })();
+</script>
+
+<%- include('../partials/public-footer') %>

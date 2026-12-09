@@ -1,0 +1,139 @@
+<%- include('../partials/admin-header') %>
+
+<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+  <div>
+    <h1 class="text-[19px] font-bold tracking-tight text-ink">Soát vé &amp; Xác minh Chữ ký số Vé điện tử (E-Ticket HMAC-SHA256)</h1>
+    <p class="mt-0.5 text-[12px] text-ink-muted">Mọi mã QR trên vé điện tử HV Travel đều được ký số bằng khóa độc lập HKDF (<code class="font-mono">HVET1</code>). Chỉnh sửa bất kỳ ký tự nào (số khách, ngày đi, mã đơn) sẽ bị phát hiện giả mạo ngay lập tức.</p>
+  </div>
+  <a href="/admin/bookings" class="rounded border border-hairline bg-white px-3 py-1.5 text-[12px] font-semibold text-ink hover:border-[#0052CC] hover:text-[#0052CC]">Danh sách đơn hàng</a>
+</div>
+
+<% if (notice === 'checked_in') { %>
+  <div class="mb-4 rounded border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-[12.5px] font-medium text-emerald-800">
+    Đã xác nhận Check-in lên xe thành công! Vé này đã được khóa chống quét lặp (single-use check-in).
+  </div>
+<% } else if (notice === 'already_checked_in') { %>
+  <div class="mb-4 rounded border border-amber-200 bg-amber-50 px-4 py-2.5 text-[12.5px] font-medium text-amber-900">
+    Vé này đã được Check-in trước đó rồi — hệ thống từ chối xác nhận lặp.
+  </div>
+<% } %>
+
+<div class="grid grid-cols-1 gap-5 xl:grid-cols-12">
+  <!-- Verification Console -->
+  <section class="rounded border border-hairline bg-white p-5 xl:col-span-7 space-y-4">
+    <div>
+      <h2 class="text-[14.5px] font-semibold text-ink">Quét / Dán chuỗi QR Vé điện tử để kiểm tra</h2>
+      <p class="mt-0.5 text-[12px] text-ink-muted">Định dạng chuẩn: <code class="font-mono">HVET1|BookingCode|Receipt|SốKhách|NgàyĐi|ChữKý24Hex</code></p>
+    </div>
+
+    <form method="post" action="/admin/verify-ticket" class="space-y-3">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+      <div>
+        <label for="qrPayloadInput" class="block text-[12px] font-semibold text-ink">Chuỗi dữ liệu mã QR</label>
+        <textarea id="qrPayloadInput" name="qrPayload" rows="3" required placeholder="Dán chuỗi HVET1|... từ vé điện tử hoặc chọn nhanh ở cột bên phải để thử nghiệm" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 font-mono text-[12.5px] text-ink focus:border-[#0052CC] focus:ring-1 focus:ring-[#0052CC]"><%= inputPayload %></textarea>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <button type="submit" class="rounded bg-[#0052CC] px-4 py-2 text-[12.5px] font-semibold text-white hover:bg-[#0747A6]">Xác minh chữ ký số</button>
+        <button type="button" id="tamper-demo-btn" class="rounded border border-red-200 bg-red-50 px-3.5 py-2 text-[12px] font-semibold text-red-700 hover:bg-red-100">Thử giả mạo (+5 khách) để test</button>
+      </div>
+    </form>
+
+    <% if (result) {
+      const boxCls = result.status === 'valid'
+        ? 'border-emerald-300 bg-emerald-50 text-emerald-950'
+        : (result.status === 'forged'
+          ? 'border-red-300 bg-red-50 text-red-900'
+          : 'border-amber-300 bg-amber-50 text-amber-950');
+    %>
+      <div class="rounded border p-4 space-y-3 <%= boxCls %>">
+        <div>
+          <p class="text-[13.5px] font-bold"><%= result.title %></p>
+          <p class="mt-1 text-[12.5px] leading-relaxed"><%= result.detail %></p>
+        </div>
+
+        <% if (result.parsed) { %>
+          <dl class="grid grid-cols-2 gap-2 rounded border border-black/10 bg-white/80 p-3 text-[12px] sm:grid-cols-4">
+            <div><dt class="text-[10.5px] uppercase text-ink-muted">Mã đơn</dt><dd class="font-mono font-bold text-ink">#<%= result.parsed.bookingCode %></dd></div>
+            <div><dt class="text-[10.5px] uppercase text-ink-muted">Số khách trên QR</dt><dd class="font-bold tabular-nums text-ink"><%= result.parsed.paxCount %> khách</dd></div>
+            <div><dt class="text-[10.5px] uppercase text-ink-muted">Khởi hành</dt><dd class="font-mono font-semibold text-ink"><%= result.parsed.startDateIso %></dd></div>
+            <div><dt class="text-[10.5px] uppercase text-ink-muted">Chữ ký HMAC</dt><dd class="truncate font-mono text-[11px] text-ink" title="<%= result.parsed.signature %>"><%= result.parsed.signature.slice(0, 12) %>…</dd></div>
+          </dl>
+        <% } %>
+
+        <% if (result.booking) { %>
+          <div class="rounded border border-black/10 bg-white p-3 text-[12px] text-ink space-y-1">
+            <p><strong>Tour:</strong> <%= result.booking.tourSnapshot?.name || 'HV Travel Tour' %></p>
+            <p><strong>Đại diện đoàn:</strong> <%= result.booking.contactInfo?.name || '—' %> · <strong>Trạng thái:</strong> <%= h.bookingStatusVi(result.booking.status) %> · <strong>Thanh toán:</strong> <%= h.paymentStatusVi(result.booking.paymentStatus) %></p>
+            <% if (result.booking.eticketCheckedInAt) { %>
+              <p class="font-semibold text-amber-800">Đã Check-in lúc: <%= h.formatDate(result.booking.eticketCheckedInAt, true) %> (bởi <%= result.booking.eticketCheckedInBy || 'staff' %>)</p>
+            <% } %>
+          </div>
+        <% } %>
+
+        <% if (result.status === 'valid' && result.booking && !result.booking.eticketCheckedInAt) { %>
+          <form method="post" action="/admin/verify-ticket/checkin/<%= result.booking._id %>" class="pt-1">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+            <button type="submit" class="rounded bg-emerald-600 px-4 py-2 text-[12.5px] font-semibold text-white hover:bg-emerald-700">Xác nhận Check-in lên xe (khóa dùng 1 lần)</button>
+          </form>
+        <% } %>
+      </div>
+    <% } %>
+  </section>
+
+  <!-- Recent Signed Tickets Quick Picker (Super convenient for live Demo!) -->
+  <section class="rounded border border-hairline bg-white p-5 xl:col-span-5 space-y-3">
+    <div>
+      <h2 class="text-[14.5px] font-semibold text-ink">Vé điện tử gần đây (Chọn nhanh để demo)</h2>
+      <p class="mt-0.5 text-[12px] text-ink-muted">Bấm chọn để nạp chuỗi QR đã ký số vào ô kiểm tra bên trái.</p>
+    </div>
+
+    <% if (!recentTickets || recentTickets.length === 0) { %>
+      <p class="text-[12.5px] text-ink-muted">Chưa có đơn đặt tour nào trong hệ thống.</p>
+    <% } else { %>
+      <div class="divide-y divide-hairline rounded border border-hairline">
+        <% recentTickets.forEach((tk) => { %>
+          <div class="p-3 hover:bg-surface-rail flex items-start justify-between gap-2.5">
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5">
+                <span class="font-mono text-[12px] font-bold text-[#0052CC]">#<%= tk.bookingCode %></span>
+                <span class="text-[11px] text-ink-muted">· <%= tk.participantsCount || 1 %> khách</span>
+                <% if (tk.eticketCheckedInAt) { %>
+                  <span class="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">Đã check-in</span>
+                <% } %>
+              </div>
+              <p class="mt-0.5 truncate text-[12px] font-medium text-ink"><%= tk.tourSnapshot?.name || 'Tour HV Travel' %></p>
+              <p class="mt-0.5 truncate font-mono text-[10.5px] text-ink-muted"><%= tk.signedPayload %></p>
+            </div>
+            <button type="button" data-fill-qr="<%= tk.signedPayload %>" class="shrink-0 rounded border border-hairline bg-white px-2.5 py-1 text-[11.5px] font-semibold text-ink hover:border-[#0052CC] hover:text-[#0052CC]">Nạp mã</button>
+          </div>
+        <% }) %>
+      </div>
+    <% } %>
+  </section>
+</div>
+
+<script nonce="<%= cspNonce %>">
+  (function () {
+    const input = document.getElementById('qrPayloadInput');
+    if (!input) return;
+    document.querySelectorAll('[data-fill-qr]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        input.value = btn.getAttribute('data-fill-qr') || '';
+        input.focus();
+      });
+    });
+    const tamperBtn = document.getElementById('tamper-demo-btn');
+    if (tamperBtn) {
+      tamperBtn.addEventListener('click', () => {
+        const parts = String(input.value || '').trim().split('|');
+        if (parts.length === 6) {
+          parts[3] = String((parseInt(parts[3], 10) || 1) + 5);
+          input.value = parts.join('|');
+          input.focus();
+        }
+      });
+    }
+  })();
+</script>
+
+<%- include('../partials/admin-footer') %>

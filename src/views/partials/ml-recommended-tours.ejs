@@ -33,7 +33,7 @@
   </div>
 </section>
 
-<script>
+<script nonce="<%= cspNonce %>">
   (function () {
     const STORAGE_KEY = 'hv_viewed_tours_v1';
     const sec = document.getElementById('hv-ml-recommend-section');
@@ -145,7 +145,8 @@
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-csrf-token': csrf
+        'x-csrf-token': csrf,
+        'x-hv-client': document.querySelector('meta[name="hv-api-token"]')?.getAttribute('content') || ''
       },
       body: JSON.stringify({
         viewedTourIds: viewed,

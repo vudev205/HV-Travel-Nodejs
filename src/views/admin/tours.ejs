@@ -63,7 +63,7 @@
             <div class="inline-flex items-center gap-1.5">
               <a href="/tours/<%= tour.slug || tour._id %>" target="_blank" class="rounded border border-hairline bg-white px-2 py-1 text-[11.5px] font-medium text-ink-secondary hover:text-ink">Xem</a>
               <a href="/admin/tours/<%= tour._id %>/edit" class="rounded border border-hairline bg-white px-2 py-1 text-[11.5px] font-medium text-[#0052CC] hover:border-[#0052CC]">Sửa</a>
-              <form method="post" action="/admin/tours/<%= tour._id %>/delete" class="inline" onsubmit="return confirm('Xác nhận xóa mềm tour này?')">
+              <form method="post" action="/admin/tours/<%= tour._id %>/delete" class="inline" data-confirm="Xác nhận xóa mềm tour này?">
                 <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
                 <button type="submit" class="rounded border border-red-200 bg-white px-2 py-1 text-[11.5px] font-medium text-red-600 hover:bg-red-50">Xóa</button>
               </form>

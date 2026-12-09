@@ -1,0 +1,62 @@
+name: Security Audit & Compatibility CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  schedule:
+    # Weekly scheduled dependency vulnerability audit & compatibility verification (Monday 02:00 UTC)
+    - cron: "0 2 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  security-and-compatibility:
+    name: Dependency Audit, Syntax & Security Verification
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Audit shipped (production) dependencies for known CVEs (moderate+)
+        run: npm run security:audit
+
+      - name: Static analysis (ESLint + eslint-plugin-security)
+        run: npm run lint
+
+      - name: Compiled Tailwind CSS is up to date with the views
+        run: |
+          npm run build:css
+          git diff --exit-code -- public/css || (echo "public/css is stale: run 'npm run build:css' and commit" && exit 1)
+
+      - name: Check outdated dependencies report
+        run: npm outdated || true
+
+      - name: Verify JavaScript syntax across source & scripts
+        run: |
+          for f in $(find src scripts api -name "*.js"); do
+            node --check "$f"
+          done
+
+      - name: Run Automated Security & Integration Tests
+        if: ${{ secrets.MONGODB_URI != '' }}
+        env:
+          MONGODB_URI: ${{ secrets.MONGODB_URI }}
+          MONGODB_DB: ${{ secrets.MONGODB_DB || 'HV-Travel' }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET || 'ci-ephemeral-jwt-secret-minimum-32-chars' }}
+          CSRF_SECRET: ${{ secrets.CSRF_SECRET || 'ci-ephemeral-csrf-secret-minimum-32-chars' }}
+          NODE_ENV: test
+        run: npm test

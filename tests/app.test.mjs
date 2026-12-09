@@ -4,11 +4,23 @@ import http from 'node:http';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
+// Deterministic tests: the HIBP breach screen has its own mocked test in security-demo.test.mjs
+process.env.PASSWORD_BREACH_CHECK = 'false';
 const app = require('../src/app');
 const { closeDb } = require('../src/config/db');
 
 let server;
 let baseUrl;
+let apiClientToken = '';
+
+// Catalogue JSON endpoints require the per-client X-HV-Client token that every page embeds (anti-scraping)
+async function apiFetch(path, init = {}) {
+  if (!apiClientToken) {
+    const html = await (await fetch(`${baseUrl}/`)).text();
+    apiClientToken = html.match(/name="hv-api-token"\s+content="([^"]+)"/)?.[1] || '';
+  }
+  return fetch(`${baseUrl}${path}`, { ...init, headers: { ...(init.headers || {}), 'x-hv-client': apiClientToken } });
+}
 
 test.before(async () => {
   // Clean up prior loopback rate-limit buckets so repeated local test runs do not collide with 60s burst windows
@@ -50,7 +62,7 @@ test('GET /api/health connects to shared MongoDB Atlas HV-Travel', async () => {
 });
 
 test('GET /api/tours returns live tours from shared MongoDB', async () => {
-  const res = await fetch(`${baseUrl}/api/tours`);
+  const res = await apiFetch('/api/tours');
   assert.equal(res.status, 200);
   const body = await res.json();
   assert.ok(Array.isArray(body.items) && body.items.length > 0, 'Expected at least one tour from shared DB');
@@ -68,7 +80,7 @@ test('Public SSR pages render cleanly with HTTP 200 and Vietnamese UTF-8', async
 });
 
 test('Tour detail page resolves a real tour from MongoDB', async () => {
-  const apiRes = await fetch(`${baseUrl}/api/tours`);
+  const apiRes = await apiFetch('/api/tours');
   const { items } = await apiRes.json();
   const slugOrId = items[0].slug || items[0].id;
   const res = await fetch(`${baseUrl}/tours/${encodeURIComponent(slugOrId)}`);
@@ -187,9 +199,10 @@ test('Public Cache-Control headers, hero tagline removal, and Groq AI chat endpo
   assert.ok(!homeHtml.includes('Nền tảng đặt tour & vé trực tuyến chuẩn doanh nghiệp'), 'Removed hero tagline should not be present');
   assert.ok(homeHtml.includes('hv-ai-widget'), 'AI chat widget must be mounted on public pages');
 
-  const apiToursRes = await fetch(`${baseUrl}/api/tours`);
+  const apiToursRes = await apiFetch('/api/tours');
   assert.equal(apiToursRes.status, 200);
-  assert.ok((apiToursRes.headers.get('cache-control') || '').includes('s-maxage='), 'Expected Edge cache on /api/tours');
+  // Token-gated per-client JSON must never be stored by shared/CDN caches
+  assert.ok((apiToursRes.headers.get('cache-control') || '').startsWith('private'), 'Expected private cache on token-gated /api/tours');
 
   // CSRF check: POST /api/ai/chat without CSRF must return 403
   const noCsrf = await fetch(`${baseUrl}/api/ai/chat`, {
@@ -220,13 +233,13 @@ test('Public Cache-Control headers, hero tagline removal, and Groq AI chat endpo
 });
 
 test('Biased SVD ML Recommender: /api/ml/status and POST /api/ml/recommend with Fold-in', async () => {
-  const statusRes = await fetch(`${baseUrl}/api/ml/status`);
+  const statusRes = await apiFetch('/api/ml/status');
   assert.equal(statusRes.status, 200);
   const statusJson = await statusRes.json();
   assert.ok(statusJson.datasetStats.uniquePairs >= 100, `Expected >= 100 real training pairs, got ${statusJson.datasetStats.uniquePairs}`);
   assert.ok(statusJson.metrics.valRmse > 0);
 
-  const toursRes = await fetch(`${baseUrl}/api/tours`);
+  const toursRes = await apiFetch('/api/tours');
   const { items: tourList } = await toursRes.json();
   const sampleTourId = tourList[0].id;
 
@@ -235,7 +248,7 @@ test('Biased SVD ML Recommender: /api/ml/status and POST /api/ml/recommend with 
   const metaMatch = homeHtml.match(/name="csrf-token"\s+content="([^"]+)"/);
   const cookieHeader = homeRes.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
 
-  const recRes = await fetch(`${baseUrl}/api/ml/recommend`, {
+  const recRes = await apiFetch('/api/ml/recommend', {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
@@ -464,7 +477,7 @@ test('Core Travel Operations: Group-join departures, pricing (infant + single ro
   const { getDb, tryObjectId } = require('../src/config/db');
   const { getTourDepartures, findNearestGuaranteedDeparture, calculateBookingPricing } = require('../src/services/departureService');
 
-  const toursRes = await fetch(`${baseUrl}/api/tours`);
+  const toursRes = await apiFetch('/api/tours');
   const { items } = await toursRes.json();
   const sampleId = items[0].id;
   const db = await getDb();
@@ -572,7 +585,7 @@ test('AI Assistant knows live departure pools and drives interactive group-join 
   assert.ok(!cleaned.includes('05628059568cc69b1064005c'), 'Raw 24-hex ObjectId must be stripped');
   assert.ok(cleaned.includes('Biển Đảo Nha Trang 3N2Đ'));
 
-  const toursRes = await fetch(`${baseUrl}/api/tours`);
+  const toursRes = await apiFetch('/api/tours');
   const { items } = await toursRes.json();
   const db = await getDb();
   const tour = await db.collection('Tours').findOne({ _id: tryObjectId(items[0].id) });
@@ -684,7 +697,7 @@ test('Live Operations Data: real unique active tours, ongoing groups today, upco
   assert.ok(ops.upcomingSummary.poolingCount >= 10, 'Expected real pooling upcoming departures');
 
   // Verify storefront /api/tours returns unique tour names (zero duplicates)
-  const apiRes = await fetch(`${baseUrl}/api/tours?limit=30`);
+  const apiRes = await apiFetch('/api/tours?limit=30');
   assert.equal(apiRes.status, 200);
   const { items } = await apiRes.json();
   const uniqueNames = new Set(items.map((t) => t.name));
@@ -799,5 +812,343 @@ test('Payment Gateways Sandbox: VNPAY HMAC-SHA512 Return/IPN + idempotency + tam
       db.collection('Bookings').deleteOne({ _id: fakeBkId }),
       db.collection('Payments').deleteOne({ transactionId: txRef })
     ]);
+  }
+});
+
+test('Phase 1: HTTPS enforcement (301 redirect), HSTS preload, mixed-content upgrade & contact validation', async () => {
+  const { safeImageUrl } = require('../src/services/dataHelpers');
+  assert.equal(safeImageUrl('http://example.com/photo.jpg'), 'https://example.com/photo.jpg');
+  assert.ok(safeImageUrl('javascript:alert(1)').startsWith('https://'));
+
+  const pingRes = await fetch(`${baseUrl}/api/ping`);
+  assert.equal(pingRes.status, 200);
+  const hsts = pingRes.headers.get('strict-transport-security') || '';
+  assert.ok(hsts.includes('max-age=31536000') && hsts.includes('preload'), `Expected HSTS preload, got "${hsts}"`);
+
+  // Simulate production HTTP request behind proxy -> must 301 redirect to HTTPS
+  const prevForce = process.env.FORCE_HTTPS;
+  process.env.FORCE_HTTPS = 'true';
+  try {
+    const port = server.address().port;
+    const httpRes = await new Promise((resolve, reject) => {
+      const req = http.request({
+        hostname: '127.0.0.1',
+        port,
+        path: '/api/ping',
+        method: 'GET',
+        headers: { Host: 'hvtravel.vn', 'X-Forwarded-Proto': 'http' }
+      }, (res) => {
+        res.resume();
+        resolve({ status: res.statusCode, location: res.headers.location });
+      });
+      req.on('error', reject);
+      req.end();
+    });
+    assert.equal(httpRes.status, 301);
+    assert.equal(httpRes.location, 'https://hvtravel.vn/api/ping');
+
+    // Cloudflare Tunnel request with CF-Visitor {"scheme":"https"} must NOT redirect-loop
+    const cfRes = await new Promise((resolve, reject) => {
+      const req = http.request({
+        hostname: '127.0.0.1',
+        port,
+        path: '/api/ping',
+        method: 'GET',
+        headers: { Host: 'travel.hvtravel.vn', 'CF-Visitor': '{"scheme":"https"}' }
+      }, (res) => {
+        res.resume();
+        resolve({ status: res.statusCode });
+      });
+      req.on('error', reject);
+      req.end();
+    });
+    assert.equal(cfRes.status, 200);
+  } finally {
+    if (prevForce === undefined) delete process.env.FORCE_HTTPS;
+    else process.env.FORCE_HTTPS = prevForce;
+  }
+});
+
+test('Phase 2: Application WAF blocks SQLi/XSS/Traversal/CMDi/Probes and Persistent IP Blocklist enforces 403', async () => {
+  const { blockIpAddress, unblockIpAddress, refreshBlockedIpsCache } = require('../src/middlewares/security');
+
+  const wafPayloads = [
+    '/.env',
+    '/.git/config',
+    '/wp-admin',
+    `/tours?search=${encodeURIComponent("' OR 1=1--")}`,
+    `/tours?search=${encodeURIComponent('UNION SELECT username,password FROM users')}`,
+    `/tours?search=${encodeURIComponent('<script>alert(1)</script>')}`,
+    '/tours?file=../../etc/passwd',
+    `/tours?q=${encodeURIComponent('test; cat /etc/passwd')}`
+  ];
+  for (const p of wafPayloads) {
+    const r = await fetch(`${baseUrl}${p}`);
+    assert.equal(r.status, 403, `WAF must block ${p} with 403, got ${r.status}`);
+  }
+
+  // Test persistent IP Blocklist using simulated Cloudflare Tunnel CF-Connecting-IP & X-Forwarded-For
+  const testBadIp = '203.0.113.199';
+  await blockIpAddress({ ip: testBadIp, reason: 'QA WAF test block', blockedBy: 'test-runner', durationMinutes: 10 });
+  try {
+    await refreshBlockedIpsCache(true);
+    const blockedRes = await fetch(`${baseUrl}/api/ping`, {
+      headers: { 'x-forwarded-for': testBadIp }
+    });
+    assert.equal(blockedRes.status, 403, 'Blocked IP must receive 403 from ipBlocklistGuard');
+
+    const cfBlockedRes = await fetch(`${baseUrl}/api/ping`, {
+      headers: { 'cf-connecting-ip': testBadIp }
+    });
+    assert.equal(cfBlockedRes.status, 403, 'Blocked IP via Cloudflare CF-Connecting-IP must receive 403');
+  } finally {
+    await unblockIpAddress(testBadIp);
+    await refreshBlockedIpsCache(true);
+  }
+  const unblockedRes = await fetch(`${baseUrl}/api/ping`, {
+    headers: { 'x-forwarded-for': testBadIp }
+  });
+  assert.equal(unblockedRes.status, 200, 'Unblocked IP must pass cleanly');
+});
+
+test('Phase 3: Admin strong password (>12 chars, reuse block, 90d rotation), mandatory 2FA & Least-Privilege RBAC', async () => {
+  const bcrypt = require('bcryptjs');
+  const { ObjectId } = require('mongodb');
+  const { getDb } = require('../src/config/db');
+  const { invalidateAuthTokenCache } = require('../src/middlewares/auth');
+  const {
+    validateAdminPasswordStrength,
+    isPasswordReused,
+    getPasswordRotationStatus
+  } = require('../src/services/passwordPolicy');
+
+  // 1. Password strength (>12 chars + upper + lower + number + special + no weak/email)
+  assert.equal(validateAdminPasswordStrength('Short1!').valid, false);
+  assert.equal(validateAdminPasswordStrength('TwelveChars1!').valid, true); // 13 chars
+  assert.equal(validateAdminPasswordStrength('123456789012').valid, false); // 12 chars only
+  assert.equal(validateAdminPasswordStrength('alllowercase123!').valid, false);
+  assert.equal(validateAdminPasswordStrength('NoSpecialChars123').valid, false);
+  assert.equal(validateAdminPasswordStrength('HvTr@vel#2026!Secure', { email: 'ops@hvtravel.vn' }).valid, false); // contains hvtravel
+  assert.equal(validateAdminPasswordStrength('S@feTour#2026!Qx9', { email: 'ops@hvtravel.vn' }).valid, true);
+
+  // 2. Password reuse prevention & 90-day rotation check
+  const oldHash = bcrypt.hashSync('OldStr0ng#Pass99!', 4);
+  assert.equal(isPasswordReused('OldStr0ng#Pass99!', oldHash, []), true);
+  assert.equal(isPasswordReused('BrandNew#Pass2026!', oldHash, [oldHash]), false);
+  const expiredRot = getPasswordRotationStatus({ passwordChangedAt: new Date(Date.now() - 95 * 86400000) });
+  assert.equal(expiredRot.isExpired, true);
+  assert.equal(expiredRot.mustRotate, true);
+
+  // 3. Live Least-Privilege RBAC & Mandatory 2FA with temporary synthetic Staff user (cleaned up in finally)
+  const db = await getDb();
+  const staffId = new ObjectId();
+  const staffEmail = `qa-staff-${Date.now()}@hvtravel.local`;
+  const staffPass = 'Staff#Qa2026!Strong9';
+  const staffHash = bcrypt.hashSync(staffPass, 8);
+  await db.collection('Users').insertOne({
+    _id: staffId,
+    email: staffEmail,
+    fullName: 'QA Staff Operator',
+    role: 'Staff',
+    status: 'Active',
+    passwordHash: staffHash,
+    passwordChangedAt: new Date(),
+    twoFactorEnabled: false,
+    tokenVersion: 0,
+    createdAt: new Date(),
+    updatedAt: new Date()
+  });
+
+  try {
+    // Log in as Staff
+    const loginPage = await fetch(`${baseUrl}/admin/login`);
+    const loginHtml = await loginPage.text();
+    const csrfMatch = loginHtml.match(/name="_csrf"\s+value="([^"]+)"/);
+    const loginCookies = loginPage.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+
+    const postLogin = await fetch(`${baseUrl}/admin/login`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: loginCookies },
+      body: new URLSearchParams({ _csrf: csrfMatch[1], email: staffEmail, password: staffPass, returnUrl: '/admin' }).toString()
+    });
+    assert.equal(postLogin.status, 302);
+    const staffCookies = [...loginPage.headers.getSetCookie(), ...postLogin.headers.getSetCookie()]
+      .map((c) => c.split(';')[0]).join('; ');
+
+    // Staff CAN access /admin, /admin/account/security, /admin/bookings, /admin/tours (read-only)
+    assert.equal((await fetch(`${baseUrl}/admin`, { headers: { cookie: staffCookies } })).status, 200);
+    assert.equal((await fetch(`${baseUrl}/admin/account/security`, { headers: { cookie: staffCookies } })).status, 200);
+    assert.equal((await fetch(`${baseUrl}/admin/tours`, { headers: { cookie: staffCookies } })).status, 200);
+
+    // Staff MUST be denied (403) on Admin/Manager/Editor-restricted endpoints (Least Privilege!)
+    const forbiddenGets = ['/admin/security', '/admin/tours/create', '/admin/customers', '/admin/payments', '/admin/cms', '/admin/ml'];
+    for (const p of forbiddenGets) {
+      const r = await fetch(`${baseUrl}${p}`, { headers: { cookie: staffCookies } });
+      assert.equal(r.status, 403, `Staff must receive 403 on ${p}, got ${r.status}`);
+    }
+
+    // Staff MUST be denied (403) when trying to set booking status to Paid/Refunded
+    const fakeBkId = new ObjectId();
+    const refundAttempt = await fetch(`${baseUrl}/admin/bookings/${fakeBkId}/status`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: staffCookies },
+      body: new URLSearchParams({ _csrf: csrfMatch[1], status: 'Refunded' }).toString()
+    });
+    assert.equal(refundAttempt.status, 403, 'Staff must be blocked from financial Refunded status transition');
+
+    // Mandatory 2FA Enforcement: when ENFORCE_ADMIN_2FA=true, non-2FA staff is redirected to /admin/account/security?reason=2fa_required
+    const prev2faEnv = process.env.ENFORCE_ADMIN_2FA;
+    process.env.ENFORCE_ADMIN_2FA = 'true';
+    try {
+      const enforcedRes = await fetch(`${baseUrl}/admin`, { redirect: 'manual', headers: { cookie: staffCookies } });
+      assert.equal(enforcedRes.status, 302);
+      assert.equal(enforcedRes.headers.get('location'), '/admin/account/security?reason=2fa_required');
+    } finally {
+      if (prev2faEnv === undefined) delete process.env.ENFORCE_ADMIN_2FA;
+      else process.env.ENFORCE_ADMIN_2FA = prev2faEnv;
+    }
+  } finally {
+    await db.collection('Users').deleteOne({ _id: staffId });
+    invalidateAuthTokenCache('Users', String(staffId));
+  }
+});
+
+test('Phase 4 & 5: 14-table Backup + Restore Dry-Run DR, Cron Auth, SIEM Export (CEF/NDJSON), /privacy-security & security.txt', async () => {
+  const { exportBackupSnapshot, restoreBackupSnapshot } = require('../src/services/backupService');
+  const { formatAuditLogsForSiem } = require('../src/services/securityAlertService');
+
+  // 1. 14-collection snapshot sanitizes Users & Customers credentials and passes Restore Dry-Run
+  const snapshot = await exportBackupSnapshot({ actorEmail: 'qa-dr-runner', tier: 'daily' });
+  assert.ok(snapshot.data.Users !== undefined && snapshot.data.siteSettings !== undefined && snapshot.data.AuditLogs !== undefined);
+  if (snapshot.data.Users.length > 0) {
+    assert.equal(snapshot.data.Users[0].passwordHash, undefined, 'Users.passwordHash must be stripped from backup');
+    assert.equal(snapshot.data.Users[0].twoFactorSecret, undefined, 'Users.twoFactorSecret must be stripped from backup');
+  }
+  const rawJson = JSON.stringify(snapshot);
+  const dryRunOk = await restoreBackupSnapshot(rawJson, { dryRun: true });
+  assert.equal(dryRunOk.ok, true);
+  assert.equal(dryRunOk.dryRun, true);
+  assert.ok(dryRunOk.summary.length >= 10);
+
+  // Tampered snapshot must fail restore dry-run
+  const badSnap = JSON.parse(rawJson);
+  badSnap.data.Tours = [];
+  const dryRunFail = await restoreBackupSnapshot(JSON.stringify(badSnap), { dryRun: true });
+  assert.equal(dryRunFail.ok, false);
+
+  // 2. Vercel Cron backup endpoint requires valid CRON_SECRET
+  const unauthCron = await fetch(`${baseUrl}/api/cron/backup`);
+  assert.equal(unauthCron.status, 401);
+
+  // 3. SIEM Formatters (CEF & NDJSON)
+  const sampleLogs = [{ action: 'WAF_SQLI_BLOCKED', category: 'Security', severity: 'Warning', actorEmail: 'anon', ipAddress: '198.51.100.1', details: 'Blocked SQLi', success: false, timestamp: new Date() }];
+  const cef = formatAuditLogsForSiem(sampleLogs, 'cef');
+  assert.ok(cef.body.startsWith('CEF:0|HVTravel|NodeJS-Web|1.0|WAF_SQLI_BLOCKED|'));
+  const ndjson = formatAuditLogsForSiem(sampleLogs, 'ndjson');
+  assert.equal(JSON.parse(ndjson.body).event.action, 'WAF_SQLI_BLOCKED');
+
+  // 4. Public Security & Privacy Policy + RFC 9116 security.txt
+  const policyRes = await fetch(`${baseUrl}/privacy-security`);
+  assert.equal(policyRes.status, 200);
+  const policyHtml = await policyRes.text();
+  assert.ok(policyHtml.includes('Chính sách Bảo mật') && policyHtml.includes('security.txt'));
+
+  const secTxtRes = await fetch(`${baseUrl}/.well-known/security.txt`);
+  assert.equal(secTxtRes.status, 200);
+  const secTxt = await secTxtRes.text();
+  assert.ok(secTxt.includes('Contact: mailto:') && secTxt.includes('Policy:'));
+});
+
+test('reCAPTCHA Guard, Permissions-Policy Header, Customer Brute-Force Lockout & Minimal Prod /api/ping', async () => {
+  const bcrypt = require('bcryptjs');
+  const { ObjectId } = require('mongodb');
+  const { getDb } = require('../src/config/db');
+  const { verifyRecaptchaResponse } = require('../src/services/recaptchaService');
+
+  // 1. Permissions-Policy header must be present
+  const pingRes = await fetch(`${baseUrl}/api/ping`);
+  assert.equal(pingRes.status, 200);
+  const permPolicy = pingRes.headers.get('permissions-policy') || '';
+  assert.ok(permPolicy.includes('camera=()') && permPolicy.includes('microphone=()'), `Expected Permissions-Policy header, got "${permPolicy}"`);
+
+  // 2. Production /api/ping must NOT expose internal nodeVersion or dbName
+  const prevNodeEnv = process.env.NODE_ENV;
+  process.env.NODE_ENV = 'production';
+  try {
+    const prodPing = await fetch(`${baseUrl}/api/ping`);
+    assert.equal(prodPing.status, 200);
+    const prodJson = await prodPing.json();
+    assert.equal(prodJson.ok, true);
+    assert.equal(prodJson.nodeVersion, undefined, 'Production /api/ping must not leak Node.js version');
+    assert.equal(prodJson.dbName, undefined, 'Production /api/ping must not leak DB name');
+  } finally {
+    if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevNodeEnv;
+  }
+
+  // 3. reCAPTCHA server-side enforcement: rejects missing token when keys configured + renders widget
+  const prevSite = process.env.RECAPTCHA_SITE_KEY;
+  const prevSecret = process.env.RECAPTCHA_SECRET_KEY;
+  const prevForceRc = process.env.FORCE_RECAPTCHA;
+  process.env.RECAPTCHA_SITE_KEY = 'test-site-key-123';
+  process.env.RECAPTCHA_SECRET_KEY = 'test-secret-key-456';
+  process.env.FORCE_RECAPTCHA = 'true';
+  try {
+    const missingCheck = await verifyRecaptchaResponse({ body: {} });
+    assert.equal(missingCheck.ok, false);
+    assert.equal(missingCheck.reason, 'missing_token');
+
+    for (const p of ['/auth/login', '/auth/register', '/auth/forgot-password', '/admin/login']) {
+      const r = await fetch(`${baseUrl}${p}`);
+      assert.equal(r.status, 200);
+      const html = await r.text();
+      assert.ok(html.includes('g-recaptcha') && html.includes('test-site-key-123'), `Expected reCAPTCHA widget on ${p}`);
+    }
+  } finally {
+    if (prevSite === undefined) delete process.env.RECAPTCHA_SITE_KEY; else process.env.RECAPTCHA_SITE_KEY = prevSite;
+    if (prevSecret === undefined) delete process.env.RECAPTCHA_SECRET_KEY; else process.env.RECAPTCHA_SECRET_KEY = prevSecret;
+    if (prevForceRc === undefined) delete process.env.FORCE_RECAPTCHA; else process.env.FORCE_RECAPTCHA = prevForceRc;
+  }
+
+  // 4. Customer 5-strike brute-force account lockout (with temporary customer cleaned up in finally)
+  const db = await getDb();
+  const custId = new ObjectId();
+  const custEmail = `qa-lockout-${Date.now()}@hvtravel.local`;
+  await db.collection('Customers').insertOne({
+    _id: custId,
+    email: custEmail,
+    fullName: 'QA Lockout Test',
+    passwordHash: bcrypt.hashSync('ValidPass1234', 6),
+    status: 'Active',
+    createdAt: new Date()
+  });
+
+  try {
+    const loginPage = await fetch(`${baseUrl}/auth/login`);
+    const loginHtml = await loginPage.text();
+    const csrfMatch = loginHtml.match(/name="_csrf"\s+value="([^"]+)"/);
+    const cookies = loginPage.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+
+    // Send 5 wrong passwords -> account gets locked on the 5th attempt
+    for (let i = 0; i < 5; i++) {
+      await fetch(`${baseUrl}/auth/login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: cookies },
+        body: new URLSearchParams({ _csrf: csrfMatch[1], email: custEmail, password: 'WrongPassword99' }).toString()
+      });
+    }
+    // 6th attempt even with CORRECT password must be blocked by 15-min lockout!
+    const lockedRes = await fetch(`${baseUrl}/auth/login`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: cookies },
+      body: new URLSearchParams({ _csrf: csrfMatch[1], email: custEmail, password: 'ValidPass1234' }).toString()
+    });
+    assert.equal(lockedRes.status, 200);
+    const lockedHtml = await lockedRes.text();
+    assert.ok(lockedHtml.includes('15 phút'), 'Locked customer account must be blocked even with correct password');
+  } finally {
+    await db.collection('Customers').deleteOne({ _id: custId });
   }
 });
