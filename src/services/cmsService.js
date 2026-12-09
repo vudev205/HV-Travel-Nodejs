@@ -4,7 +4,7 @@ const { isSafeExternalHttpsUrl, isSafeLocalUrl } = require('../middlewares/secur
 
 const DEFAULT_SITE_CONFIG = {
   brandName: 'HV Travel',
-  brandTagline: 'Lữ hành & Vé trực tuyến',
+  brandTagline: 'Lữ hành Việt Nam',
   hotline: '1900 1808',
   secondaryPhone: '(028) 3822 8898',
   supportEmail: 'cskh@hvtravel.vn',

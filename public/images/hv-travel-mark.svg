@@ -1,20 +1,36 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">
   <defs>
-    <linearGradient id="hvBg" x1="4" y1="4" x2="44" y2="44" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0073EC"/>
-      <stop offset="100%" stop-color="#0047A8"/>
+    <linearGradient id="hvSky" x1="4" y1="0" x2="44" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0E7CFF"/>
+      <stop offset="58%" stop-color="#0056CC"/>
+      <stop offset="100%" stop-color="#063182"/>
     </linearGradient>
-    <linearGradient id="hvArc" x1="8" y1="36" x2="39" y2="12" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FF7A33"/>
-      <stop offset="100%" stop-color="#FF5E1F"/>
+    <linearGradient id="hvSun" x1="26" y1="10" x2="37" y2="23" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFD466"/>
+      <stop offset="100%" stop-color="#FF6B2C"/>
     </linearGradient>
+    <linearGradient id="hvSea" x1="24" y1="32" x2="24" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B3B8E"/>
+      <stop offset="100%" stop-color="#062259"/>
+    </linearGradient>
+    <clipPath id="hvSquircle">
+      <rect width="48" height="48" rx="12"/>
+    </clipPath>
   </defs>
-  <rect x="2" y="2" width="44" height="44" rx="11" fill="url(#hvBg)"/>
-  <!-- Dynamic coral flight arc -->
-  <path d="M8.5 34.5C14.5 38.2 27.5 34.5 35.5 20.5" stroke="url(#hvArc)" stroke-width="2.8" stroke-linecap="round"/>
-  <!-- Stylized geometric HV monogram -->
-  <path d="M11.5 16H15.2V22.4H20.3V16H24V31H20.3V25.5H15.2V31H11.5V16Z" fill="#FFFFFF"/>
-  <path d="M25.6 16H29.4L32.1 26.2L35.4 16H39.1L33.9 31H30.2L25.6 16Z" fill="#FFFFFF" fill-opacity="0.96"/>
-  <!-- Minimal soaring airplane icon top-right -->
-  <path d="M39.8 10.6L31.4 13.7L34.7 15.4L36.2 18.8L39.8 10.6Z" fill="#FF7A33"/>
+  <g clip-path="url(#hvSquircle)">
+    <rect width="48" height="48" fill="url(#hvSky)"/>
+    <!-- Golden-coral rising sun -->
+    <circle cx="32" cy="16.2" r="6" fill="url(#hvSun)"/>
+    <!-- Distant sky-blue peak -->
+    <path d="M18.5 34.5L29.6 20.4C30.4 19.4 31.9 19.4 32.7 20.4L44.5 34.5H18.5Z" fill="#7BC4FF" fill-opacity="0.9"/>
+    <!-- Foreground crisp white peak -->
+    <path d="M4.5 35.5L19.2 16.4C20 15.3 21.6 15.3 22.4 16.4L37.2 35.5H4.5Z" fill="#FFFFFF"/>
+    <!-- Architectural shaded right slope -->
+    <path d="M20.8 15.6L27.4 35.5H37.2L22.4 16.4C22 15.9 21.4 15.6 20.8 15.6Z" fill="#D4E9FF"/>
+    <!-- Deep ocean horizon base -->
+    <path d="M0 34.4C9.2 31.2 17.6 37.6 27.2 34.6C35.2 32.1 41.6 34.1 48 32.4V48H0V34.4Z" fill="url(#hvSea)"/>
+    <!-- Luminous wave highlight -->
+    <path d="M7.5 39.2C14.8 36.7 21.8 41.5 30.2 39.1C35.4 37.6 38.8 38.4 41.2 38.1" stroke="#85CCFF" stroke-width="2.3" stroke-linecap="round"/>
+  </g>
+  <rect x="0.75" y="0.75" width="46.5" height="46.5" rx="11.25" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="1.5"/>
 </svg>
