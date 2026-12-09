@@ -37,6 +37,18 @@
           </select>
         </div>
 
+        <% if (typeof cities !== 'undefined' && cities.length > 0) { %>
+        <div>
+          <label class="block font-semibold text-ink-primary mb-1"><%= t('Tỉnh / Thành phố', 'Province / City') %></label>
+          <select name="city" class="w-full rounded-lg border border-line-strong px-3 py-2 text-[13px] focus:border-brand focus:ring-1 focus:ring-brand">
+            <option value=""><%= t('Tất cả tỉnh thành', 'All provinces') %></option>
+            <% cities.forEach((c) => { %>
+              <option value="<%= c %>" <%= filters.city === c ? 'selected' : '' %>><%= c %></option>
+            <% }) %>
+          </select>
+        </div>
+        <% } %>
+
         <div class="grid grid-cols-2 gap-2">
           <div>
             <label class="block font-semibold text-ink-primary mb-1"><%= t('Giá từ (₫)', 'Min (₫)') %></label>
@@ -74,7 +86,9 @@
       <div class="mb-4 flex items-center justify-between rounded-xl border border-line bg-white px-5 py-3.5 shadow-card">
         <div>
           <p class="text-[11px] font-semibold uppercase tracking-wide text-ink-muted"><%= t('Kết quả tìm kiếm', 'Search results') %></p>
-          <h2 class="text-[17px] font-bold text-ink-primary tabular-nums"><%= totalItems %> <%= t('tour phù hợp', 'tours found') %></h2>
+          <h2 class="text-[17px] font-bold text-ink-primary tabular-nums">
+            <%= totalItems %> <%= t('tour phù hợp', 'tours found') %><% if (filters.city) { %> — <span class="text-brand"><%= filters.city %></span><% } %>
+          </h2>
         </div>
         <span class="text-[12.5px] text-ink-muted tabular-nums"><%= t('Trang', 'Page') %> <%= page %> / <%= totalPages %></span>
       </div>
@@ -105,7 +119,7 @@
           <% if (totalPages > 1) { %>
             <nav class="mt-7 flex flex-wrap justify-center gap-1.5">
               <% for (let p = 1; p <= totalPages; p++) { %>
-                <a href="/tours?page=<%= p %>&search=<%= encodeURIComponent(filters.search) %>&region=<%= encodeURIComponent(filters.region) %>&sort=<%= encodeURIComponent(filters.sort) %>&minPrice=<%= encodeURIComponent(filters.minPrice) %>&maxPrice=<%= encodeURIComponent(filters.maxPrice) %><%= filters.freeCancel ? '&freeCancel=1' : '' %>"
+                <a href="/tours?page=<%= p %>&search=<%= encodeURIComponent(filters.search) %>&region=<%= encodeURIComponent(filters.region) %>&city=<%= encodeURIComponent(filters.city || '') %>&sort=<%= encodeURIComponent(filters.sort) %>&minPrice=<%= encodeURIComponent(filters.minPrice) %>&maxPrice=<%= encodeURIComponent(filters.maxPrice) %><%= filters.freeCancel ? '&freeCancel=1' : '' %>"
                    class="inline-flex h-9 min-w-[36px] items-center justify-center rounded-lg border px-3 text-[13px] font-semibold tabular-nums <%= p === page ? 'border-brand bg-brand text-white' : 'border-line bg-white text-ink-secondary hover:border-brand hover:text-brand' %>"><%= p %></a>
               <% } %>
             </nav>

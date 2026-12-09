@@ -1,6 +1,6 @@
 const express = require('express');
 const { getDb, tryObjectId } = require('../config/db');
-const { isSafeLocalUrl, paymentRateLimiter, writeAuditLog } = require('../middlewares/security');
+const { isSafeLocalUrl, authRateLimiter, paymentRateLimiter, writeAuditLog } = require('../middlewares/security');
 const cache = require('../services/cache');
 const {
   toNumber,
@@ -18,6 +18,7 @@ router.get('/lang/:code', (req, res) => {
   res.cookie('hv_lang', code, {
     httpOnly: false,
     sameSite: 'lax',
+    secure: process.env.NODE_ENV === 'production',
     maxAge: 1000 * 60 * 60 * 24 * 180
   });
   const returnUrl = req.query.returnUrl;
@@ -34,13 +35,21 @@ router.get('/', async (req, res, next) => {
         db.collection('Promotions').find({ isActive: true }).sort({ priority: 1 }).limit(6).toArray()
       ]);
 
-      const featuredTours = tours.slice(0, 8);
+      const featuredTours = tours.slice(0, 12);
       const regionCounts = {};
+      const provinceMap = new Map();
       for (const t of tours) {
         const reg = t.destination?.region || 'Việt Nam';
         regionCounts[reg] = (regionCounts[reg] || 0) + 1;
+        const city = String(t.destination?.city || '').trim();
+        if (city) {
+          const prev = provinceMap.get(city) || { city, region: reg, count: 0 };
+          prev.count += 1;
+          provinceMap.set(city, prev);
+        }
       }
-      return { featuredTours, articles, promos, regionCounts };
+      const provinces = Array.from(provinceMap.values()).sort((a, b) => a.city.localeCompare(b.city, 'vi'));
+      return { featuredTours, provinces, articles, promos, regionCounts };
     });
 
     cache.setPublicPageCache(req, res, 30, 120);
@@ -58,6 +67,7 @@ router.get('/tours', async (req, res, next) => {
   try {
     const search = String(req.query.search || '').trim();
     const region = String(req.query.region || '').trim();
+    const city = String(req.query.city || '').trim();
     const sort = String(req.query.sort || '').trim();
     const minPrice = toNumber(req.query.minPrice, 0);
     const maxPrice = toNumber(req.query.maxPrice, 0);
@@ -71,8 +81,10 @@ router.get('/tours', async (req, res, next) => {
     });
 
     const regionsSet = new Set();
+    const citiesSet = new Set();
     allTours.forEach((t) => {
       if (t.destination?.region) regionsSet.add(t.destination.region);
+      if (t.destination?.city) citiesSet.add(t.destination.city);
     });
 
     let filtered = allTours.filter((t) => {
@@ -82,6 +94,9 @@ router.get('/tours', async (req, res, next) => {
         if (!hay.includes(q)) return false;
       }
       if (region && String(t.destination?.region || '').toLowerCase() !== region.toLowerCase()) {
+        return false;
+      }
+      if (city && String(t.destination?.city || '').toLowerCase() !== city.toLowerCase()) {
         return false;
       }
       const price = getTourStartingPrice(t);
@@ -119,7 +134,8 @@ router.get('/tours', async (req, res, next) => {
       page: safePage,
       totalPages,
       regions: Array.from(regionsSet).sort(),
-      filters: { search, region, sort, minPrice: req.query.minPrice || '', maxPrice: req.query.maxPrice || '', freeCancel }
+      cities: Array.from(citiesSet).sort((a, b) => a.localeCompare(b, 'vi')),
+      filters: { search, region, city, sort, minPrice: req.query.minPrice || '', maxPrice: req.query.maxPrice || '', freeCancel }
     });
   } catch (err) {
     next(err);
@@ -349,6 +365,13 @@ router.get('/about', (req, res) => {
   });
 });
 
+router.get(['/privacy-security', '/security-policy'], (req, res) => {
+  res.render('public/privacy-security', {
+    title: res.locals.t('Chính sách Bảo mật & An toàn Thông tin', 'Security & Privacy Policy'),
+    activePage: 'privacy-security'
+  });
+});
+
 router.get('/contact', (req, res) => {
   res.render('public/contact', {
     title: res.locals.t('Liên hệ & Hỗ trợ', 'Contact & Support'),
@@ -358,20 +381,36 @@ router.get('/contact', (req, res) => {
   });
 });
 
-router.post('/contact', async (req, res, next) => {
+router.post('/contact', authRateLimiter, async (req, res, next) => {
   try {
-    const fullName = String(req.body.fullName || '').trim();
-    const email = String(req.body.email || '').trim();
-    const phoneNumber = String(req.body.phoneNumber || '').trim();
-    const subject = String(req.body.subject || 'Tư vấn tour du lịch').trim();
-    const message = String(req.body.message || '').trim();
+    const fullName = String(req.body.fullName || '').trim().slice(0, 100);
+    const email = String(req.body.email || '').trim().toLowerCase().slice(0, 140);
+    const phoneNumber = String(req.body.phoneNumber || '').trim().slice(0, 24);
+    const subject = String(req.body.subject || 'Tư vấn tour du lịch').trim().slice(0, 120);
+    const message = String(req.body.message || '').trim().slice(0, 2000);
 
-    if (!fullName || !email || !message) {
+    if (!fullName || fullName.length < 2 || !email || !message || message.length < 5) {
       return res.render('public/contact', {
         title: 'Liên hệ & Hỗ trợ',
         activePage: 'contact',
         success: false,
-        error: 'Vui lòng điền đầy đủ Họ tên, Email và Nội dung yêu cầu.'
+        error: 'Vui lòng điền đầy đủ Họ tên (tối thiểu 2 ký tự), Email và Nội dung yêu cầu (tối thiểu 5 ký tự).'
+      });
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+      return res.render('public/contact', {
+        title: 'Liên hệ & Hỗ trợ',
+        activePage: 'contact',
+        success: false,
+        error: 'Địa chỉ email không đúng định dạng.'
+      });
+    }
+    if (phoneNumber && phoneNumber.replace(/\D/g, '').length < 8) {
+      return res.render('public/contact', {
+        title: 'Liên hệ & Hỗ trợ',
+        activePage: 'contact',
+        success: false,
+        error: 'Số điện thoại không hợp lệ (cần tối thiểu 8 chữ số).'
       });
     }
 

@@ -52,13 +52,11 @@
         </div>
       </div>
 
-      <div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-ink-muted">
-        <span class="font-semibold text-ink-secondary"><%= t('Tìm kiếm phổ biến:', 'Popular:') %></span>
-        <a href="/tours?search=Phú Quốc" class="hover:text-brand hover:underline">Phú Quốc</a>
-        <a href="/tours?search=Hạ Long" class="hover:text-brand hover:underline">Vịnh Hạ Long</a>
-        <a href="/tours?search=Đà Nẵng" class="hover:text-brand hover:underline">Đà Nẵng – Hội An</a>
-        <a href="/tours?search=Huế" class="hover:text-brand hover:underline">Cố đô Huế</a>
-        <a href="/tours?search=Đà Lạt" class="hover:text-brand hover:underline">Đà Lạt</a>
+      <div class="mt-3 flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[12px] text-ink-muted">
+        <span class="font-semibold text-ink-secondary"><%= t('Điểm đến nổi bật:', 'Popular:') %></span>
+        <% (typeof provinces !== 'undefined' ? provinces.slice(0, 8) : []).forEach((p) => { %>
+          <a href="/tours?city=<%= encodeURIComponent(p.city) %>" class="hover:text-brand hover:underline"><%= p.city %></a>
+        <% }) %>
       </div>
     </form>
   </div>
@@ -119,24 +117,73 @@
   </div>
 </section>
 
-<!-- 3. 4x2 FEATURED TOURS GRID -->
-<section class="bg-white py-11">
+<!-- 3. INTERACTIVE PROVINCE TABS + FEATURED TOURS GRID -->
+<section class="bg-white py-11" id="home-tours-section">
   <div class="mx-auto max-w-[1200px] px-4 sm:px-6">
-    <div class="mb-6 flex flex-wrap items-end justify-between gap-3">
+    <div class="mb-5 flex flex-wrap items-end justify-between gap-3">
       <div>
-        <h2 class="text-[22px] font-bold tracking-[-0.015em] text-ink-primary"><%= t('Hành trình được yêu thích nhất', 'Top Featured Tours') %></h2>
-        <p class="mt-1 text-[13.5px] text-ink-muted"><%= t('Những hành trình được khách hàng HV Travel lựa chọn và đánh giá cao nhất.', 'Top-rated itineraries selected and reviewed by HV Travel travelers.') %></p>
+        <h2 class="text-[22px] font-bold tracking-[-0.015em] text-ink-primary"><%= t('Khám phá hành trình theo Tỉnh / Thành phố', 'Explore Tours by Province & Destination') %></h2>
+        <p class="mt-1 text-[13.5px] text-ink-muted"><%= t('Chọn nhanh một tỉnh thành bên dưới để xem ngay các tour đang mở bán tại điểm đến đó.', 'Pick any destination below to filter available tours immediately.') %></p>
       </div>
-      <a href="/tours" class="text-[13.5px] font-semibold text-brand hover:underline"><%= t('Xem tất cả tour →', 'View all tours →') %></a>
+      <a id="home-tours-all-link" href="/tours" class="text-[13.5px] font-semibold text-brand hover:underline"><%= t('Xem tất cả tour →', 'View all tours →') %></a>
     </div>
 
-    <div class="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+    <% if (typeof provinces !== 'undefined' && provinces.length > 0) { %>
+      <div class="mb-6 flex flex-wrap items-center gap-2" id="home-province-tabs" role="tablist" aria-label="Lọc tour theo tỉnh thành">
+        <button type="button" data-province-tab="" class="inline-flex items-center gap-1.5 rounded-lg border border-brand bg-brand px-3 py-1.5 text-[12.5px] font-semibold text-white transition-colors">
+          <span><%= t('Tất cả tỉnh thành', 'All destinations') %></span>
+          <span class="rounded bg-white/20 px-1.5 py-0.5 text-[11px] tabular-nums"><%= featuredTours.length %></span>
+        </button>
+        <% provinces.forEach((p) => { %>
+          <button type="button" data-province-tab="<%= p.city %>" class="inline-flex items-center gap-1.5 rounded-lg border border-line bg-canvas px-3 py-1.5 text-[12.5px] font-semibold text-ink-secondary hover:border-brand hover:text-brand transition-colors">
+            <svg class="size-3.5 text-cta" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 10.5a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 10.5c0 7.142-7.5 11.25-7.5 11.25S4.5 17.642 4.5 10.5a7.5 7.5 0 1115 0z"/></svg>
+            <span><%= p.city %></span>
+            <span class="rounded bg-white px-1.5 py-0.5 text-[11px] text-ink-muted tabular-nums"><%= p.count %></span>
+          </button>
+        <% }) %>
+      </div>
+    <% } %>
+
+    <div id="home-tours-grid" class="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
       <% featuredTours.forEach((tour, index) => { %>
-        <%- include('../partials/tour-card', { tour, index }) %>
+        <div data-home-tour-item data-city="<%= tour.destination?.city || 'Việt Nam' %>">
+          <%- include('../partials/tour-card', { tour, index }) %>
+        </div>
       <% }) %>
     </div>
   </div>
 </section>
+
+<script>
+  (function () {
+    const tabBtns = Array.from(document.querySelectorAll('[data-province-tab]'));
+    const cards = Array.from(document.querySelectorAll('[data-home-tour-item]'));
+    const allLink = document.getElementById('home-tours-all-link');
+    if (!tabBtns.length || !cards.length) return;
+
+    function selectProvince(city) {
+      tabBtns.forEach((b) => {
+        const active = (b.getAttribute('data-province-tab') || '') === city;
+        b.className = active
+          ? 'inline-flex items-center gap-1.5 rounded-lg border border-brand bg-brand px-3 py-1.5 text-[12.5px] font-semibold text-white transition-colors'
+          : 'inline-flex items-center gap-1.5 rounded-lg border border-line bg-canvas px-3 py-1.5 text-[12.5px] font-semibold text-ink-secondary hover:border-brand hover:text-brand transition-colors';
+      });
+      cards.forEach((card) => {
+        const cardCity = card.getAttribute('data-city') || '';
+        const show = !city || cardCity.toLowerCase() === city.toLowerCase();
+        card.classList.toggle('hidden', !show);
+      });
+      if (allLink) {
+        allLink.href = city ? ('/tours?city=' + encodeURIComponent(city)) : '/tours';
+        allLink.textContent = city ? ('Xem tất cả tour tại ' + city + ' →') : '<%= t("Xem tất cả tour →", "View all tours →") %>';
+      }
+    }
+
+    tabBtns.forEach((b) => {
+      b.addEventListener('click', () => selectProvince(b.getAttribute('data-province-tab') || ''));
+    });
+  })();
+</script>
 
 <!-- 3B. PERSONALIZED RECOMMENDATIONS -->
 <%- include('../partials/ml-recommended-tours', {

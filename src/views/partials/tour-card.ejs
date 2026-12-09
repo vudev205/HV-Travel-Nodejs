@@ -12,19 +12,26 @@
   const reviewCount = h.toNumber(tour.reviewCount, 0);
   const ratingLabel = rating >= 4.5 ? t('Xuất sắc', 'Excellent') : t('Rất tốt', 'Very good');
   const city = tour.destination?.city || 'Việt Nam';
+  const region = tour.destination?.region || '';
   const duration = h.getTourDurationText(tour);
   const badgeText = isSoldOut ? t('Hết chỗ', 'Sold out') : (tour.cancellationPolicy?.isFreeCancellation ? t('Hủy miễn phí', 'Free cancel') : t('Xác nhận tức thì', 'Instant'));
 %>
-<article class="group flex h-full flex-col overflow-hidden rounded-xl border border-line bg-white shadow-card transition-all hover:border-slate-300 hover:shadow-card-hover">
+<article data-tour-city="<%= city %>" data-tour-region="<%= region %>" class="group flex h-full flex-col overflow-hidden rounded-xl border border-line bg-white shadow-card transition-all hover:border-slate-300 hover:shadow-card-hover">
   <div class="hv-skeleton relative aspect-[4/3] overflow-hidden">
     <a href="<%= detailUrl %>" class="block h-full w-full">
       <img src="<%= cover %>" alt="<%= tour.name %>" loading="lazy" class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]" />
     </a>
     <span class="pointer-events-none absolute left-2.5 top-2.5 rounded px-2 py-0.5 text-[11px] font-semibold text-white <%= isSoldOut ? 'bg-slate-700/90' : 'bg-[#0A2540]/85' %>"><%= badgeText %></span>
+    <a href="/tours?city=<%= encodeURIComponent(city) %>" class="absolute bottom-2.5 left-2.5 inline-flex items-center gap-1 rounded bg-white/95 px-2 py-0.5 text-[11.5px] font-bold text-[#0A2540] shadow-sm hover:bg-brand hover:text-white transition-colors">
+      <svg class="size-3 shrink-0 text-cta" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 10.5a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 10.5c0 7.142-7.5 11.25-7.5 11.25S4.5 17.642 4.5 10.5a7.5 7.5 0 1115 0z"/></svg>
+      <span><%= city %></span>
+    </a>
   </div>
 
   <div class="flex flex-1 flex-col p-4">
-    <p class="truncate text-[12px] text-ink-muted"><%= city %> · <%= duration %></p>
+    <p class="truncate text-[12px] text-ink-muted">
+      <a href="/tours?city=<%= encodeURIComponent(city) %>" class="font-semibold text-brand hover:underline"><%= city %></a><% if (region) { %> · <%= mapRegion(region) %><% } %> · <%= duration %>
+    </p>
     <a href="<%= detailUrl %>" class="mt-1 block">
       <h3 class="line-clamp-2 min-h-[40px] text-[14.5px] font-semibold leading-[1.4] text-ink-primary transition-colors group-hover:text-brand"><%= tour.name %></h3>
     </a>

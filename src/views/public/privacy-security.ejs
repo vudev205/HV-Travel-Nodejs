@@ -1,0 +1,70 @@
+<%- include('../partials/public-header') %>
+
+<section class="border-b border-line bg-[#0A2540] py-12 text-white">
+  <div class="mx-auto max-w-[1000px] px-4 sm:px-6">
+    <p class="text-[12px] font-semibold uppercase tracking-wider text-sky-400"><%= t('An toàn thông tin & Quyền riêng tư', 'Information Security & Privacy') %></p>
+    <h1 class="mt-2 text-[28px] font-extrabold tracking-tight sm:text-[34px]"><%= t('Chính sách Bảo mật Thông tin & Ứng cứu Sự cố', 'Information Security Policy & Incident Disclosure') %></h1>
+    <p class="mt-3 max-w-3xl text-[14.5px] leading-relaxed text-slate-300">
+      <%= t('HV Travel cam kết bảo vệ dữ liệu cá nhân, hồ sơ đặt tour, chứng từ điện tử và giao dịch thanh toán của khách hàng theo tiêu chuẩn OWASP Top 10 và các biện pháp an toàn thông tin đa lớp.', 'HV Travel protects customer personal data, bookings, e-tickets, and online payments with OWASP Top 10 controls and multi-layer security governance.') %>
+    </p>
+  </div>
+</section>
+
+<section class="bg-canvas py-10">
+  <div class="mx-auto max-w-[1000px] space-y-6 px-4 sm:px-6">
+    <div class="grid grid-cols-1 gap-4 md:grid-cols-3">
+      <div class="rounded-lg border border-line bg-white p-5 shadow-card">
+        <p class="text-[11px] font-bold uppercase tracking-wider text-brand">01 · Mã hóa đường truyền</p>
+        <h2 class="mt-1 text-[15px] font-bold text-ink-primary">HTTPS / TLS &amp; HSTS</h2>
+        <p class="mt-2 text-[13px] leading-relaxed text-ink-secondary">100% lưu lượng truy cập được mã hóa SSL/TLS, tự động chuyển hướng HTTP sang HTTPS, áp dụng HSTS preload và không tải tài nguyên hỗn hợp (Mixed Content).</p>
+      </div>
+      <div class="rounded-lg border border-line bg-white p-5 shadow-card">
+        <p class="text-[11px] font-bold uppercase tracking-wider text-brand">02 · Bảo vệ dữ liệu &amp; Tài khoản</p>
+        <h2 class="mt-1 text-[15px] font-bold text-ink-primary">BCrypt · 2FA TOTP · Least Privilege</h2>
+        <p class="mt-2 text-[13px] leading-relaxed text-ink-secondary">Mật khẩu được băm một chiều (BCrypt cost 11), phiên đăng nhập lưu bằng cookie HttpOnly/Secure, tài khoản quản trị áp dụng mật khẩu mạnh &gt;12 ký tự, đổi định kỳ 90 ngày và 2FA.</p>
+      </div>
+      <div class="rounded-lg border border-line bg-white p-5 shadow-card">
+        <p class="text-[11px] font-bold uppercase tracking-wider text-brand">03 · Phòng thủ chủ động</p>
+        <h2 class="mt-1 text-[15px] font-bold text-ink-primary">WAF · Anti-DDoS · Backup DR</h2>
+        <p class="mt-2 text-[13px] leading-relaxed text-ink-secondary">Tường lửa ứng dụng lọc SQLi/XSS/NoSQLi/Path Traversal, chống DDoS phân tán, sao lưu tự động định kỳ ký SHA-256 và giám sát nhật ký SIEM 24/7.</p>
+      </div>
+    </div>
+
+    <div class="rounded-lg border border-line bg-white p-6 shadow-card space-y-5 text-[13.5px] leading-relaxed text-ink-secondary">
+      <div>
+        <h2 class="text-[17px] font-bold text-ink-primary">1. Phạm vi thu thập và sử dụng thông tin cá nhân</h2>
+        <p class="mt-2">HV Travel chỉ thu thập các thông tin tối thiểu cần thiết để cung cấp dịch vụ lữ hành, xuất vé điện tử (E-Ticket), bảo hiểm du lịch và hóa đơn VAT: Họ tên, Email, Số điện thoại, danh sách hành khách và lịch sử giao dịch đặt tour. Chúng tôi <strong>không bao giờ bán, trao đổi hoặc tiết lộ dữ liệu cá nhân</strong> cho bên thứ ba ngoài mục đích thực hiện dịch vụ lữ hành hoặc yêu cầu pháp luật.</p>
+      </div>
+
+      <div class="border-t border-line pt-4">
+        <h2 class="text-[17px] font-bold text-ink-primary">2. Quyền của khách hàng đối với dữ liệu</h2>
+        <ul class="mt-2 list-disc pl-5 space-y-1">
+          <li>Xem, cập nhật thông tin cá nhân và đổi mật khẩu tức thì trong <a href="/portal" class="font-semibold text-brand hover:underline">Cổng thành viên (/portal)</a>.</li>
+          <li>Tra cứu vé điện tử &amp; hóa đơn an toàn có xác thực hai thông tin tại <a href="/lookup" class="font-semibold text-brand hover:underline">Tra cứu đặt chỗ (/lookup)</a>.</li>
+          <li>Yêu cầu trích xuất, chỉnh sửa hoặc xóa dữ liệu cá nhân thông qua Tổng đài 24/7 <strong><%= siteConfig?.hotline || '1900 1808' %></strong> hoặc Email <strong><%= siteConfig?.supportEmail || 'cskh@hvtravel.vn' %></strong>.</li>
+        </ul>
+      </div>
+
+      <div class="border-t border-line pt-4">
+        <h2 class="text-[17px] font-bold text-ink-primary">3. Quy trình Báo cáo Lỗ hổng &amp; Ứng cứu Sự cố Bảo mật (IRP)</h2>
+        <p class="mt-2">Nếu bạn phát hiện dấu hiệu truy cập trái phép, gian lận giả mạo thương hiệu HV Travel hoặc lỗ hổng bảo mật trên hệ thống, vui lòng thông báo ngay cho đội ngũ An toàn thông tin:</p>
+        <div class="mt-3 rounded-md border border-blue-200 bg-brand-tint p-4 text-[13px] text-ink-primary">
+          <p><strong>Kênh tiếp nhận sự cố bảo mật 24/7:</strong> <%= siteConfig?.supportEmail || 'cskh@hvtravel.vn' %> (Tiêu đề: <code>[SECURITY REPORT]</code>) · Hotline: <strong><%= siteConfig?.hotline || '1900 1808' %></strong></p>
+          <p class="mt-1"><strong>Chuẩn công bố lỗ hổng:</strong> <a href="/.well-known/security.txt" class="font-mono text-brand underline">/.well-known/security.txt</a> (RFC 9116)</p>
+          <p class="mt-1"><strong>Cam kết thời gian phản hồi (SLA):</strong> Xác nhận tiếp nhận trong vòng <strong>2 giờ</strong> với sự cố nghiêm trọng (P1/P2) và <strong>24 giờ</strong> với báo cáo thông thường; khắc phục, đánh giá nguyên nhân gốc và thông báo minh bạch tới người bị ảnh hưởng.</p>
+        </div>
+      </div>
+
+      <div class="border-t border-line pt-4">
+        <h2 class="text-[17px] font-bold text-ink-primary">4. Khuyến nghị nâng cao nhận thức an toàn cho khách hàng</h2>
+        <ul class="mt-2 list-disc pl-5 space-y-1">
+          <li>Chỉ nhập thông tin thanh toán trên địa chỉ chính thức có biểu tượng ổ khóa <strong>HTTPS</strong>.</li>
+          <li>Không chia sẻ mã OTP đặt lại mật khẩu, mã đặt chỗ kèm email cá nhân cho người lạ.</li>
+          <li>HV Travel <strong>không bao giờ</strong> yêu cầu khách hàng cung cấp mật khẩu tài khoản hoặc mã OTP qua điện thoại/tin nhắn.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<%- include('../partials/public-footer') %>
