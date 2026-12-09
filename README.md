@@ -63,7 +63,7 @@ flowchart LR
 - **Chi tiết tour (`/tours/:idOrSlug`):** Thư viện ảnh an toàn có dự phòng tự động, **lịch khởi hành & trạng thái ghép đoàn trực tiếp** (`Đã đủ đoàn — Chắc chắn khởi hành` vs `Đang mở ghép đoàn · Cần thêm X khách`), lịch trình chi tiết từng ngày, hạng mục bao gồm/không bao gồm, chính sách hủy, đánh giá đã kiểm duyệt và bảng giá Người lớn / Trẻ em / Em bé / Phụ thu phòng đơn.
 - **Luồng đặt tour nghiệp vụ lữ hành đầy đủ (`/booking/*`):**
   1. Chọn ngày khởi hành & **hình thức ghép đoàn** (ghép đoàn linh hoạt, chuyển nhanh 1 chạm sang ngày gần nhất đã đủ đoàn nếu ngày đang chọn ít khách, hoặc đặt đoàn riêng), nhập số **Người lớn / Trẻ em / Em bé (<2 tuổi) / Phòng đơn**, lập **Danh sách hành khách** (xuất bảo hiểm du lịch & nhận phòng) và bấm **Áp dụng mã giảm giá trực tiếp (`POST /booking/validate-coupon`)** với đơn giá tính lại **100% ở phía máy chủ**.
-  2. Chọn **Đặt cọc giữ chỗ 30%** hoặc **Thanh toán toàn bộ 100%** qua **VNPAY-QR**, **MoMo**, **Thẻ quốc tế**, hoặc **Chuyển khoản ngân hàng (giữ chỗ 24 giờ)**.
+  2. Chọn **Đặt cọc giữ chỗ 30%** hoặc **Thanh toán toàn bộ 100%** qua **MoMo Sandbox chính chủ (`test-payment.momo.vn`, ký HMAC-SHA256 + IPN)**, **VNPAY Sandbox (`sandbox.vnpayment.vn`, ký HMAC-SHA512 + ReturnURL/IPN)**, **Thẻ test Sandbox** hoặc **Chuyển khoản ngân hàng (giữ chỗ 24 giờ)**.
   3. Tự động ghi nhận giao dịch vào `Payments`, cập nhật trạng thái `Bookings` và xuất **Vé điện tử (E-Ticket)** có **mã QR thực** + bảng danh sách hành khách cùng **Hóa đơn VAT 8%** chuẩn in PDF.
 - **Tra cứu đặt chỗ công khai (`/lookup`):** Xác thực bằng cặp **Mã đơn hàng + Email/Số điện thoại**, bảo vệ bằng `paymentRateLimiter`, cấp cookie ký số HMAC tạm thời để xem vé và hóa đơn an toàn.
 - **Cổng thành viên (`/portal`) & Quên mật khẩu qua OTP:** Đăng ký/đăng nhập, quên mật khẩu bằng mã OTP 6 số (`nodemailer` + collection `otp_verifications`, hết hạn 5 phút, tối đa 5 lần thử, chống dò email OWASP), giao diện chia 3 tab (Chuyến đi & checklist chuẩn bị khởi hành, Đánh giá, Hồ sơ cá nhân).
@@ -170,6 +170,8 @@ Hệ thống đọc/ghi trực tiếp trên database **`HV-Travel`** dùng chung
 | `POST` | `/booking/validate-coupon` | Công khai (CSRF + Payment Rate Limit) | Kiểm tra mã khuyến mãi trực tiếp và tính mức giảm giá từ máy chủ |
 | `GET` | `/api/ml/status` | Công khai | Trạng thái phiên bản, siêu tham số và chỉ số RMSE/MAE/HitRate@4 của mô hình SVD |
 | `POST` | `/api/ml/recommend` | Công khai (CSRF) | Suy luận Top tour gợi ý cá nhân hóa (SVD User Vector + Session Fold-in) |
+| `GET` | `/api/payments/vnpay-ipn` | Cổng VNPAY (HMAC-SHA512) | IPN đối soát giao dịch VNPAY Sandbox/Production (chống sửa số tiền + idempotent) |
+| `POST` | `/api/payments/momo-ipn` | Cổng MoMo (HMAC-SHA256) | Webhook IPN xác thực giao dịch MoMo v2 Sandbox/Production |
 | `GET` | `/api/dashboard/revenue?range=week\|month\|year` | Admin JWT | Dữ liệu doanh thu tổng hợp cho biểu đồ `Chart.js` |
 
 ### Tuyến đường giao diện chính
@@ -255,7 +257,7 @@ Chạy bộ kiểm thử tích hợp & bảo mật OWASP bằng **Node.js Built-
 npm test
 ```
 
-Phạm vi kiểm thử (`tests/app.test.mjs` — **21/21 test cases**):
+Phạm vi kiểm thử (`tests/app.test.mjs` — **22/22 test cases**):
 - Kết nối thực tế tới MongoDB Atlas `HV-Travel`, kiểm tra HTTP security headers (`CSP`, `X-Content-Type-Options`, `X-Robots-Tag: noai`) và render HTTP 200 cho toàn bộ trang công khai + chi tiết tour
 - Chặn tấn công **OWASP Top 10**: IDOR (`403`), CSRF (`403`), NoSQL injection sanitizer, SSRF URL allowlist, Admin `no-store`, sao lưu JSON + phát hiện giả mạo chữ ký **SHA-256**
 - Kiểm thử **Admin 2FA TOTP (RFC 6238)** + mã dự phòng, **Anti-AI-Scraper** (`/robots.txt` + chặn `GPTBot` `403`), **chống bào token AI** (>500 ký tự `400`, chống lặp `429`) và **đặt tour trực tiếp qua bot** (`POST /api/ai/book`)

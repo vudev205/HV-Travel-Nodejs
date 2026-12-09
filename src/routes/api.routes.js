@@ -23,6 +23,11 @@ const cache = require('../services/cache');
 const { askGroqAssistant } = require('../services/groqAi');
 const { recommendTours, getOrTrainModel, updateInteractionOnline } = require('../services/svdRecommender');
 const { isSmtpConfigured } = require('../services/emailService');
+const {
+  verifyVnpayCallback,
+  verifyMomoCallback,
+  settleGatewayTransaction
+} = require('../services/paymentGateway');
 
 const router = express.Router();
 router.use(apiRateLimiter);
@@ -273,6 +278,61 @@ router.get('/health', async (req, res) => {
     return res.json({ status: 'ok', runtime: 'nodejs-express', database: db.databaseName, timestamp: new Date().toISOString() });
   } catch (err) {
     return res.status(503).json({ status: 'error', message: err.message });
+  }
+});
+
+// Official VNPAY Sandbox/Production IPN Callback (HMAC-SHA512 verified)
+router.get('/payments/vnpay-ipn', async (req, res) => {
+  try {
+    const verified = verifyVnpayCallback(req.query || {});
+    if (!verified.validSignature) {
+      return res.json({ RspCode: '97', Message: 'Invalid Checksum' });
+    }
+    const db = await getDb();
+    const outcome = await settleGatewayTransaction(db, {
+      txnRef: verified.txnRef,
+      provider: 'VNPay',
+      amountVnd: verified.amountVnd,
+      gatewayTxNo: verified.gatewayTxNo,
+      bankCode: verified.bankCode,
+      isSuccess: verified.isSuccess,
+      failureReason: `VNPAY code ${verified.responseCode}`,
+      actorIp: req.ip
+    });
+    if (outcome.status === 'NOT_FOUND') return res.json({ RspCode: '01', Message: 'Order not found' });
+    if (outcome.status === 'AMOUNT_MISMATCH') return res.json({ RspCode: '04', Message: 'Invalid amount' });
+    if (outcome.status === 'ALREADY_CONFIRMED') return res.json({ RspCode: '02', Message: 'Order already confirmed' });
+    return res.json({ RspCode: '00', Message: 'Confirm Success' });
+  } catch (err) {
+    console.error('[HV-Travel VNPAY IPN Error]', err);
+    return res.json({ RspCode: '99', Message: 'Unknown error' });
+  }
+});
+
+// Official MoMo v2 Sandbox/Production IPN Webhook (HMAC-SHA256 verified)
+router.post('/payments/momo-ipn', async (req, res) => {
+  try {
+    const verified = verifyMomoCallback(req.body || {});
+    if (!verified.validSignature) {
+      return res.status(400).json({ resultCode: 97, message: 'Invalid signature' });
+    }
+    const db = await getDb();
+    const outcome = await settleGatewayTransaction(db, {
+      txnRef: verified.txnRef,
+      provider: 'MoMo',
+      amountVnd: verified.amountVnd,
+      gatewayTxNo: verified.gatewayTxNo,
+      bankCode: 'MOMO',
+      isSuccess: verified.isSuccess,
+      failureReason: verified.message || `MoMo code ${verified.resultCode}`,
+      actorIp: req.ip
+    });
+    if (outcome.status === 'NOT_FOUND') return res.status(404).json({ resultCode: 1, message: 'Order not found' });
+    if (outcome.status === 'AMOUNT_MISMATCH') return res.status(400).json({ resultCode: 4, message: 'Amount mismatch' });
+    return res.status(200).json({ resultCode: 0, message: 'Confirmed' });
+  } catch (err) {
+    console.error('[HV-Travel MoMo IPN Error]', err);
+    return res.status(500).json({ resultCode: 99, message: 'Internal error' });
   }
 });
 

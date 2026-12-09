@@ -18,6 +18,16 @@ const {
   validatePromoCode
 } = require('../services/departureService');
 const { updateInteractionOnline } = require('../services/svdRecommender');
+const {
+  getAppBaseUrl,
+  isVnpayLiveSandboxConfigured,
+  buildVnpayPaymentUrl,
+  buildSignedVnpayReturnQuery,
+  verifyVnpayCallback,
+  createMomoSandboxPayment,
+  verifyMomoCallback,
+  settleGatewayTransaction
+} = require('../services/paymentGateway');
 
 const router = express.Router();
 
@@ -302,6 +312,11 @@ router.get('/payment/:id', async (req, res, next) => {
     const defaultPlan = req.query.plan === 'Deposit30' || booking.paymentPlan === 'Deposit30'
       ? 'Deposit30'
       : 'Full100';
+    const errMap = {
+      payment_cancelled: 'Giao dịch chưa hoàn tất hoặc bạn đã hủy tại cổng thanh toán. Bạn có thể chọn phương thức khác để tiếp tục giữ chỗ.',
+      invalid_signature: 'Chữ ký xác thực từ cổng thanh toán không hợp lệ. Giao dịch đã bị từ chối để bảo vệ đơn hàng.',
+      amount_mismatch: 'Số tiền đối soát không khớp với đơn hàng. Vui lòng thử lại hoặc liên hệ Hotline 1900 1808.'
+    };
 
     res.render('public/booking-payment', {
       title: `Thanh toán #${booking.bookingCode}`,
@@ -309,7 +324,9 @@ router.get('/payment/:id', async (req, res, next) => {
       booking,
       deposit30Amount,
       balanceAfterDeposit: Math.max(0, total - deposit30Amount),
-      defaultPlan
+      defaultPlan,
+      vnpayLiveConfigured: isVnpayLiveSandboxConfigured(),
+      paymentError: errMap[String(req.query.err || '')] || null
     });
   } catch (err) {
     next(err);
@@ -335,76 +352,264 @@ router.post('/pay/:id', paymentRateLimiter, async (req, res, next) => {
       : totalAmount;
 
     const now = new Date();
-    const isInstantOnline = method === 'VNPay' || method === 'MoMo' || method === 'CreditCard';
-    const nextStatus = isInstantOnline ? 'Confirmed' : 'Pending';
-    const nextPaymentStatus = isInstantOnline
-      ? (paymentPlan === 'Deposit30' ? 'Partial' : 'Full')
-      : 'Unpaid';
-    const paidAmount = isInstantOnline ? chargeAmount : 0;
-    const balanceDue = Math.max(0, totalAmount - paidAmount);
-    const holdExpiresAt = isInstantOnline ? null : new Date(now.getTime() + 24 * 60 * 60 * 1000);
-    const txId = `PAY-${Date.now().toString().slice(-8)}`;
+    const txRef = `${booking.bookingCode}-${Date.now().toString().slice(-6)}`;
     const planLabel = paymentPlan === 'Deposit30' ? 'Đặt cọc giữ chỗ 30%' : 'Thanh toán toàn bộ 100%';
+    const baseUrl = getAppBaseUrl(req);
 
+    // 1. Corporate Bank Transfer (24h seat hold)
+    if (method === 'BankTransfer' || method === 'Cash') {
+      const holdExpiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+      await db.collection('Bookings').updateOne(
+        { _id: booking._id },
+        {
+          $set: {
+            status: 'Pending',
+            paymentStatus: 'Unpaid',
+            paymentPlan,
+            paidAmount: 0,
+            balanceDue: totalAmount,
+            holdExpiresAt,
+            updatedAt: now
+          },
+          $push: {
+            paymentTransactions: {
+              provider: method,
+              method,
+              paymentPlan,
+              transactionId: txRef,
+              reference: booking.bookingCode,
+              amount: chargeAmount,
+              status: 'Pending',
+              createdAt: now,
+              processedAt: null
+            },
+            events: {
+              type: 'PaymentSubmitted',
+              title: `Đã chọn ${planLabel.toLowerCase()} bằng chuyển khoản (giữ chỗ 24 giờ)`,
+              description: `Mã tham chiếu ${txRef}`,
+              occurredAt: now,
+              actor: booking.contactInfo?.email || 'customer',
+              visibleToCustomer: true
+            }
+          }
+        }
+      );
+
+      await db.collection('Payments').insertOne({
+        bookingId: String(booking._id),
+        amount: chargeAmount,
+        paymentPlan,
+        paymentMethod: method,
+        transactionId: txRef,
+        paymentDate: now,
+        status: 'Pending'
+      });
+      cache.invalidatePrefix('admin:');
+      return res.redirect(`/booking/success/${booking._id}`);
+    }
+
+    // 2. Online Sandbox Gateways (MoMo / VNPAY / CreditCard): record Pending attempt first, then redirect to Gateway
     await db.collection('Bookings').updateOne(
       { _id: booking._id },
       {
-        $set: {
-          status: nextStatus,
-          paymentStatus: nextPaymentStatus,
-          paymentPlan,
-          paidAmount,
-          balanceDue,
-          holdExpiresAt,
-          confirmedAt: isInstantOnline ? now : booking.confirmedAt || null,
-          updatedAt: now
-        },
+        $set: { paymentPlan, updatedAt: now },
         $push: {
           paymentTransactions: {
             provider: method,
             method,
             paymentPlan,
-            transactionId: txId,
+            transactionId: txRef,
             reference: booking.bookingCode,
             amount: chargeAmount,
-            status: isInstantOnline ? 'Success' : 'Pending',
+            status: 'Pending',
             createdAt: now,
-            processedAt: isInstantOnline ? now : null
-          },
-          events: {
-            type: isInstantOnline ? 'PaymentConfirmed' : 'PaymentSubmitted',
-            title: isInstantOnline
-              ? `${planLabel} qua ${method} thành công`
-              : `Đã chọn ${planLabel.toLowerCase()} bằng ${method} (giữ chỗ 24 giờ)`,
-            description: `Mã giao dịch ${txId}`,
-            occurredAt: now,
-            actor: booking.contactInfo?.email || 'customer',
-            visibleToCustomer: true
+            processedAt: null
           }
         }
       }
     );
 
-    await db.collection('Payments').insertOne({
-      bookingId: String(booking._id),
-      amount: chargeAmount,
-      paymentPlan,
-      paymentMethod: method,
-      transactionId: txId,
-      paymentDate: now,
-      status: isInstantOnline ? 'Success' : 'Pending'
-    });
-    cache.invalidatePrefix('admin:');
+    if (method === 'MoMo') {
+      const momoRes = await createMomoSandboxPayment({
+        orderId: txRef,
+        amountVnd: chargeAmount,
+        orderInfo: `HV Travel ${booking.bookingCode} - ${paymentPlan === 'Deposit30' ? 'Coc 30%' : 'Thanh toan 100%'}`,
+        redirectUrl: `${baseUrl}/booking/momo-return`,
+        ipnUrl: `${baseUrl}/api/payments/momo-ipn`
+      });
+      if (momoRes.ok && momoRes.payUrl) {
+        return res.redirect(momoRes.payUrl);
+      }
+      // Graceful fallback to built-in signed Sandbox test gateway if MoMo Sandbox rejects amount > 50M or is unreachable
+      return res.redirect(`/booking/sandbox-gateway/${booking._id}?tx=${encodeURIComponent(txRef)}&provider=MoMo`);
+    }
 
-    await writeAuditLog({
-      action: 'BOOKING_PAYMENT_PROCESSED',
-      category: 'Payment',
-      actor: booking.contactInfo?.email || 'guest',
-      ip: req.ip,
-      details: `${booking.bookingCode} via ${method} | plan=${paymentPlan} | amount=${chargeAmount} (${nextPaymentStatus})`
+    if (method === 'VNPay' && isVnpayLiveSandboxConfigured()) {
+      const vnp = buildVnpayPaymentUrl({
+        txnRef: txRef,
+        amountVnd: chargeAmount,
+        orderInfo: `Thanh toan tour HV Travel ${booking.bookingCode}`,
+        ipAddr: req.ip,
+        returnUrl: `${baseUrl}/booking/vnpay-return`
+      });
+      return res.redirect(vnp.payUrl);
+    }
+
+    // VNPAY / CreditCard built-in interactive Sandbox Gateway (submits real HMAC-SHA512 signed callback to /booking/vnpay-return)
+    return res.redirect(`/booking/sandbox-gateway/${booking._id}?tx=${encodeURIComponent(txRef)}&provider=${encodeURIComponent(method)}`);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Interactive Test-Card Sandbox Gateway Screen (when VNPAY merchant key is not yet pasted or testing cards locally)
+router.get('/sandbox-gateway/:id', async (req, res, next) => {
+  try {
+    const db = await getDb();
+    const oid = tryObjectId(req.params.id);
+    const booking = oid ? await db.collection('Bookings').findOne({ _id: oid }) : null;
+    if (!booking || !canAccessBooking(req, booking)) {
+      return res.status(403).render('public/not-found', { title: 'Không có quyền truy cập', activePage: 'lookup' });
+    }
+
+    const txRef = String(req.query.tx || '').trim();
+    const tx = (booking.paymentTransactions || []).find((t) => t.transactionId === txRef)
+      || (booking.paymentTransactions || []).slice(-1)[0];
+    if (!tx) return res.redirect(`/booking/payment/${booking._id}`);
+
+    const provider = String(req.query.provider || tx.provider || 'VNPay');
+    return res.render('public/booking-sandbox-gateway', {
+      title: `Cổng thanh toán thử nghiệm ${provider} — #${booking.bookingCode}`,
+      activePage: 'tours',
+      booking,
+      tx,
+      provider
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/sandbox-gateway/:id/complete', paymentRateLimiter, async (req, res, next) => {
+  try {
+    const db = await getDb();
+    const oid = tryObjectId(req.params.id);
+    const booking = oid ? await db.collection('Bookings').findOne({ _id: oid }) : null;
+    if (!booking || !canAccessBooking(req, booking)) {
+      return res.status(403).send('Không có quyền thao tác trên giao dịch này.');
+    }
+
+    const txRef = String(req.body.txRef || '').trim();
+    const tx = (booking.paymentTransactions || []).find((t) => t.transactionId === txRef);
+    if (!tx) return res.redirect(`/booking/payment/${booking._id}`);
+
+    const action = req.body.action === 'cancel' ? 'cancel' : 'approve';
+    const responseCode = action === 'approve' ? '00' : '24'; // 00 = Success, 24 = Customer cancelled (official VNPAY code)
+    const bankCode = String(req.body.bankCode || 'NCB').trim().slice(0, 20) || 'NCB';
+    const signedQuery = buildSignedVnpayReturnQuery({
+      txnRef: tx.transactionId,
+      amountVnd: toNumber(tx.amount, booking.totalAmount),
+      responseCode,
+      bankCode
+    });
+    return res.redirect(`/booking/vnpay-return?${signedQuery}`);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Official VNPAY ReturnURL (verifies HMAC-SHA512 signature & settles booking atomically)
+router.get('/vnpay-return', async (req, res, next) => {
+  try {
+    const verified = verifyVnpayCallback(req.query || {});
+    const db = await getDb();
+    const booking = verified.txnRef
+      ? await db.collection('Bookings').findOne({ 'paymentTransactions.transactionId': verified.txnRef })
+      : null;
+
+    if (!booking) {
+      return res.status(404).render('public/not-found', { title: 'Không tìm thấy giao dịch', activePage: 'lookup' });
+    }
+
+    // Re-issue guest anti-IDOR ownership cookie safely after cross-domain gateway redirect
+    const bkId = String(booking._id);
+    res.cookie(`hv_bk_${bkId}`, signBookingAccessToken(bkId), {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: process.env.NODE_ENV === 'production',
+      maxAge: 1000 * 60 * 60 * 6
     });
 
-    return res.redirect(`/booking/success/${booking._id}`);
+    if (!verified.validSignature) {
+      return res.redirect(`/booking/payment/${bkId}?err=invalid_signature`);
+    }
+
+    const outcome = await settleGatewayTransaction(db, {
+      txnRef: verified.txnRef,
+      provider: 'VNPay',
+      amountVnd: verified.amountVnd,
+      gatewayTxNo: verified.gatewayTxNo,
+      bankCode: verified.bankCode,
+      isSuccess: verified.isSuccess,
+      failureReason: `Mã phản hồi cổng: ${verified.responseCode}`,
+      actorIp: req.ip
+    });
+
+    if (outcome.status === 'AMOUNT_MISMATCH') {
+      return res.redirect(`/booking/payment/${bkId}?err=amount_mismatch`);
+    }
+    if (outcome.status === 'CONFIRMED' || outcome.status === 'ALREADY_CONFIRMED') {
+      return res.redirect(`/booking/success/${bkId}`);
+    }
+    return res.redirect(`/booking/payment/${bkId}?err=payment_cancelled`);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Official MoMo v2 ReturnURL (verifies HMAC-SHA256 signature & settles booking atomically)
+router.get('/momo-return', async (req, res, next) => {
+  try {
+    const verified = verifyMomoCallback(req.query || {});
+    const db = await getDb();
+    const booking = verified.txnRef
+      ? await db.collection('Bookings').findOne({ 'paymentTransactions.transactionId': verified.txnRef })
+      : null;
+
+    if (!booking) {
+      return res.status(404).render('public/not-found', { title: 'Không tìm thấy giao dịch', activePage: 'lookup' });
+    }
+
+    const bkId = String(booking._id);
+    res.cookie(`hv_bk_${bkId}`, signBookingAccessToken(bkId), {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: process.env.NODE_ENV === 'production',
+      maxAge: 1000 * 60 * 60 * 6
+    });
+
+    if (!verified.validSignature) {
+      return res.redirect(`/booking/payment/${bkId}?err=invalid_signature`);
+    }
+
+    const outcome = await settleGatewayTransaction(db, {
+      txnRef: verified.txnRef,
+      provider: 'MoMo',
+      amountVnd: verified.amountVnd,
+      gatewayTxNo: verified.gatewayTxNo,
+      bankCode: 'MOMO',
+      isSuccess: verified.isSuccess,
+      failureReason: verified.message || `Mã phản hồi MoMo: ${verified.resultCode}`,
+      actorIp: req.ip
+    });
+
+    if (outcome.status === 'AMOUNT_MISMATCH') {
+      return res.redirect(`/booking/payment/${bkId}?err=amount_mismatch`);
+    }
+    if (outcome.status === 'CONFIRMED' || outcome.status === 'ALREADY_CONFIRMED') {
+      return res.redirect(`/booking/success/${bkId}`);
+    }
+    return res.redirect(`/booking/payment/${bkId}?err=payment_cancelled`);
   } catch (err) {
     next(err);
   }

@@ -39,6 +39,12 @@
           <span class="rounded border border-amber-200 bg-amber-50 px-2.5 py-1 text-[12px] font-semibold text-amber-800"><%= h.paymentStatusVi(booking.paymentStatus) %></span>
         </div>
 
+        <% if (typeof paymentError === 'string' && paymentError) { %>
+          <div class="mt-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-[13px] font-medium text-red-700">
+            <%= paymentError %>
+          </div>
+        <% } %>
+
         <form method="post" action="/booking/pay/<%= booking._id %>" class="mt-5 space-y-5">
           <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
 
@@ -87,10 +93,10 @@
                 <input type="radio" name="paymentMethod" value="MoMo" class="mt-1 text-brand focus:ring-brand" />
                 <div class="flex-1">
                   <div class="flex items-center justify-between gap-2">
-                    <span class="text-[14px] font-bold text-ink-primary"><%= t('Ví điện tử MoMo', 'MoMo E-Wallet') %></span>
-                    <span class="rounded bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700"><%= t('Xác nhận tức thì', 'Instant Confirmation') %></span>
+                    <span class="text-[14px] font-bold text-ink-primary"><%= t('Ví điện tử MoMo (Cổng Sandbox trực tiếp)', 'MoMo E-Wallet (Live Sandbox)') %></span>
+                    <span class="rounded bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700"><%= t('Chuyển cổng MoMo', 'MoMo Redirect') %></span>
                   </div>
-                  <p class="mt-0.5 text-[12px] text-ink-secondary"><%= t('Thanh toán nhanh qua ứng dụng MoMo không mất phí giao dịch.', 'Zero-fee instant checkout via MoMo app.') %></p>
+                  <p class="mt-0.5 text-[12px] text-ink-secondary"><%= t('Chuyển hướng trực tiếp sang cổng thanh toán MoMo thử nghiệm và tự động quay về xuất vé ngay khi hoàn tất.', 'Redirects directly to MoMo test gateway and returns automatically for instant e-ticket issuance.') %></p>
                 </div>
               </label>
 

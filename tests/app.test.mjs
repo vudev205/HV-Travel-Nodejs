@@ -11,6 +11,17 @@ let server;
 let baseUrl;
 
 test.before(async () => {
+  // Clean up prior loopback rate-limit buckets so repeated local test runs do not collide with 60s burst windows
+  try {
+    const { getDb } = require('../src/config/db');
+    const { hashIpKey } = require('../src/middlewares/security');
+    const db = await getDb();
+    const hashes = [hashIpKey('127.0.0.1'), hashIpKey('::ffff:127.0.0.1'), hashIpKey('::1')];
+    await Promise.all([
+      db.collection('RateLimitBuckets').deleteMany({ _id: { $regex: new RegExp(`:(?:${hashes.join('|')})$`) } }),
+      db.collection('AiQuotaUsage').deleteMany({ _id: { $regex: new RegExp(`:(?:${hashes.join('|')})$`) } })
+    ]);
+  } catch {}
   await new Promise((resolve) => {
     server = http.createServer(app);
     server.listen(0, '127.0.0.1', () => {
@@ -687,4 +698,106 @@ test('Live Operations Data: real unique active tours, ongoing groups today, upco
   });
   assert.ok(aiRes.reply.includes(`${ops.ongoingGroupCount} đoàn`), 'AI must report exact live ongoing group count');
   assert.ok(aiRes.reply.includes('đoàn đã đủ khách'), 'AI must report upcoming guaranteed/pooling breakdown');
+});
+
+test('Payment Gateways Sandbox: VNPAY HMAC-SHA512 Return/IPN + idempotency + tamper guard & MoMo Sandbox HMAC-SHA256', async () => {
+  const { ObjectId } = require('mongodb');
+  const { getDb } = require('../src/config/db');
+  const {
+    buildVnpayPaymentUrl,
+    buildSignedVnpayReturnQuery,
+    verifyVnpayCallback,
+    createMomoSandboxPayment,
+    verifyMomoCallback
+  } = require('../src/services/paymentGateway');
+
+  // 1. VNPAY URL generation & HMAC-SHA512 tamper rejection
+  const vnp = buildVnpayPaymentUrl({
+    txnRef: 'HVTEST-999001',
+    amountVnd: 1500000,
+    orderInfo: 'Test VNPAY order',
+    ipAddr: '127.0.0.1',
+    returnUrl: 'https://hv-travel-nodejs.vercel.app/booking/vnpay-return'
+  });
+  assert.ok(vnp.payUrl.includes('vnp_SecureHash='));
+  assert.ok(vnp.payUrl.includes('vnp_Amount=150000000'));
+
+  const validQs = buildSignedVnpayReturnQuery({ txnRef: 'HVTEST-999001', amountVnd: 1500000, responseCode: '00' });
+  const validParams = Object.fromEntries(new URLSearchParams(validQs).entries());
+  assert.equal(verifyVnpayCallback(validParams).isSuccess, true);
+
+  // Tamper amount by 1 VND -> HMAC-SHA512 verification MUST fail
+  const tamperedParams = { ...validParams, vnp_Amount: '100000' };
+  assert.equal(verifyVnpayCallback(tamperedParams).validSignature, false);
+
+  // 2. Live VNPAY IPN endpoint test with synthetic booking + cleanup (including idempotent repeat call!)
+  const db = await getDb();
+  const fakeBkId = new ObjectId();
+  const txRef = `HVIPN-${Date.now()}`;
+  const now = new Date();
+  await db.collection('Bookings').insertOne({
+    _id: fakeBkId,
+    bookingCode: txRef,
+    tourId: 'test-tour',
+    tourSnapshot: { name: 'Tour Sandbox QA', startDate: now, duration: '3N2Đ' },
+    totalAmount: 3000000,
+    subtotalAmount: 3000000,
+    paidAmount: 0,
+    balanceDue: 3000000,
+    paymentPlan: 'Deposit30',
+    status: 'Pending',
+    paymentStatus: 'Unpaid',
+    contactInfo: { name: 'Sandbox QA', email: 'sandbox-qa@hvtravel.local', phone: '0909123456' },
+    paymentTransactions: [{ provider: 'VNPay', method: 'VNPay', paymentPlan: 'Deposit30', transactionId: txRef, amount: 900000, status: 'Pending', createdAt: now }],
+    events: [],
+    isDeleted: false,
+    createdAt: now,
+    updatedAt: now
+  });
+
+  try {
+    // Invalid signature -> VNPAY RspCode 97
+    const badIpn = await fetch(`${baseUrl}/api/payments/vnpay-ipn?vnp_TxnRef=${txRef}&vnp_Amount=90000000&vnp_ResponseCode=00&vnp_SecureHash=deadbeef`);
+    assert.equal((await badIpn.json()).RspCode, '97');
+
+    // Valid signed VNPAY IPN for 30% deposit (900,000 VND) -> RspCode 00 & booking becomes Confirmed/Partial
+    const ipnQs = buildSignedVnpayReturnQuery({ txnRef: txRef, amountVnd: 900000, responseCode: '00' });
+    const okIpn = await fetch(`${baseUrl}/api/payments/vnpay-ipn?${ipnQs}`);
+    assert.equal((await okIpn.json()).RspCode, '00');
+
+    const updatedBk = await db.collection('Bookings').findOne({ _id: fakeBkId });
+    assert.equal(updatedBk.status, 'Confirmed');
+    assert.equal(updatedBk.paymentStatus, 'Partial');
+    assert.equal(updatedBk.paidAmount, 900000);
+    assert.equal(updatedBk.balanceDue, 2100000);
+
+    // Repeat identical IPN -> Idempotent RspCode 02 (no double-charge!)
+    const dupIpn = await fetch(`${baseUrl}/api/payments/vnpay-ipn?${ipnQs}`);
+    assert.equal((await dupIpn.json()).RspCode, '02');
+
+    // 3. MoMo Sandbox IPN endpoint must bypass browser CSRF and reject invalid HMAC-SHA256 with 400
+    const badMomoIpn = await fetch(`${baseUrl}/api/payments/momo-ipn`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ orderId: txRef, amount: 900000, resultCode: 0, signature: 'invalid_sig' })
+    });
+    assert.equal(badMomoIpn.status, 400);
+    assert.equal(verifyMomoCallback({ orderId: txRef, signature: 'invalid_sig' }).validSignature, false);
+
+    // 4. Verify real MoMo v2 Sandbox API creates a live redirect payUrl
+    const momoLive = await createMomoSandboxPayment({
+      orderId: `HVMOMO-${Date.now()}`,
+      amountVnd: 50000,
+      orderInfo: 'HV Travel Sandbox QA',
+      redirectUrl: 'https://hv-travel-nodejs.vercel.app/booking/momo-return',
+      ipnUrl: 'https://hv-travel-nodejs.vercel.app/api/payments/momo-ipn'
+    });
+    assert.equal(momoLive.ok, true, `Expected MoMo Sandbox create success, got: ${momoLive.message}`);
+    assert.ok(momoLive.payUrl.startsWith('https://test-payment.momo.vn'));
+  } finally {
+    await Promise.all([
+      db.collection('Bookings').deleteOne({ _id: fakeBkId }),
+      db.collection('Payments').deleteOne({ transactionId: txRef })
+    ]);
+  }
 });

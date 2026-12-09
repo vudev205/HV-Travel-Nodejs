@@ -1,0 +1,86 @@
+<%- include('../partials/public-header') %>
+<%
+  const chargeAmt = h.toNumber(tx.amount, booking.totalAmount);
+  const isCard = provider === 'CreditCard';
+%>
+
+<section class="bg-canvas py-10">
+  <div class="mx-auto max-w-[540px] px-4 sm:px-6">
+    <div class="overflow-hidden rounded-lg border border-line bg-white shadow-card">
+      <header class="bg-[#0A2540] px-6 py-4 text-white flex items-center justify-between">
+        <div>
+          <p class="text-[11px] font-semibold uppercase tracking-wider text-sky-300">Cổng thanh toán thử nghiệm (Sandbox)</p>
+          <h1 class="mt-0.5 text-[18px] font-bold"><%= isCard ? 'Xác thực Thẻ quốc tế 3D-Secure' : (provider === 'MoMo' ? 'Cổng thanh toán Ví MoMo' : 'Cổng thanh toán VNPAY / ATM Nội địa') %></h1>
+        </div>
+        <span class="rounded border border-white/20 bg-white/10 px-2.5 py-1 text-[11px] font-bold uppercase">Test Mode</span>
+      </header>
+
+      <div class="p-6 space-y-5">
+        <dl class="space-y-2 rounded-md border border-line bg-canvas p-4 text-[13px]">
+          <div class="flex justify-between gap-3">
+            <dt class="text-ink-muted">Đơn vị thụ hưởng</dt>
+            <dd class="font-semibold text-ink-primary">Công ty TNHH Lữ hành HV Travel</dd>
+          </div>
+          <div class="flex justify-between gap-3">
+            <dt class="text-ink-muted">Mã đơn hàng</dt>
+            <dd class="font-mono font-semibold text-ink-primary">#<%= booking.bookingCode %></dd>
+          </div>
+          <div class="flex justify-between gap-3">
+            <dt class="text-ink-muted">Mã giao dịch</dt>
+            <dd class="font-mono text-[12px] text-ink-secondary"><%= tx.transactionId %></dd>
+          </div>
+          <div class="flex justify-between gap-3 border-t border-line pt-2.5 text-[15px]">
+            <dt class="font-bold text-ink-primary">Số tiền thanh toán</dt>
+            <dd class="font-extrabold text-cta tabular-nums"><%= h.formatVnd(chargeAmt) %></dd>
+          </div>
+        </dl>
+
+        <form method="post" action="/booking/sandbox-gateway/<%= booking._id %>/complete" class="space-y-4">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+          <input type="hidden" name="txRef" value="<%= tx.transactionId %>" />
+
+          <div class="space-y-3 text-[13px]">
+            <div>
+              <label class="block font-semibold text-ink-primary">Ngân hàng / Tổ chức thẻ (thử nghiệm)</label>
+              <select name="bankCode" class="mt-1 w-full rounded-md border border-line bg-white px-3 py-2 text-[13.5px]">
+                <option value="NCB">NCB — Ngân hàng Quốc Dân (Thẻ test chuẩn VNPAY)</option>
+                <option value="VCB">Vietcombank — Ngân hàng Ngoại thương</option>
+                <option value="MB">MBBank — Ngân hàng Quân đội</option>
+                <option value="VISA">Visa / Mastercard (Thẻ test quốc tế)</option>
+              </select>
+            </div>
+            <div>
+              <label class="block font-semibold text-ink-primary">Số thẻ thử nghiệm</label>
+              <input type="text" value="<%= isCard ? '4242 4242 4242 4242' : '9704 1985 2619 1432 198' %>" readonly class="mt-1 w-full rounded-md border border-line bg-canvas px-3 py-2 font-mono text-[13.5px] text-ink-primary tabular-nums" />
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block font-semibold text-ink-primary">Tên chủ thẻ</label>
+                <input type="text" value="NGUYEN VAN A" readonly class="mt-1 w-full rounded-md border border-line bg-canvas px-3 py-2 text-[13px] text-ink-primary" />
+              </div>
+              <div>
+                <label class="block font-semibold text-ink-primary">Mã xác thực OTP test</label>
+                <input type="text" value="123456" readonly class="mt-1 w-full rounded-md border border-line bg-canvas px-3 py-2 font-mono text-[13.5px] text-ink-primary tabular-nums" />
+              </div>
+            </div>
+          </div>
+
+          <p class="rounded-md border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-[12px] text-blue-900">
+            Đây là môi trường kiểm thử thanh toán (không trừ tiền thật). Sau khi xác nhận, cổng thanh toán sẽ gửi kết quả xác thực về HV Travel để xuất Vé điện tử và Hóa đơn VAT ngay lập tức.
+          </p>
+
+          <div class="flex flex-col gap-2.5 pt-1 sm:flex-row">
+            <button type="submit" name="action" value="approve" class="flex-1 rounded-md bg-brand px-4 py-2.5 text-[13.5px] font-bold text-white hover:bg-brand-hover transition-colors">
+              Xác nhận thanh toán — <%= h.formatVnd(chargeAmt) %>
+            </button>
+            <button type="submit" name="action" value="cancel" class="rounded-md border border-line bg-white px-4 py-2.5 text-[13px] font-semibold text-ink-secondary hover:border-red-300 hover:text-red-600 transition-colors">
+              Hủy giao dịch
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+</section>
+
+<%- include('../partials/public-footer') %>

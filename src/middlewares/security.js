@@ -5,8 +5,46 @@ const { getDb } = require('../config/db');
 
 const CSRF_COOKIE = 'hv_csrf';
 
+let _securityAlertNotifier = null;
+function setSecurityAlertNotifier(fn) {
+  _securityAlertNotifier = typeof fn === 'function' ? fn : null;
+}
+
+function normalizeClientIp(rawIp) {
+  let ip = String(rawIp || '').split(',')[0].trim();
+  if (ip.startsWith('::ffff:')) ip = ip.slice(7);
+  return ip || 'unknown';
+}
+
+function isLoopbackIp(ip) {
+  const norm = normalizeClientIp(ip);
+  return norm === '127.0.0.1' || norm === '::1' || norm === 'localhost';
+}
+
+function enforceHttps(req, res, next) {
+  const shouldForce = process.env.FORCE_HTTPS === 'true' || (process.env.NODE_ENV === 'production' && process.env.FORCE_HTTPS !== 'false');
+  if (!shouldForce) return next();
+
+  const host = String(req.get('host') || '').toLowerCase();
+  if (!host || host.startsWith('localhost') || host.startsWith('127.0.0.1') || host.startsWith('[::1]')) {
+    return next();
+  }
+
+  const forwardedProto = String(req.get('x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();
+  const isHttps = req.secure || forwardedProto === 'https';
+  if (!isHttps) {
+    return res.redirect(301, `https://${host}${req.originalUrl}`);
+  }
+  return next();
+}
+
 function securityHeaders() {
   return helmet({
+    hsts: {
+      maxAge: 31536000,
+      includeSubDomains: true,
+      preload: true
+    },
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
@@ -151,6 +189,11 @@ function csrfProtection(req, res, next) {
     return next();
   }
 
+  // Server-to-server payment gateway IPN webhooks authenticate via HMAC signatures instead of browser CSRF cookies
+  if ((req.originalUrl || '').startsWith('/api/payments/momo-ipn')) {
+    return next();
+  }
+
   // Allow stateless read-only JSON APIs if any; enforce CSRF on all form/state-changing routes
   const submitted = (req.body && req.body._csrf) || req.get('x-csrf-token') || '';
   if (!submitted || submitted !== token || !verifyCsrfValue(submitted)) {
@@ -163,22 +206,346 @@ function csrfProtection(req, res, next) {
   return next();
 }
 
+// =============================================================================
+// Phase 2: Application WAF, Persistent IP Blocklist & Auto-Ban (Criteria 4, 5, 6)
+// =============================================================================
+if (!global._hvWafState) {
+  global._hvWafState = {
+    blockedMap: new Map(),
+    blockedLoadedAt: 0,
+    blockedIndexEnsured: false,
+    rateLimitIndexEnsured: false,
+    strikesByIp: new Map()
+  };
+}
+
+async function ensureBlockedIpIndex(db) {
+  if (global._hvWafState.blockedIndexEnsured) return;
+  global._hvWafState.blockedIndexEnsured = true;
+  try {
+    await db.collection('BlockedIps').createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+  } catch {
+    // Non-blocking
+  }
+}
+
+async function refreshBlockedIpsCache(force = false) {
+  const now = Date.now();
+  if (!force && now - global._hvWafState.blockedLoadedAt < 15000) {
+    return global._hvWafState.blockedMap;
+  }
+  try {
+    const db = await getDb();
+    ensureBlockedIpIndex(db);
+    const docs = await db.collection('BlockedIps').find({
+      $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date(now) } }]
+    }).limit(500).toArray();
+    const nextMap = new Map();
+    for (const d of docs) {
+      if (d.ip) nextMap.set(normalizeClientIp(d.ip), d);
+    }
+    global._hvWafState.blockedMap = nextMap;
+    global._hvWafState.blockedLoadedAt = now;
+  } catch {
+    // Keep existing cached map if DB temporarily unreachable
+  }
+  return global._hvWafState.blockedMap;
+}
+
+async function blockIpAddress({ ip, reason = 'Suspicious activity', blockedBy = 'waf-auto', durationMinutes = 60, autoBanned = false }) {
+  const normIp = normalizeClientIp(ip);
+  if (!normIp || normIp === 'unknown') return null;
+  const now = new Date();
+  const expiresAt = durationMinutes > 0 ? new Date(now.getTime() + durationMinutes * 60 * 1000) : null;
+  const doc = {
+    _id: normIp,
+    ip: normIp,
+    reason: String(reason || '').slice(0, 240),
+    blockedBy: String(blockedBy || 'admin').slice(0, 120),
+    autoBanned: Boolean(autoBanned),
+    createdAt: now,
+    updatedAt: now,
+    expiresAt
+  };
+  global._hvWafState.blockedMap.set(normIp, doc);
+  try {
+    const db = await getDb();
+    await ensureBlockedIpIndex(db);
+    await db.collection('BlockedIps').replaceOne({ _id: normIp }, doc, { upsert: true });
+  } catch {
+    // In-memory block still active
+  }
+  return doc;
+}
+
+async function unblockIpAddress(ip) {
+  const normIp = normalizeClientIp(ip);
+  if (!normIp) return false;
+  global._hvWafState.blockedMap.delete(normIp);
+  global._hvWafState.strikesByIp.delete(normIp);
+  try {
+    const db = await getDb();
+    await db.collection('BlockedIps').deleteOne({ _id: normIp });
+  } catch {
+    // Non-blocking
+  }
+  return true;
+}
+
+async function listBlockedIps() {
+  try {
+    const db = await getDb();
+    await ensureBlockedIpIndex(db);
+    return db.collection('BlockedIps').find({
+      $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }]
+    }).sort({ createdAt: -1 }).limit(100).toArray();
+  } catch {
+    return Array.from(global._hvWafState.blockedMap.values());
+  }
+}
+
+async function ipBlocklistGuard(req, res, next) {
+  const ip = normalizeClientIp(req.ip);
+  const blockedMap = await refreshBlockedIpsCache(false);
+  const entry = blockedMap.get(ip);
+  if (entry && (!entry.expiresAt || new Date(entry.expiresAt).getTime() > Date.now())) {
+    if ((req.originalUrl || '').startsWith('/api')) {
+      return res.status(403).json({
+        error: 'Địa chỉ IP của bạn đang bị tường lửa ứng dụng (WAF) tạm chặn do phát hiện hành vi đáng ngờ.',
+        code: 'WAF_IP_BLOCKED'
+      });
+    }
+    return res.status(403).type('text/plain; charset=utf-8').send('403 Forbidden — Địa chỉ IP của bạn đang bị tường lửa ứng dụng (WAF) tạm chặn.');
+  }
+  return next();
+}
+
+const WAF_PROBE_PATH_REGEX = /(?:^|\/)(?:\.env(?:\.|$)|\.git(?:\/|$)|\.htaccess|\.aws(?:\/|$)|wp-admin(?:\/|$)|wp-login\.php|xmlrpc\.php|phpmyadmin(?:\/|$)|pma(?:\/|$)|adminer(?:\.php|$)|config\.php|backup\.sql|cgi-bin(?:\/|$)|actuator\/env)/i;
+const WAF_TRAVERSAL_REGEX = /(?:\.\.[/\\]|%2e%2e(?:%2f|%5c|[/\\])|%252e%252e)/i;
+const WAF_SQLI_REGEX = /(?:\bunion\b[\s/+]+(?:all[\s/+]+)?\bselect\b|\bselect\b[\s\S]{1,80}\bfrom\b[\s\S]{1,80}\bwhere\b|(?:'|")\s*(?:or|and)\s+(?:'|")?\d+(?:'|")?\s*=\s*(?:'|")?\d+|\b(?:sleep|benchmark)\s*\(\s*\d+|\bwaitfor\s+delay\b|\b(?:drop|truncate)\s+table\b|\binformation_schema\b)/i;
+const WAF_XSS_REGEX = /(?:<\s*script\b[^>]*>|javascript\s*:|on(?:error|load|click|mouseover|focus|submit)\s*=\s*['"]?|<\s*(?:iframe|object|embed)\b[^>]*>|\bdocument\.cookie\b)/i;
+const WAF_CMDI_REGEX = /(?:\x00|%00|\$\([^)]{1,80}\)|(?:;|&&|\|\|)\s*(?:cat|ls|wget|curl|nc|bash|sh|powershell|whoami|id)\b)/i;
+
+function collectInspectableStrings(obj, opts = {}, depth = 0, out = []) {
+  if (obj === null || obj === undefined || depth > 6 || out.length > 80) return out;
+  if (typeof obj === 'string') {
+    if (obj.length > 0 && obj.length <= 4000) out.push({ key: opts.key || '', value: obj });
+    return out;
+  }
+  if (Array.isArray(obj)) {
+    for (const item of obj.slice(0, 40)) {
+      collectInspectableStrings(item, opts, depth + 1, out);
+    }
+    return out;
+  }
+  if (typeof obj === 'object') {
+    for (const [k, v] of Object.entries(obj)) {
+      if (opts.skipKeys && opts.skipKeys.has(k)) continue;
+      collectInspectableStrings(v, { ...opts, key: k }, depth + 1, out);
+    }
+  }
+  return out;
+}
+
+function recordWafStrikeAndMaybeBan(ip, ruleName, pathStr) {
+  const normIp = normalizeClientIp(ip);
+  if (!normIp || isLoopbackIp(normIp)) return false;
+  const now = Date.now();
+  const windowMs = 15 * 60 * 1000;
+  const prev = global._hvWafState.strikesByIp.get(normIp);
+  const strikes = prev && (now - prev.firstAt < windowMs)
+    ? { count: prev.count + 1, firstAt: prev.firstAt }
+    : { count: 1, firstAt: now };
+  global._hvWafState.strikesByIp.set(normIp, strikes);
+  if (global._hvWafState.strikesByIp.size > 1000) global._hvWafState.strikesByIp.clear();
+
+  if (strikes.count >= 5) {
+    blockIpAddress({
+      ip: normIp,
+      reason: `Auto-banned after ${strikes.count} WAF violations (last: ${ruleName} on ${pathStr})`,
+      blockedBy: 'waf-auto',
+      durationMinutes: 60,
+      autoBanned: true
+    }).catch(() => {});
+    writeAuditLog({
+      action: 'WAF_IP_AUTOBANNED',
+      category: 'Security',
+      severity: 'Critical',
+      actor: 'waf',
+      ip: normIp,
+      details: `Auto-banned IP ${normIp} for 60m after ${strikes.count} WAF blocks (${ruleName})`,
+      success: false
+    });
+    return true;
+  }
+  return false;
+}
+
+function wafGuard(req, res, next) {
+  const rawUrl = String(req.originalUrl || req.url || '');
+  let decodedUrl = rawUrl;
+  try {
+    decodedUrl = decodeURIComponent(rawUrl);
+  } catch {
+    // Keep raw URL if malformed percent-encoding
+  }
+
+  const pathname = String(req.path || decodedUrl.split('?')[0] || '');
+  const ip = normalizeClientIp(req.ip);
+  const blockWith = (action, ruleDesc) => {
+    recordWafStrikeAndMaybeBan(ip, action, pathname);
+    writeAuditLog({
+      action,
+      category: 'Security',
+      severity: 'Warning',
+      actor: req.adminUser?.email || req.customerUser?.email || 'anonymous',
+      ip,
+      details: `${ruleDesc} on ${req.method} ${rawUrl.slice(0, 180)}`,
+      success: false
+    });
+    if (pathname.startsWith('/api')) {
+      return res.status(403).json({ error: 'Yêu cầu bị từ chối bởi Tường lửa Ứng dụng Web (WAF).', rule: action });
+    }
+    return res.status(403).type('text/plain; charset=utf-8').send('403 Forbidden — Yêu cầu chứa mẫu độc hại và đã bị Tường lửa Ứng dụng Web (WAF) chặn.');
+  };
+
+  // 1. Sensitive file / scanner probe paths
+  if (WAF_PROBE_PATH_REGEX.test(pathname) || WAF_PROBE_PATH_REGEX.test(decodedUrl.split('?')[0])) {
+    return blockWith('WAF_PROBE_BLOCKED', 'Blocked sensitive path probe');
+  }
+
+  // 2. Path traversal in URL / query
+  if (WAF_TRAVERSAL_REGEX.test(rawUrl) || WAF_TRAVERSAL_REGEX.test(decodedUrl)) {
+    return blockWith('WAF_PATH_TRAVERSAL_BLOCKED', 'Blocked path traversal payload');
+  }
+
+  // 3. Command injection / null byte in URL / query
+  if (WAF_CMDI_REGEX.test(rawUrl) || WAF_CMDI_REGEX.test(decodedUrl)) {
+    return blockWith('WAF_CMDI_BLOCKED', 'Blocked command injection / null byte in URL');
+  }
+
+  // 4. Inspect query params for SQLi / XSS
+  const queryStrings = collectInspectableStrings(req.query);
+  for (const { key, value } of queryStrings) {
+    if (WAF_SQLI_REGEX.test(value)) {
+      return blockWith('WAF_SQLI_BLOCKED', `SQLi signature in query.${key}`);
+    }
+    if (WAF_XSS_REGEX.test(value)) {
+      return blockWith('WAF_XSS_BLOCKED', `XSS signature in query.${key}`);
+    }
+  }
+
+  // 5. Inspect request body (exempt backup JSON payloads & admin rich-HTML fields that use xss allowlist sanitizer)
+  const isBackupPayloadRoute = pathname.startsWith('/admin/security/backup/');
+  const isAdminRichHtmlRoute = pathname.startsWith('/admin/tours') || pathname.startsWith('/admin/cms');
+  if (req.body && typeof req.body === 'object' && !isBackupPayloadRoute) {
+    const skipXssKeys = isAdminRichHtmlRoute ? new Set(['description', 'body']) : new Set();
+    const bodyStrings = collectInspectableStrings(req.body, { skipKeys: new Set(['_csrf']) });
+    for (const { key, value } of bodyStrings) {
+      if (WAF_TRAVERSAL_REGEX.test(value) && key.toLowerCase().includes('url')) {
+        return blockWith('WAF_PATH_TRAVERSAL_BLOCKED', `Traversal in body.${key}`);
+      }
+      if (WAF_SQLI_REGEX.test(value)) {
+        return blockWith('WAF_SQLI_BLOCKED', `SQLi signature in body.${key}`);
+      }
+      if (!skipXssKeys.has(key) && WAF_XSS_REGEX.test(value)) {
+        return blockWith('WAF_XSS_BLOCKED', `XSS signature in body.${key}`);
+      }
+    }
+  }
+
+  return next();
+}
+
+// =============================================================================
+// Phase 2: Serverless Distributed MongoDB Rate-Limit Store (with RAM fallback)
+// =============================================================================
+class MongoRateLimitStore {
+  constructor({ prefix = 'rl', windowMs = 60000, persistThreshold = 1 } = {}) {
+    this.prefix = prefix;
+    this.windowMs = windowMs;
+    this.persistThreshold = persistThreshold;
+    this.localCounts = new Map();
+    this.localKeys = false;
+  }
+
+  init(options) {
+    if (options && options.windowMs) {
+      this.windowMs = options.windowMs;
+    }
+  }
+
+  _bumpLocal(key) {
+    const now = Date.now();
+    const existing = this.localCounts.get(key);
+    if (!existing || existing.resetMs <= now) {
+      const next = { hits: 1, resetMs: now + this.windowMs };
+      this.localCounts.set(key, next);
+      if (this.localCounts.size > 1500) this.localCounts.clear();
+      return { totalHits: 1, resetTime: new Date(next.resetMs) };
+    }
+    existing.hits += 1;
+    return { totalHits: existing.hits, resetTime: new Date(existing.resetMs) };
+  }
+
+  async increment(key) {
+    const local = this._bumpLocal(key);
+    // For high-throughput global limiter, persist to MongoDB once local hits reach threshold (0ms overhead for normal visitors)
+    if (local.totalHits < this.persistThreshold) {
+      return local;
+    }
+    const now = Date.now();
+    const bucketId = `${this.prefix}:${Math.floor(now / this.windowMs)}:${hashIpKey(key)}`;
+    const resetTime = new Date((Math.floor(now / this.windowMs) + 1) * this.windowMs);
+    try {
+      const db = await getDb();
+      if (!global._hvWafState.rateLimitIndexEnsured) {
+        global._hvWafState.rateLimitIndexEnsured = true;
+        db.collection('RateLimitBuckets').createIndex({ resetTime: 1 }, { expireAfterSeconds: 0 }).catch(() => {});
+      }
+      const doc = await db.collection('RateLimitBuckets').findOneAndUpdate(
+        { _id: bucketId },
+        {
+          $inc: { hits: 1 },
+          $setOnInsert: { prefix: this.prefix, resetTime, createdAt: new Date(now) }
+        },
+        { upsert: true, returnDocument: 'after' }
+      );
+      const totalHits = Math.max(local.totalHits, Number(doc?.hits) || local.totalHits);
+      return { totalHits, resetTime: doc?.resetTime ? new Date(doc.resetTime) : resetTime };
+    } catch {
+      return local;
+    }
+  }
+
+  async decrement(key) {
+    const existing = this.localCounts.get(key);
+    if (existing && existing.hits > 0) existing.hits -= 1;
+  }
+
+  async resetKey(key) {
+    this.localCounts.delete(key);
+  }
+}
+
 const authRateLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 25,
   standardHeaders: true,
   legacyHeaders: false,
   validate: false,
+  store: new MongoRateLimitStore({ prefix: 'auth', windowMs: 15 * 60 * 1000, persistThreshold: 1 }),
   message: 'Quá nhiều yêu cầu xác thực. Vui lòng thử lại sau 15 phút.'
 });
 
-// Global site-wide anti-DDoS rate limiter
+// Global site-wide anti-DDoS rate limiter (hybrid RAM + Serverless MongoDB sync on high burst)
 const globalDdosLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 180,
   standardHeaders: true,
   legacyHeaders: false,
   validate: false,
+  store: new MongoRateLimitStore({ prefix: 'global', windowMs: 60 * 1000, persistThreshold: 40 }),
   skip: (req) => req.path === '/api/health' || req.path === '/api/ping',
   handler: (req, res) => {
     writeAuditLog({
@@ -204,6 +571,7 @@ const paymentRateLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   validate: false,
+  store: new MongoRateLimitStore({ prefix: 'pay', windowMs: 15 * 60 * 1000, persistThreshold: 1 }),
   handler: (req, res) => {
     writeAuditLog({
       action: 'PAYMENT_RATE_LIMIT_TRIGGERED',
@@ -464,31 +832,43 @@ function isSafeLocalUrl(url) {
 }
 
 async function writeAuditLog({ action, category = 'Security', severity = 'Info', actor = 'system', ip = '', details = '', success = true }) {
+  const entry = {
+    action,
+    category,
+    severity,
+    actorEmail: actor,
+    ipAddress: normalizeClientIp(ip),
+    details,
+    success,
+    source: 'NodeJS-Web',
+    timestamp: new Date(),
+    createdAt: new Date()
+  };
   try {
     const db = await getDb();
-    await db.collection('AuditLogs').insertOne({
-      action,
-      category,
-      severity,
-      actorEmail: actor,
-      ipAddress: ip,
-      details,
-      success,
-      source: 'NodeJS-Web',
-      timestamp: new Date(),
-      createdAt: new Date()
-    });
+    await db.collection('AuditLogs').insertOne(entry);
   } catch {
     // Non-blocking audit logging
+  }
+  if (_securityAlertNotifier) {
+    Promise.resolve(_securityAlertNotifier(entry)).catch(() => {});
   }
 }
 
 module.exports = {
+  enforceHttps,
   securityHeaders,
   noStoreHeaders,
   noSqlSanitize,
   stripUnsafeKeys,
   isSafeExternalHttpsUrl,
+  ipBlocklistGuard,
+  blockIpAddress,
+  unblockIpAddress,
+  listBlockedIps,
+  refreshBlockedIpsCache,
+  wafGuard,
+  normalizeClientIp,
   antiAiScraperGuard,
   csrfProtection,
   globalDdosLimiter,
@@ -501,5 +881,6 @@ module.exports = {
   recordAiTokens,
   hashIpKey,
   isSafeLocalUrl,
+  setSecurityAlertNotifier,
   writeAuditLog
 };
