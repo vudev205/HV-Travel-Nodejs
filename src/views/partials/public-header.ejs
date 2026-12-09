@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title><%= title %> — HV Travel</title>
-  <link rel="icon" type="image/png" href="/images/hv-travel-logo.png" />
+  <link rel="icon" type="image/svg+xml" href="/images/hv-travel-mark.svg" />
   <meta name="csrf-token" content="<%= csrfToken %>" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -86,7 +86,11 @@
   <header class="sticky top-0 z-40 border-b border-line bg-white/95 backdrop-blur-sm">
     <div class="mx-auto flex h-16 max-w-[1200px] items-center justify-between gap-4 px-4 sm:px-6">
       <a href="/" class="flex shrink-0 items-center gap-2.5" aria-label="HV Travel — Trang chủ">
-        <img src="/images/hv-travel-logo.png" alt="HV Travel — Khám phá thế giới, dễ dàng hơn" class="h-11 w-auto object-contain" />
+        <img src="/images/hv-travel-mark.svg" alt="HV Travel" class="size-10 shrink-0 rounded-lg" />
+        <div>
+          <span class="block text-[19px] font-extrabold leading-none tracking-tight text-[#0A2540]">HV<span class="text-brand">Travel</span></span>
+          <span class="mt-0.5 block text-[10px] font-semibold uppercase tracking-wider text-ink-muted"><%= t(siteConfig?.brandTagline || 'Lữ hành & Vé trực tuyến', 'Tours & E-Tickets') %></span>
+        </div>
       </a>
 
       <nav class="hidden lg:flex items-center gap-1">

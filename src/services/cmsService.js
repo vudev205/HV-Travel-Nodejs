@@ -151,6 +151,26 @@ async function getPublishedSectionsMap() {
   });
 }
 
+function cleanCmsPlainText(raw, fallback = '') {
+  if (!raw || typeof raw !== 'string') return fallback;
+  const decoded = raw
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&aacute;/g, 'á').replace(/&agrave;/g, 'à').replace(/&atilde;/g, 'ã').replace(/&acirc;/g, 'â')
+    .replace(/&eacute;/g, 'é').replace(/&egrave;/g, 'è').replace(/&ecirc;/g, 'ê')
+    .replace(/&iacute;/g, 'í').replace(/&igrave;/g, 'ì')
+    .replace(/&oacute;/g, 'ó').replace(/&ograve;/g, 'ò').replace(/&ocirc;/g, 'ô').replace(/&otilde;/g, 'õ')
+    .replace(/&uacute;/g, 'ú').replace(/&ugrave;/g, 'ù')
+    .replace(/\s+/g, ' ')
+    .trim();
+  // Guard against legacy ASP.NET placeholder labels such as "Hero trang chủ"
+  if (!decoded || /^hero\s+/i.test(decoded)) {
+    return fallback;
+  }
+  return decoded;
+}
+
 function makeCmsSectionAccessor(sectionsMap, isEn) {
   return function cmsSection(pageKey, sectionKey, fallback = {}) {
     const pk = String(pageKey || 'global').trim().toLowerCase();
@@ -167,10 +187,10 @@ function makeCmsSectionAccessor(sectionsMap, isEn) {
       };
     }
     return {
-      eyecatch: String(found.eyecatch || fallback.eyecatch || '').trim(),
-      title: String(found.title || fallback.title || '').trim(),
-      description: String(found.description || fallback.description || '').trim(),
-      ctaLabel: String(found.ctaLabel || fallback.ctaLabel || '').trim(),
+      eyecatch: cleanCmsPlainText(found.eyecatch, fallback.eyecatch || ''),
+      title: cleanCmsPlainText(found.title, fallback.title || ''),
+      description: cleanCmsPlainText(found.description, fallback.description || ''),
+      ctaLabel: cleanCmsPlainText(found.ctaLabel, fallback.ctaLabel || ''),
       ctaUrl: isSafeLocalUrl(found.ctaUrl) ? found.ctaUrl : (fallback.ctaUrl || ''),
       heroImageUrl: isSafeExternalHttpsUrl(found.heroImageUrl) ? found.heroImageUrl : (fallback.heroImageUrl || '')
     };

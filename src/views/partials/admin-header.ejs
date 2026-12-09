@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title><%= title %> — HV Travel Admin</title>
-  <link rel="icon" type="image/png" href="/images/hv-travel-logo.png" />
+  <link rel="icon" type="image/svg+xml" href="/images/hv-travel-mark.svg" />
   <meta name="csrf-token" content="<%= csrfToken %>" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -79,7 +79,8 @@
     <aside id="admin-sidebar" class="fixed inset-y-0 left-0 z-40 hidden w-[228px] shrink-0 flex-col border-r border-hairline bg-surface-rail lg:flex">
       <div class="flex h-12 items-center justify-between border-b border-hairline px-3.5">
         <a href="/admin" class="flex items-center gap-2">
-          <img src="/images/hv-travel-logo.png" alt="HV Travel" class="h-8 w-auto object-contain" />
+          <img src="/images/hv-travel-mark.svg" alt="HV Travel" class="size-7 shrink-0 rounded" />
+          <span class="text-[14.5px] font-extrabold tracking-tight text-[#0A2540]">HV<span class="text-[#0052CC]">Travel</span></span>
           <span class="rounded border border-hairline bg-white px-1.5 py-0.5 text-[10px] font-semibold uppercase text-ink-muted">OPS</span>
         </a>
       </div>

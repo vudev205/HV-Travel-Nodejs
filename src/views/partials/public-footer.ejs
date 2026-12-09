@@ -4,8 +4,12 @@
     <div class="mx-auto max-w-[1200px] px-4 py-11 sm:px-6">
       <div class="grid grid-cols-1 gap-8 sm:grid-cols-2 lg:grid-cols-4">
         <div>
-          <a href="/" class="inline-flex items-center rounded-lg bg-white px-3 py-1.5 shadow-sm" aria-label="HV Travel">
-            <img src="/images/hv-travel-logo.png" alt="HV Travel" class="h-10 w-auto object-contain" />
+          <a href="/" class="inline-flex items-center gap-2.5" aria-label="HV Travel">
+            <img src="/images/hv-travel-mark.svg" alt="HV Travel" class="size-9 shrink-0 rounded-lg" />
+            <div>
+              <span class="block text-[18px] font-extrabold leading-none tracking-tight text-white">HV<span class="text-sky-400">Travel</span></span>
+              <span class="mt-0.5 block text-[10px] font-semibold uppercase tracking-wider text-slate-400"><%= t(siteConfig?.brandTagline || 'Lữ hành & Vé trực tuyến', 'Tours & E-Tickets') %></span>
+            </div>
           </a>
           <p class="mt-3 text-[12.5px] leading-relaxed text-slate-300">
             <%= siteConfig?.footerAbout || 'Công ty Cổ phần Du lịch & Thương mại Điện tử HV Travel. Hệ thống đặt tour, vé tham quan và combo nghỉ dưỡng trực tuyến toàn quốc.' %>

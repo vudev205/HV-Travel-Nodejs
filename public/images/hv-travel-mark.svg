@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">
+  <defs>
+    <linearGradient id="hvBg" x1="4" y1="4" x2="44" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0073EC"/>
+      <stop offset="100%" stop-color="#0047A8"/>
+    </linearGradient>
+    <linearGradient id="hvArc" x1="8" y1="36" x2="39" y2="12" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF7A33"/>
+      <stop offset="100%" stop-color="#FF5E1F"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="44" height="44" rx="11" fill="url(#hvBg)"/>
+  <!-- Dynamic coral flight arc -->
+  <path d="M8.5 34.5C14.5 38.2 27.5 34.5 35.5 20.5" stroke="url(#hvArc)" stroke-width="2.8" stroke-linecap="round"/>
+  <!-- Stylized geometric HV monogram -->
+  <path d="M11.5 16H15.2V22.4H20.3V16H24V31H20.3V25.5H15.2V31H11.5V16Z" fill="#FFFFFF"/>
+  <path d="M25.6 16H29.4L32.1 26.2L35.4 16H39.1L33.9 31H30.2L25.6 16Z" fill="#FFFFFF" fill-opacity="0.96"/>
+  <!-- Minimal soaring airplane icon top-right -->
+  <path d="M39.8 10.6L31.4 13.7L34.7 15.4L36.2 18.8L39.8 10.6Z" fill="#FF7A33"/>
+</svg>
