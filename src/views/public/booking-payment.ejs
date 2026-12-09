@@ -147,15 +147,27 @@
           <p class="mt-1 text-[12px] text-ink-muted"><%= t('Hình thức', 'Group Mode') %>: <strong class="text-brand"><%= h.joinModeVi(booking.joinMode) %></strong></p>
         <% } %>
 
+        <%
+          const rawSubtotal = h.toNumber(booking.subtotalAmount, totalAmt);
+          const singleAmt = h.toNumber(booking.singleSupplementTotal, 0);
+          const privateAmt = h.toNumber(booking.privateSurchargeTotal, 0);
+          const baseTourAmt = Math.max(0, rawSubtotal - singleAmt - privateAmt);
+        %>
         <dl class="mt-4 space-y-2 border-t border-line pt-4 text-[13px]">
           <div class="flex justify-between">
-            <dt class="text-ink-secondary"><%= t('Giá tour tạm tính', 'Subtotal') %></dt>
-            <dd class="font-semibold text-ink-primary tabular-nums"><%= h.formatVnd(booking.subtotalAmount || totalAmt) %></dd>
+            <dt class="text-ink-secondary"><%= t('Giá tour cơ bản', 'Base Tour Price') %></dt>
+            <dd class="font-semibold text-ink-primary tabular-nums"><%= h.formatVnd(baseTourAmt) %></dd>
           </div>
-          <% if (h.toNumber(booking.singleSupplementTotal, 0) > 0) { %>
+          <% if (singleAmt > 0) { %>
             <div class="flex justify-between text-ink-secondary">
               <dt>Phụ thu phòng đơn (<%= booking.singleRoomCount || 1 %>)</dt>
-              <dd class="font-semibold tabular-nums"><%= h.formatVnd(booking.singleSupplementTotal) %></dd>
+              <dd class="font-semibold tabular-nums">+<%= h.formatVnd(singleAmt) %></dd>
+            </div>
+          <% } %>
+          <% if (privateAmt > 0) { %>
+            <div class="flex justify-between text-amber-800">
+              <dt>Phụ thu khởi hành đoàn riêng (+<%= h.toNumber(booking.privateSurchargePct, 0) %>%)</dt>
+              <dd class="font-semibold tabular-nums">+<%= h.formatVnd(privateAmt) %></dd>
             </div>
           <% } %>
           <% if (h.toNumber(booking.discountAmount, 0) > 0) { %>

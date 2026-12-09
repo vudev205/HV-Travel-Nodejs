@@ -28,6 +28,11 @@ const {
   verifyMomoCallback,
   settleGatewayTransaction
 } = require('../services/paymentGateway');
+const {
+  getTourDepartures,
+  calculateBookingPricing,
+  validatePromoCode
+} = require('../services/departureService');
 
 const router = express.Router();
 router.use(apiRateLimiter);
@@ -105,36 +110,42 @@ router.post('/ai/book', paymentRateLimiter, async (req, res) => {
       return res.status(400).json({ error: 'Vui lòng nhập số điện thoại liên hệ hợp lệ (tối thiểu 8 chữ số).' });
     }
 
-    const adultPrice = getTourStartingPrice(tour);
-    const childPrice = toNumber(tour.price?.child, Math.round(adultPrice * 0.7));
-    const infantPrice = toNumber(tour.price?.infant, Math.round(adultPrice * 0.2));
-    const subtotal = adults * adultPrice + children * childPrice + infants * infantPrice;
+    const departures = await getTourDepartures(tour).catch(() => []);
+    const matchedDep = departures.find((d) => d.dateIso === startDateRaw) || null;
+    const prePricing = calculateBookingPricing({
+      tour,
+      departure: matchedDep,
+      adults,
+      children,
+      infants,
+      singleRooms: 0,
+      joinMode,
+      discountAmount: 0
+    });
 
     let discountAmount = 0;
     let appliedCode = null;
     if (couponCode) {
-      const now = new Date();
-      const promo = await db.collection('Promotions').findOne({
-        code: couponCode,
-        isActive: true,
-        validFrom: { $lte: now },
-        validTo: { $gte: now }
-      });
-      if (promo && subtotal >= toNumber(promo.minimumSpend, 0) && toNumber(promo.usageCount, 0) < toNumber(promo.usageLimit, 999999)) {
-        const pct = toNumber(promo.discountPercentage, 0);
-        const flat = toNumber(promo.discountValue, 0);
-        if (pct > 0) {
-          discountAmount = Math.round((subtotal * pct) / 100);
-          if (flat > 0) discountAmount = Math.min(discountAmount, flat);
-        } else if (flat > 0) {
-          discountAmount = flat;
-        }
-        appliedCode = promo.code;
-        await db.collection('Promotions').updateOne({ _id: promo._id }, { $inc: { usageCount: 1 } });
+      const promoCheck = await validatePromoCode(db, couponCode, prePricing.subtotal);
+      if (promoCheck.valid && promoCheck.promo) {
+        discountAmount = promoCheck.discountAmount;
+        appliedCode = promoCheck.code;
+        await db.collection('Promotions').updateOne({ _id: promoCheck.promo._id }, { $inc: { usageCount: 1 } });
       }
     }
 
-    const totalAmount = Math.max(0, subtotal - discountAmount);
+    const pricing = calculateBookingPricing({
+      tour,
+      departure: matchedDep,
+      adults,
+      children,
+      infants,
+      singleRooms: 0,
+      joinMode,
+      discountAmount
+    });
+    const subtotal = pricing.subtotal;
+    const totalAmount = pricing.totalAmount;
     const bookingCode = generateBookingCode();
     const parsedDate = startDateRaw ? new Date(startDateRaw) : null;
     const startDate = parsedDate && !Number.isNaN(parsedDate.getTime())
@@ -170,6 +181,8 @@ router.post('/ai/book', paymentRateLimiter, async (req, res) => {
       paxBreakdown: { adults, children, infants },
       singleRoomCount: 0,
       singleSupplementTotal: 0,
+      privateSurchargePct: pricing.privateSurchargePct,
+      privateSurchargeTotal: pricing.privateSurchargeTotal,
       passengers: [
         { fullName: contactName, type: 'Adult', gender: 'Other', passportNumber: '' }
       ],

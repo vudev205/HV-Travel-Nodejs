@@ -81,6 +81,19 @@
       return String(v || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     }
 
+    function getTomorrowIso() {
+      return new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+    }
+
+    function getPrivateSurchargeRate(billablePax, minGroupSize) {
+      const pax = Math.max(1, parseInt(billablePax, 10) || 1);
+      const minG = Math.max(4, parseInt(minGroupSize, 10) || 6);
+      if (pax >= minG) return 0;
+      if (pax <= 2) return 0.35;
+      if (pax <= 4) return 0.20;
+      return 0.10;
+    }
+
     // XSS-safe text renderer supporting **bold**, [label](/internal-path), bare /internal-path links, and safe <br> cleanup
     function appendFormattedText(container, text) {
       const normalized = String(text || '').replace(/<br\s*\/?>/gi, '\n');
@@ -135,25 +148,33 @@
       messagesEl.scrollTop = messagesEl.scrollHeight;
     }
 
-    // Interactive Departure Schedule & Group-Join Decision Card
+    // Interactive Departure Schedule & Group-Join / Private Charter Decision Card
     function renderDepartureDecisionCard(decision) {
-      if (!decision || !Array.isArray(decision.departures) || decision.departures.length === 0) return;
+      if (!decision || (!decision.selectedDeparture && (!Array.isArray(decision.departures) || decision.departures.length === 0))) return;
       const card = document.createElement('div');
       card.className = 'rounded-lg border border-line bg-white p-3.5 shadow-sm space-y-2.5';
+
+      const pq = decision.privateQuote || null;
+      const paxCount = pq ? pq.adults : 2;
+      const tomorrowIso = getTomorrowIso();
 
       const header = document.createElement('div');
       header.className = 'border-b border-line pb-2';
       header.innerHTML = ''
-        + '<p class="text-[10.5px] font-bold uppercase tracking-wider text-brand">Tình trạng chuyến &amp; Ghép đoàn trực tiếp</p>'
+        + '<p class="text-[10.5px] font-bold uppercase tracking-wider text-brand">Lịch khởi hành &amp; Tùy chọn đoàn</p>'
         + '<p class="mt-0.5 text-[13px] font-bold text-ink-primary leading-snug">' + escAttr(decision.tourName) + '</p>';
       card.appendChild(header);
 
-      // If a pooling (low-enrollment) departure is active, show 3 explicit decision buttons right away
+      // If chosen date has NO group (0 guests) OR is Pooling (low enrollment), show economic comparison & 3 options
       if (decision.needsGroupDecision && decision.selectedDeparture) {
         const sel = decision.selectedDeparture;
         const alertBox = document.createElement('div');
-        alertBox.className = 'rounded-md border border-amber-200 bg-amber-50 p-2.5 text-[12px] text-amber-950';
-        alertBox.innerHTML = 'Chuyến <strong>' + escAttr(sel.dateDisplay) + ' (' + escAttr(sel.weekdayVi) + ')</strong> hiện có <strong>' + sel.enrolledCount + '/' + sel.minGroupSize + ' khách</strong> (cần thêm ' + sel.neededForGuarantee + ' khách để đủ đoàn). Chọn quyết định của bạn:';
+        alertBox.className = 'rounded-md border border-amber-200 bg-amber-50 p-2.5 text-[12px] text-amber-950 leading-relaxed';
+        if (decision.noGroupOnDate) {
+          alertBox.innerHTML = 'Ngày <strong>' + escAttr(sel.dateDisplay) + ' (' + escAttr(sel.weekdayVi) + ')</strong> hiện <strong>chưa có đoàn ghép (0 khách)</strong>. Đi đoàn riêng cần chi trả xe &amp; HDV riêng nên giá cao hơn ngày có đoàn ghép. Chọn phương án cho <strong>' + paxCount + ' khách</strong>:';
+        } else {
+          alertBox.innerHTML = 'Chuyến <strong>' + escAttr(sel.dateDisplay) + ' (' + escAttr(sel.weekdayVi) + ')</strong> hiện có <strong>' + sel.enrolledCount + '/' + sel.minGroupSize + ' khách</strong> (cần thêm ' + sel.neededForGuarantee + ' khách để đủ đoàn). Chọn quyết định của bạn:';
+        }
         card.appendChild(alertBox);
 
         const actions = document.createElement('div');
@@ -164,33 +185,42 @@
           const b1 = document.createElement('button');
           b1.type = 'button';
           b1.className = 'w-full rounded-md bg-brand px-3 py-2 text-left text-[12px] font-semibold text-white hover:bg-brand-hover transition-colors';
-          b1.textContent = '1. Chuyển sang ngày ' + ng.dateDisplay + ' — Đã đủ đoàn (' + ng.enrolledCount + ' khách, chắc chắn đi)';
+          const sharedPriceTxt = pq ? ' · Giá ghép đoàn: ' + fmtVnd(pq.sharedTotal) : '';
+          b1.textContent = '1. Chuyển sang ngày ' + ng.dateDisplay + ' — Đã đủ đoàn (' + ng.enrolledCount + ' khách)' + sharedPriceTxt;
           b1.addEventListener('click', () => {
-            sendPrompt('Tôi chọn chuyển sang ngày ' + ng.dateDisplay + ' (' + ng.dateIso + ') đã đủ đoàn cho tour ' + decision.tourName + ' cho 2 người lớn');
+            sendPrompt('Tôi chọn chuyển sang ngày ' + ng.dateDisplay + ' (' + ng.dateIso + ') đã đủ đoàn cho tour ' + decision.tourName + ' cho ' + paxCount + ' người lớn');
           });
           actions.appendChild(b1);
         }
 
         const b2 = document.createElement('button');
         b2.type = 'button';
-        b2.className = 'w-full rounded-md border border-brand/40 bg-brand-tint px-3 py-2 text-left text-[12px] font-semibold text-brand hover:bg-brand hover:text-white transition-colors';
-        b2.textContent = '2. Vẫn đi ngày ' + sel.dateDisplay + ' — Đăng ký ghép đoàn linh hoạt';
+        b2.className = 'w-full rounded-md border border-amber-300 bg-amber-50/70 px-3 py-2 text-left text-[12px] font-semibold text-amber-950 hover:border-brand hover:bg-brand hover:text-white transition-colors';
+        if (pq && pq.surchargePct > 0) {
+          b2.textContent = '2. Chốt đi đoàn riêng ngày ' + sel.dateDisplay + ' — Xe & HDV riêng (+' + pq.surchargePct + '%): ' + fmtVnd(pq.privateTotal);
+        } else if (pq) {
+          b2.textContent = '2. Chốt đi đoàn riêng ngày ' + sel.dateDisplay + ' — Giá gốc (đủ quy mô): ' + fmtVnd(pq.privateTotal);
+        } else {
+          b2.textContent = '2. Chốt đi đoàn riêng khởi hành ngày ' + sel.dateDisplay;
+        }
         b2.addEventListener('click', () => {
-          sendPrompt('Tôi chọn giữ ngày ' + sel.dateDisplay + ' (' + sel.dateIso + ') và ghép đoàn linh hoạt cho tour ' + decision.tourName + ' cho 2 người lớn');
+          sendPrompt('Tôi muốn đặt đoàn riêng ngày ' + sel.dateDisplay + ' (' + sel.dateIso + ') cho tour ' + decision.tourName + ' cho ' + paxCount + ' người lớn');
         });
         actions.appendChild(b2);
 
         const b3 = document.createElement('button');
         b3.type = 'button';
         b3.className = 'w-full rounded-md border border-line bg-canvas px-3 py-2 text-left text-[12px] font-semibold text-ink-primary hover:border-brand hover:text-brand transition-colors';
-        b3.textContent = '3. Đặt đoàn riêng khởi hành ngày ' + sel.dateDisplay;
+        const waitPrefix = decision.noGroupOnDate ? '3. Mở chờ ghép đoàn ngày ' : '3. Vẫn giữ ngày ';
+        const waitPriceTxt = pq ? ' — Giá gốc ' + fmtVnd(pq.sharedTotal) + ' (chờ đủ ' + sel.minGroupSize + ' khách)' : ' — Ghép đoàn linh hoạt';
+        b3.textContent = waitPrefix + sel.dateDisplay + waitPriceTxt;
         b3.addEventListener('click', () => {
-          sendPrompt('Tôi muốn đặt đoàn riêng ngày ' + sel.dateDisplay + ' (' + sel.dateIso + ') cho tour ' + decision.tourName + ' cho 2 người lớn');
+          sendPrompt('Tôi chọn giữ ngày ' + sel.dateDisplay + ' (' + sel.dateIso + ') và ghép đoàn linh hoạt cho tour ' + decision.tourName + ' cho ' + paxCount + ' người lớn');
         });
         actions.appendChild(b3);
 
         card.appendChild(actions);
-      } else {
+      } else if (Array.isArray(decision.departures) && decision.departures.length > 0) {
         // List all upcoming departures so user can click any date to interact directly
         const list = document.createElement('div');
         list.className = 'space-y-1.5';
@@ -223,9 +253,9 @@
           if (!isSoldOut) {
             row.addEventListener('click', () => {
               if (isGuaranteed) {
-                sendPrompt('Tôi chọn chuyến ngày ' + dep.dateDisplay + ' (' + dep.dateIso + ') đã đủ đoàn cho tour ' + decision.tourName + ' cho 2 người lớn');
+                sendPrompt('Tôi chọn chuyến ngày ' + dep.dateDisplay + ' (' + dep.dateIso + ') đã đủ đoàn cho tour ' + decision.tourName + ' cho ' + paxCount + ' người lớn');
               } else {
-                sendPrompt('Tôi muốn hỏi tình trạng ghép đoàn ngày ' + dep.dateDisplay + ' (' + dep.dateIso + ') của tour ' + decision.tourName);
+                sendPrompt('Tôi muốn kiểm tra tình trạng ghép đoàn ngày ' + dep.dateDisplay + ' (' + dep.dateIso + ') của tour ' + decision.tourName + ' cho ' + paxCount + ' người lớn');
               }
             });
           }
@@ -233,6 +263,24 @@
         });
         card.appendChild(list);
       }
+
+      // Custom Departure Date Picker — allows the traveler to check ANY date on the calendar
+      const customPicker = document.createElement('div');
+      customPicker.className = 'border-t border-line pt-2.5';
+      customPicker.innerHTML = ''
+        + '<label class="block text-[11px] font-semibold text-ink-secondary">Hoặc tự chọn ngày khởi hành bạn muốn:</label>'
+        + '<div class="mt-1.5 flex items-center gap-1.5">'
+        + '  <input type="date" class="hv-custom-date flex-1 rounded border border-line bg-white px-2 py-1.5 text-[12px] tabular-nums focus:border-brand focus:ring-1 focus:ring-brand" min="' + escAttr(tomorrowIso) + '" value="' + escAttr(decision.selectedDate || tomorrowIso) + '" />'
+        + '  <button type="button" class="hv-custom-date-btn shrink-0 rounded bg-[#0A2540] px-2.5 py-1.5 text-[11.5px] font-semibold text-white hover:bg-brand transition-colors">Kiểm tra ngày</button>'
+        + '</div>';
+      const dateInput = customPicker.querySelector('.hv-custom-date');
+      const checkBtn = customPicker.querySelector('.hv-custom-date-btn');
+      checkBtn.addEventListener('click', () => {
+        const picked = dateInput.value;
+        if (!picked) return;
+        sendPrompt('Kiểm tra lịch khởi hành ngày ' + picked + ' cho tour ' + decision.tourName + ' cho ' + paxCount + ' người lớn');
+      });
+      card.appendChild(customPicker);
 
       messagesEl.appendChild(card);
       messagesEl.scrollTop = messagesEl.scrollHeight;
@@ -243,15 +291,14 @@
       const card = document.createElement('div');
       card.className = 'rounded-lg border border-brand/35 bg-white p-3.5 shadow-sm';
 
-      const deps = Array.isArray(draft.upcomingDepartures) && draft.upcomingDepartures.length > 0
-        ? draft.upcomingDepartures
-        : (draft.upcomingDates || [draft.startDate]).map((d) => ({ dateIso: d, dateDisplay: d, poolStatus: 'GroupJoin' }));
-
-      const dateOpts = deps.map((d) => {
-        const tag = d.poolStatus === 'Guaranteed'
-          ? ' (Đủ đoàn)'
-          : (d.poolStatus === 'Pooling' ? ' (Ghép đoàn ' + d.enrolledCount + '/' + d.minGroupSize + ')' : '');
-        return '<option value="' + escAttr(d.dateIso) + '"' + (d.dateIso === draft.startDate ? ' selected' : '') + '>' + escAttr((d.dateDisplay || d.dateIso) + tag) + '</option>';
+      const deps = Array.isArray(draft.upcomingDepartures) ? draft.upcomingDepartures : [];
+      const tomorrowIso = getTomorrowIso();
+      const quickChips = deps.slice(0, 4).map((d) => {
+        const label = (d.dateDisplay || d.dateIso) + (d.poolStatus === 'Guaranteed' ? ' · Đủ đoàn' : ' · Ghép ' + d.enrolledCount + '/' + d.minGroupSize);
+        const cls = d.poolStatus === 'Guaranteed'
+          ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:border-brand'
+          : 'border-amber-200 bg-amber-50 text-amber-900 hover:border-brand';
+        return '<button type="button" data-quick-date="' + escAttr(d.dateIso) + '" data-quick-status="' + escAttr(d.poolStatus) + '" class="hv-draft-date-chip rounded border px-1.5 py-0.5 text-[10.5px] font-semibold transition-colors ' + cls + '">' + escAttr(label) + '</button>';
       }).join('');
 
       card.innerHTML = ''
@@ -264,17 +311,19 @@
         + '  <div class="grid grid-cols-2 gap-2">'
         + '    <div>'
         + '      <label class="block text-[11px] font-semibold text-ink-secondary">Ngày khởi hành</label>'
-        + '      <select name="startDate" class="mt-0.5 w-full rounded border border-line bg-white px-2 py-1.5 text-[11.5px]">' + dateOpts + '</select>'
+        + '      <input type="date" name="startDate" required min="' + escAttr(tomorrowIso) + '" value="' + escAttr(draft.startDate) + '" class="mt-0.5 w-full rounded border border-line bg-white px-2 py-1.5 text-[11.5px] tabular-nums" />'
         + '    </div>'
         + '    <div>'
         + '      <label class="block text-[11px] font-semibold text-ink-secondary">Hình thức đoàn</label>'
         + '      <select name="joinMode" class="mt-0.5 w-full rounded border border-line bg-white px-2 py-1.5 text-[11.5px]">'
         + '        <option value="JoinGuaranteed"' + (draft.joinMode === 'JoinGuaranteed' ? ' selected' : '') + '>Đoàn đã đủ khách</option>'
         + '        <option value="GroupJoin"' + (draft.joinMode === 'GroupJoin' ? ' selected' : '') + '>Ghép đoàn linh hoạt</option>'
-        + '        <option value="PrivateRequest"' + (draft.joinMode === 'PrivateRequest' ? ' selected' : '') + '>Đoàn riêng theo yêu cầu</option>'
+        + '        <option value="PrivateRequest"' + (draft.joinMode === 'PrivateRequest' ? ' selected' : '') + '>Đoàn riêng (có phụ thu)</option>'
         + '      </select>'
         + '    </div>'
         + '  </div>'
+        + (quickChips ? '<div class="flex flex-wrap gap-1"><span class="w-full text-[10.5px] text-ink-muted">Ngày có đoàn sẵn:</span>' + quickChips + '</div>' : '')
+        + '  <p class="hv-draft-date-note hidden rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-900"></p>'
         + '  <div class="grid grid-cols-3 gap-1.5">'
         + '    <div>'
         + '      <label class="block text-[11px] font-semibold text-ink-secondary">Người lớn</label>'
@@ -302,9 +351,15 @@
         + '    <input type="tel" name="contactPhone" required placeholder="Số điện thoại *" value="' + escAttr(draft.contactPhone) + '" class="w-full rounded border border-line px-2.5 py-1.5 text-[12px]" />'
         + '  </div>'
         + '  <input type="text" name="couponCode" placeholder="Mã giảm giá (không bắt buộc)" value="' + escAttr(draft.couponCode) + '" class="w-full rounded border border-line px-2.5 py-1.5 text-[12px] uppercase" />'
-        + '  <div class="flex items-center justify-between rounded bg-canvas px-2.5 py-2">'
-        + '    <span class="hv-draft-label text-[11.5px] font-medium text-ink-secondary">' + (draft.paymentPlan === 'Deposit30' ? 'Tiền cọc giữ chỗ (30%)' : 'Tạm tính (100%)') + '</span>'
-        + '    <span class="hv-draft-total text-[14px] font-bold text-brand">' + fmtVnd(draft.paymentPlan === 'Deposit30' ? draft.deposit30Amount : draft.estimatedSubtotal) + '</span>'
+        + '  <div class="space-y-1 rounded bg-canvas px-2.5 py-2">'
+        + '    <div class="hv-draft-surcharge-row hidden flex items-center justify-between text-[11px] text-amber-800">'
+        + '      <span class="hv-draft-surcharge-label font-medium">Phụ thu đoàn riêng</span>'
+        + '      <span class="hv-draft-surcharge-amt font-semibold tabular-nums">+0 ₫</span>'
+        + '    </div>'
+        + '    <div class="flex items-center justify-between">'
+        + '      <span class="hv-draft-label text-[11.5px] font-medium text-ink-secondary">' + (draft.paymentPlan === 'Deposit30' ? 'Tiền cọc giữ chỗ (30%)' : 'Tạm tính (100%)') + '</span>'
+        + '      <span class="hv-draft-total text-[14px] font-bold text-brand tabular-nums">' + fmtVnd(draft.paymentPlan === 'Deposit30' ? draft.deposit30Amount : draft.estimatedSubtotal) + '</span>'
+        + '    </div>'
         + '  </div>'
         + '  <p class="hv-draft-err hidden text-[11.5px] font-medium text-red-600"></p>'
         + '  <button type="submit" class="hv-draft-submit w-full rounded-md bg-brand px-3 py-2 text-[12.5px] font-semibold text-white hover:bg-brand-hover disabled:opacity-60">Xác nhận tạo đơn &amp; Thanh toán</button>'
@@ -313,23 +368,72 @@
       const bookForm = card.querySelector('.hv-ai-book-form');
       const totalEl = card.querySelector('.hv-draft-total');
       const labelEl = card.querySelector('.hv-draft-label');
+      const surchargeRow = card.querySelector('.hv-draft-surcharge-row');
+      const surchargeLabel = card.querySelector('.hv-draft-surcharge-label');
+      const surchargeAmt = card.querySelector('.hv-draft-surcharge-amt');
+      const dateNoteEl = card.querySelector('.hv-draft-date-note');
       const errEl = card.querySelector('.hv-draft-err');
       const submitBtn = card.querySelector('.hv-draft-submit');
+
+      function updateDateNote() {
+        const picked = bookForm.startDate.value;
+        const found = deps.find((d) => d.dateIso === picked);
+        if (!found && picked) {
+          dateNoteEl.textContent = bookForm.joinMode.value === 'PrivateRequest'
+            ? 'Ngày tự chọn chưa có đoàn ghép sẵn — đang tính giá Đoàn riêng (xe & HDV riêng).'
+            : 'Ngày tự chọn chưa có đoàn ghép sẵn — chọn "Đoàn riêng" để chắc chắn đi, hoặc giữ "Ghép đoàn" để chờ đủ 6 khách.';
+          dateNoteEl.classList.remove('hidden');
+        } else {
+          dateNoteEl.classList.add('hidden');
+        }
+      }
 
       function recalc() {
         const a = Math.max(1, parseInt(bookForm.adults.value, 10) || 1);
         const c = Math.max(0, parseInt(bookForm.children.value, 10) || 0);
         const inf = Math.max(0, parseInt(bookForm.infants.value, 10) || 0);
-        const sum = a * (draft.adultPrice || 0) + c * (draft.childPrice || 0) + inf * (draft.infantPrice || 0);
+        const baseSum = a * (draft.adultPrice || 0) + c * (draft.childPrice || 0) + inf * (draft.infantPrice || 0);
+        const isPrivate = bookForm.joinMode.value === 'PrivateRequest';
+        const rate = isPrivate ? getPrivateSurchargeRate(a + c, draft.minGroupSize || 6) : 0;
+        const surcharge = rate > 0
+          ? Math.round(((a * (draft.adultPrice || 0) + c * (draft.childPrice || 0)) * rate) / 1000) * 1000
+          : 0;
+        const sum = baseSum + surcharge;
         const isDep = bookForm.paymentPlan.value === 'Deposit30';
         const showAmt = isDep ? Math.round((sum * 0.3) / 1000) * 1000 : sum;
+
+        if (surcharge > 0) {
+          surchargeLabel.textContent = 'Phụ thu đoàn riêng (+' + Math.round(rate * 100) + '%)';
+          surchargeAmt.textContent = '+' + fmtVnd(surcharge);
+          surchargeRow.classList.remove('hidden');
+        } else {
+          surchargeRow.classList.add('hidden');
+        }
         labelEl.textContent = isDep ? 'Tiền cọc giữ chỗ (30%)' : 'Tạm tính (100%)';
         totalEl.textContent = fmtVnd(showAmt);
+        updateDateNote();
       }
+
+      card.querySelectorAll('.hv-draft-date-chip').forEach((chip) => {
+        chip.addEventListener('click', () => {
+          bookForm.startDate.value = chip.getAttribute('data-quick-date') || '';
+          const st = chip.getAttribute('data-quick-status');
+          if (st === 'Guaranteed' && bookForm.joinMode.value !== 'PrivateRequest') {
+            bookForm.joinMode.value = 'JoinGuaranteed';
+          } else if (st === 'Pooling' && bookForm.joinMode.value === 'JoinGuaranteed') {
+            bookForm.joinMode.value = 'GroupJoin';
+          }
+          recalc();
+        });
+      });
+
       bookForm.adults.addEventListener('input', recalc);
       bookForm.children.addEventListener('input', recalc);
       bookForm.infants.addEventListener('input', recalc);
+      bookForm.joinMode.addEventListener('change', recalc);
       bookForm.paymentPlan.addEventListener('change', recalc);
+      bookForm.startDate.addEventListener('change', recalc);
+      recalc();
 
       bookForm.addEventListener('submit', async (e) => {
         e.preventDefault();

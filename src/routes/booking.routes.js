@@ -170,7 +170,7 @@ router.post('/create', paymentRateLimiter, async (req, res, next) => {
       });
     }
 
-    // Server-side authoritative pricing (adults + children + infants + single rooms - verified promo)
+    // Server-side authoritative pricing (adults + children + infants + single rooms + private surcharge - verified promo)
     const prePricing = calculateBookingPricing({
       tour,
       departure: matchedDep,
@@ -178,6 +178,7 @@ router.post('/create', paymentRateLimiter, async (req, res, next) => {
       children,
       infants,
       singleRooms,
+      joinMode,
       discountAmount: 0
     });
 
@@ -202,6 +203,7 @@ router.post('/create', paymentRateLimiter, async (req, res, next) => {
       children,
       infants,
       singleRooms,
+      joinMode,
       discountAmount
     });
 
@@ -243,6 +245,8 @@ router.post('/create', paymentRateLimiter, async (req, res, next) => {
       },
       singleRoomCount: pricing.singleRooms,
       singleSupplementTotal: pricing.singleSupplementTotal,
+      privateSurchargePct: pricing.privateSurchargePct,
+      privateSurchargeTotal: pricing.privateSurchargeTotal,
       passengers,
       contactInfo: {
         name: contactName,

@@ -280,11 +280,35 @@ function findNearestGuaranteedDeparture(departures, selectedDateIso) {
   })[0];
 }
 
-function calculateBookingPricing({ tour, departure = null, adults = 1, children = 0, infants = 0, singleRooms = 0, discountAmount = 0 }) {
+/**
+ * Real travel-operator unit economics for Private / No-Group departures:
+ * Fixed vehicle + guide + dispatch costs are amortized across >= 6 guests in a shared group.
+ * When a small party books PrivateRequest (or locks a custom date with 0 shared guests),
+ * apply a transparent per-guest surcharge tiered by billable party size (adults + children).
+ */
+function getPrivateSurchargeRate(billablePax, minGroupSize = 6) {
+  const pax = Math.max(1, parseInt(billablePax, 10) || 1);
+  if (pax >= minGroupSize) return 0; // Own group already meets minimum group size -> base price!
+  if (pax <= 2) return 0.35;         // +35% for 1–2 guests private charter
+  if (pax <= 4) return 0.20;         // +20% for 3–4 guests private charter
+  return 0.10;                       // +10% for 5 guests
+}
+
+function calculateBookingPricing({
+  tour,
+  departure = null,
+  adults = 1,
+  children = 0,
+  infants = 0,
+  singleRooms = 0,
+  joinMode = 'GroupJoin',
+  discountAmount = 0
+}) {
   const safeAdults = Math.max(1, Math.min(30, parseInt(adults, 10) || 1));
   const safeChildren = Math.max(0, Math.min(20, parseInt(children, 10) || 0));
   const safeInfants = Math.max(0, Math.min(10, parseInt(infants, 10) || 0));
   const safeSingleRooms = Math.max(0, Math.min(safeAdults, parseInt(singleRooms, 10) || 0));
+  const minGroupSize = departure?.minGroupSize || toNumber(tour?.minGroupSize, 6);
 
   const adultPrice = departure?.adultPrice || getTourStartingPrice(tour);
   const childPrice = departure?.childPrice || toNumber(tour?.price?.child, Math.round(adultPrice * 0.7));
@@ -295,7 +319,15 @@ function calculateBookingPricing({ tour, departure = null, adults = 1, children 
   const childrenTotal = safeChildren * childPrice;
   const infantsTotal = safeInfants * infantPrice;
   const singleSupplementTotal = safeSingleRooms * singleSupplementUnit;
-  const subtotal = adultsTotal + childrenTotal + infantsTotal + singleSupplementTotal;
+
+  const isPrivate = joinMode === 'PrivateRequest';
+  const billablePax = safeAdults + safeChildren;
+  const privateSurchargeRate = isPrivate ? getPrivateSurchargeRate(billablePax, minGroupSize) : 0;
+  const privateSurchargeTotal = privateSurchargeRate > 0
+    ? Math.round(((adultsTotal + childrenTotal) * privateSurchargeRate) / 1000) * 1000
+    : 0;
+
+  const subtotal = adultsTotal + childrenTotal + infantsTotal + singleSupplementTotal + privateSurchargeTotal;
   const safeDiscount = Math.max(0, Math.min(subtotal, Math.round(toNumber(discountAmount, 0))));
   const totalAmount = Math.max(0, subtotal - safeDiscount);
   const deposit30Amount = Math.round((totalAmount * 0.3) / 1000) * 1000;
@@ -314,6 +346,9 @@ function calculateBookingPricing({ tour, departure = null, adults = 1, children 
     childrenTotal,
     infantsTotal,
     singleSupplementTotal,
+    privateSurchargeRate,
+    privateSurchargePct: Math.round(privateSurchargeRate * 100),
+    privateSurchargeTotal,
     subtotal,
     discountAmount: safeDiscount,
     totalAmount,
@@ -384,6 +419,7 @@ module.exports = {
   getTourDepartures,
   getLiveOperationsSummary,
   findNearestGuaranteedDeparture,
+  getPrivateSurchargeRate,
   calculateBookingPricing,
   validatePromoCode
 };
