@@ -76,10 +76,14 @@ function cleanAssistantReply(rawText) {
   let text = String(rawText || '');
   // Strip any incomplete or dangling internal markers
   text = text.replace(/<<<(?:BOOKING_DRAFT|DEPARTURE_CHECK)[\s\S]*$/g, '');
+  // Normalize special Unicode whitespace & non-breaking hyphens emitted by LLMs
+  text = text.replace(/[\u00A0\u202F]/g, ' ').replace(/\u2011/g, '-');
   // Normalize HTML line breaks before line splitting
   text = text.replace(/<br\s*\/?>/gi, ' · ');
   // Strip stray HTML tags cleanly
   text = text.replace(/<\/?[a-z][^>]*>/gi, '');
+  // Convert single-asterisk italics (*Lưu ý:*) into bold (**Lưu ý:**) so raw * never shows
+  text = text.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1**$2**');
 
   const rawLines = text.split(/\r?\n/);
   const outLines = [];
@@ -105,10 +109,11 @@ function cleanAssistantReply(rawText) {
       outLines.push(`- ${cells.join(' · ')}`);
       continue;
     }
-    // Strip any accidental 24-char MongoDB hex IDs or raw ref labels
+    // Strip any accidental 24-char MongoDB hex IDs or raw ref labels (both [T1] and bare "- T1 ")
     const cleaned = rawLine
       .replace(/\b[0-9a-f]{24}\b/gi, '')
-      .replace(/\[(?:ID:)?T\d{1,3}\]\s*/g, '')
+      .replace(/\[(?:Ref:|ID:)?T\d{1,3}\]\s*/gi, '')
+      .replace(/^(\s*-\s*)T\d{1,2}\s+/i, '$1')
       .replace(/\s{2,}/g, ' ')
       .trimEnd();
     outLines.push(cleaned);
@@ -122,7 +127,7 @@ function cleanAssistantReply(rawText) {
 }
 
 async function getLiveCatalogSnapshot() {
-  return cache.getOrSet('ai:catalog_snapshot_v4', 45000, async () => {
+  return cache.getOrSet('ai:catalog_snapshot_v7', 45000, async () => {
     const db = await getDb();
     const [rawTours, promos] = await Promise.all([
       db.collection('Tours')
@@ -158,34 +163,49 @@ async function getLiveCatalogSnapshot() {
 
     const tourLinesBrowse = tours.map((t, idx) => {
       const ref = `T${idx + 1}`;
-      const price = getTourStartingPrice(t);
+      const adult = getTourStartingPrice(t);
+      const child = toNumber(t.price?.child, Math.round(adult * 0.7));
+      const infant = toNumber(t.price?.infant, Math.round(adult * 0.2));
       const city = t.destination?.city || 'VN';
       const dur = getTourDurationText(t);
       const slug = t.slug || String(t._id);
-      return `- [Ref:${ref}] ${t.name} | ${city} (${dur}) | Giá ghép đoàn từ ${formatVnd(price)} | /tours/${slug}`;
+      return `- [Ref:${ref}] ${t.name} | ${city} (${dur}) | NL: ${formatVnd(adult)}, TE(2-11t): ${formatVnd(child)}, Em bé(<2t): ${formatVnd(infant)} | /tours/${slug}`;
     });
 
     const tourLinesWithSchedule = tours.map((t, idx) => {
       const ref = `T${idx + 1}`;
-      const price = getTourStartingPrice(t);
+      const adult = getTourStartingPrice(t);
+      const child = toNumber(t.price?.child, Math.round(adult * 0.7));
+      const infant = toNumber(t.price?.infant, Math.round(adult * 0.2));
       const city = t.destination?.city || 'VN';
       const dur = getTourDurationText(t);
       const slug = t.slug || String(t._id);
-      const deps = (depLists[idx] || []).slice(0, 2);
+      const deps = depLists[idx] || [];
       const depBrief = deps.map((d) => (
-        d.poolStatus === 'Guaranteed'
-          ? `${d.dateDisplay} (Đủ đoàn: ${d.enrolledCount} khách)`
-          : `${d.dateDisplay} (Ghép đoàn: ${d.enrolledCount}/${d.minGroupSize} khách)`
+        d.poolStatus === 'SoldOut'
+          ? `${d.dateDisplay}(Hết chỗ)`
+          : (d.poolStatus === 'Guaranteed'
+            ? `${d.dateDisplay}(Đủ đoàn ${d.enrolledCount}k, còn ${d.remainingSeats} chỗ)`
+            : `${d.dateDisplay}(Đang ghép ${d.enrolledCount}/${d.minGroupSize}k, cần thêm ${d.neededForGuarantee}k đủ đoàn, còn ${d.remainingSeats} chỗ)`)
       )).join('; ');
-      return `- [Ref:${ref}] ${t.name} | ${city} (${dur}) | ${formatVnd(price)} | Lịch: ${depBrief} | /tours/${slug}`;
+      return `- [${ref}] ${t.name} | ${city} (${dur}) | NL:${formatVnd(adult)}, TE(2-11t):${formatVnd(child)}, Bé(<2t):${formatVnd(infant)} | Lịch: ${depBrief || 'Chưa mở'} | /tours/${slug}`;
     });
+
+    const poolingDigestLines = tours.map((t) => {
+      const deps = (departuresByTourId.get(String(t._id)) || []).filter((d) => d.poolStatus === 'Pooling');
+      if (deps.length === 0) return '';
+      const shortDates = deps.map((d) => `${d.dateDisplay} (${d.enrolledCount}/${d.minGroupSize}k, thiếu ${d.neededForGuarantee})`).join('; ');
+      const shortName = String(t.name || '').split('–')[0].trim() || t.name;
+      const city = t.destination?.city || '';
+      return `- ${shortName}${city && !shortName.toLowerCase().includes(city.toLowerCase()) ? ` (${city})` : ''}: ${shortDates}`;
+    }).filter(Boolean);
 
     const promoLines = promos.map((p) => {
       const pct = toNumber(p.discountPercentage, 0);
       const flat = toNumber(p.discountValue, 0);
       const benefit = pct > 0 ? `Giảm ${pct}%` : (flat > 0 ? `Giảm ${formatVnd(flat)}` : 'Ưu đãi đặc biệt');
       const minSpend = toNumber(p.minimumSpend, 0);
-      return `- Mã ${p.code}: ${p.title || p.name || benefit} (${benefit}${minSpend > 0 ? `, đơn tối thiểu ${formatVnd(minSpend)}` : ''}, hạn đến ${formatDate(p.validTo)})`;
+      return `- Mã ${p.code}: ${benefit}${minSpend > 0 ? ` (đơn từ ${formatVnd(minSpend)})` : ''}, đến ${formatDate(p.validTo)}`;
     });
 
     return {
@@ -193,6 +213,7 @@ async function getLiveCatalogSnapshot() {
       promos,
       tourLines: tourLinesWithSchedule,
       tourLinesBrowse,
+      poolingDigestLines,
       promoLines,
       departuresByTourId,
       refToTour
@@ -260,40 +281,123 @@ function formatLiveOpsBulletin(opsSummary) {
   ].filter(Boolean).join('\n');
 }
 
+const STOP_WORDS_VI = new Set([
+  'tour', 'nao', 'co', 'di', 'khong', 'cho', 'toi', 'hoi', 'xem', 'goi', 'du', 'lich',
+  'thang', 'ngay', 'nam', 'khach', 'nguoi', 'doan', 'nhung', 'cac', 'cua', 'vao', 'thi',
+  'la', 'va', 've', 'gia', 'bao', 'nhieu', 'dat', 'muon', 'con', 'them', 'thieu', 'ghep',
+  'rieng', 'em', 'be', 'tre', 'lon', 'nho', 'tuoi', 'hai', 'mot', 'bon', 'sau', 'dinh',
+  'gia', 'dinh', 'gom', 'vo', 'chong', 'dua', 'free', 'mien', 'phi', 'cuoi', 'dau', 'giua',
+  'chi', 'dang', 'nay', 'kia', 'gio', 'hien', 'sao', 'nhu', 'the', 'day', 'moi', 'thoi'
+]);
+
+function normalizeText(str) {
+  return slugify(String(str || '')).replace(/-/g, ' ').trim();
+}
+
+function matchTourInText(rawText, catalog) {
+  const norm = normalizeText(rawText);
+  if (!norm) return null;
+  const words = norm.split(/\s+/).filter((w) => w.length >= 2 && !STOP_WORDS_VI.has(w));
+  if (words.length === 0) return null;
+
+  let bestTour = null;
+  let bestScore = 0;
+
+  for (const t of catalog.tours) {
+    const cityNorm = normalizeText(t.destination?.city || '');
+    const regionNorm = normalizeText(t.destination?.region || '');
+    const nameNorm = normalizeText(t.name || '');
+    const hay = `${nameNorm} ${cityNorm} ${regionNorm}`;
+    let score = 0;
+
+    if (cityNorm && cityNorm.length >= 3 && norm.includes(cityNorm)) {
+      score += 10;
+    }
+
+    // Match 2-word Vietnamese landmarks cleanly (e.g. "trang an", "hoi an", "ha long", "tam coc", "hang mua", "ba na", "hon mun")
+    const nameWords = nameNorm.split(/\s+/).filter((w) => w.length >= 2 && !STOP_WORDS_VI.has(w));
+    for (let i = 0; i < nameWords.length - 1; i++) {
+      const bigram = `${nameWords[i]} ${nameWords[i + 1]}`;
+      if (norm.includes(bigram)) score += 8;
+    }
+
+    // Match distinctive single tokens (e.g. "fansipan", "sapa", "vinwonders", "hue")
+    let tokenHits = 0;
+    for (const w of words) {
+      if (w.length >= 3 && nameWords.includes(w)) {
+        tokenHits += 1;
+      }
+    }
+    if (tokenHits >= 2) score += tokenHits * 3;
+    else if (tokenHits === 1 && words.some((w) => ['sapa', 'fansipan', 'hue', 'vinwonders', 'sunset'].includes(w) && hay.includes(w))) {
+      score += 6;
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestTour = t;
+    }
+  }
+
+  return bestScore >= 6 ? bestTour : null;
+}
+
 function buildSystemPrompt(catalog, currentTourText, opsSummary, lang, cleanMsg = '', promptCtx = {}) {
   const isEn = lang === 'en';
+  const now = new Date();
+  const todayDisplay = formatDate(now);
+  const todayWeekday = WEEKDAYS_VI[now.getDay()] || '';
+  const todayYear = now.getFullYear();
+
   const showScheduleData = Boolean(promptCtx.showScheduleData);
-  const sourceLines = showScheduleData ? catalog.tourLines : (catalog.tourLinesBrowse || catalog.tourLines);
-  const qNorm = slugify(cleanMsg || '').replace(/-/g, ' ');
-  const qWords = qNorm.split(/\s+/).filter((w) => w.length >= 2);
-  let selectedTourLines = sourceLines;
-  if (selectedTourLines.length > 10) {
+  const isAllToursPool = Boolean(promptCtx.isAllToursPool);
+  const matchedTour = promptCtx.matchedTour || null;
+  const includePromos = Boolean(promptCtx.includePromos);
+
+  // Token-efficient scoped tour feed: stays under ~900 prompt tokens so multi-turn chats NEVER hit Groq 8k TPM!
+  let tourBlock = '';
+  if (isAllToursPool) {
+    tourBlock = `[CÁC ĐOÀN ĐANG THIẾU KHÁCH TOÀN HỆ THỐNG (CHƯA ĐỦ 6 KHÁCH)]\n${(catalog.poolingDigestLines || []).join('\n') || '- Hiện tất cả đoàn đã đủ khách.'}`;
+  } else if (matchedTour) {
+    const idx = catalog.tours.findIndex((t) => String(t._id) === String(matchedTour._id));
+    const sourceLines = showScheduleData ? catalog.tourLines : (catalog.tourLinesBrowse || catalog.tourLines);
+    const focused = idx >= 0 ? [sourceLines[idx]] : sourceLines.slice(0, 3);
+    tourBlock = `[TOUR ĐANG TRAO ĐỔI]\n${focused.join('\n')}`;
+  } else {
+    const sourceLines = showScheduleData ? catalog.tourLines : (catalog.tourLinesBrowse || catalog.tourLines);
+    const qNorm = normalizeText(cleanMsg);
+    const qWords = qNorm.split(/\s+/).filter((w) => w.length >= 2 && !STOP_WORDS_VI.has(w));
     const matched = [];
     const rest = [];
     catalog.tours.forEach((t, i) => {
-      const hay = slugify(`${t.name || ''} ${t.destination?.city || ''} ${t.destination?.region || ''}`).replace(/-/g, ' ');
+      const hay = normalizeText(`${t.name || ''} ${t.destination?.city || ''} ${t.destination?.region || ''}`);
       if (qWords.some((w) => hay.includes(w))) matched.push(sourceLines[i]);
       else rest.push(sourceLines[i]);
     });
-    selectedTourLines = [...matched, ...rest].slice(0, 10);
+    const selected = (matched.length > 0 ? matched.slice(0, 4) : rest.slice(0, 6));
+    tourBlock = `[TOUR MỞ BÁN]\n${selected.join('\n') || '- Chưa có tour.'}`;
   }
-  const selectedPromos = catalog.promoLines.slice(0, 5);
-  const opsBulletin = showScheduleData || promptCtx.asksOngoingStats ? formatLiveOpsBulletin(opsSummary) : '';
+
+  const opsBulletin = promptCtx.asksOngoingStats ? formatLiveOpsBulletin(opsSummary) : '';
+  const promoBlock = includePromos
+    ? `[MÃ ƯU ĐÃI]\n${catalog.promoLines.slice(0, 5).join('\n') || '- Chưa có mã.'}`
+    : '';
 
   return [
     isEn
-      ? 'You are HV Travel Virtual Assistant — concise travel booking specialist with real-time departure & group-join pricing knowledge.'
-      : 'Bạn là Trợ lý tư vấn & đặt tour HV Travel — tư vấn tuyến tour, kiểm tra lịch khởi hành theo ngày khách chọn, báo giá ghép đoàn/đoàn riêng minh bạch và tạo đơn ngay trên khung chat.',
-    'ĐỊNH DẠNG BẮT BUỘC: Chỉ trả lời bằng văn xuôi ngắn và gạch đầu dòng (- ), tối đa 140 từ. TUYỆT ĐỐI KHÔNG kẻ bảng Markdown (|---|), KHÔNG dùng thẻ HTML (<br>), KHÔNG in mã nội bộ (Ref/ID), không emoji, không nhắc công nghệ. Hotline: 1900 1808. Trang: /tours, /promotions, /lookup, /portal.',
-    'HỎI TOUR CHUNG: Nếu khách CHỈ mới hỏi gợi ý/danh sách tour (VD: "Ninh Bình có tour nào", "gợi ý tour biển") mà CHƯA hỏi lịch khởi hành và CHƯA chọn ngày đi -> CHỈ giới thiệu tên tour, thời lượng, giá ghép đoàn từ bao nhiêu, link /tours/... rồi hỏi khách dự kiến khởi hành ngày nào và đi mấy khách. TUYỆT ĐỐI KHÔNG nói tình trạng ghép đoàn và KHÔNG gắn <<<DEPARTURE_CHECK>>> hay <<<BOOKING_DRAFT>>>.',
-    'CHÍNH SÁCH GIÁ ĐOÀN RIÊNG & GHÉP ĐOÀN: Giá niêm yết là giá ghép đoàn (tối thiểu 6 khách). Khi khách chọn ngày chưa có đoàn (0 khách) hoặc ít khách: (1) Chuyển sang ngày gần nhất đã đủ đoàn giữ nguyên giá gốc; (2) Chốt đi ĐOÀN RIÊNG đúng ngày khách chọn (xe & HDV riêng) áp dụng phụ thu tổ chức đoàn riêng: +35% cho 1-2 khách, +20% cho 3-4 khách, +10% cho 5 khách, 0% từ 6 khách trở lên; (3) Mở chờ ghép đoàn giữ nguyên giá gốc.',
-    'GHÉP ĐOÀN / CHỌN NGÀY: CHỈ gắn marker <<<DEPARTURE_CHECK>>>{"tourRef":"T1","date":"YYYY-MM-DD"}<<<END_DEPARTURE_CHECK>>> khi khách hỏi lịch khởi hành, hỏi tình trạng đoàn hoặc nêu ngày dự kiến đi mà chưa chốt phương án.',
-    'ĐẶT TOUR: Khi khách yêu cầu đặt tour hoặc đã chốt phương án (ngày đủ đoàn / ghép đoàn / đoàn riêng), xác nhận gọn kèm marker cuối câu: <<<BOOKING_DRAFT>>>{"tourRef":"T1","adults":2,"children":0,"infants":0,"startDate":"YYYY-MM-DD","couponCode":"","joinMode":"JoinGuaranteed|GroupJoin|PrivateRequest","paymentPlan":"Full100|Deposit30"}<<<END_BOOKING_DRAFT>>>',
+      ? `TODAY: ${todayDisplay} (${todayYear}). You are HV Travel Assistant.`
+      : `HÔM NAY: ${todayWeekday}, ngày ${todayDisplay} (năm ${todayYear}). Bạn là Trợ lý tư vấn & đặt tour HV Travel.`,
+    `TRUNG THỰC DỮ LIỆU: Chỉ báo ĐÚNG ngày khởi hành (sau ${todayDisplay}), số khách và giá trong dữ liệu bên dưới. TUYỆT ĐỐI KHÔNG bịa ngày, năm quá khứ (2024/2025) hay ngày đã qua.`,
+    'ĐỊNH DẠNG: Gạch đầu dòng (- ) rõ ràng, tối đa 135 từ. KHÔNG bảng Markdown (|---|), KHÔNG thẻ HTML (<br>), KHÔNG in mã Ref/ID, không emoji, không viết từ tiếng Anh ("infant", "pooling"). Chỉ chèn link /tours/... khi giới thiệu tour. Hotline: 1900 1808.',
+    'GIÁ THEO TUỔI (KHÔNG MIỄN PHÍ): Người lớn (≥12t) = giá NL; Trẻ em (2–11t) = giá TE (~70%); Em bé (<2t) = giá Bé (~20%). Khi khách nói "2 tuổi", giải thích rõ mốc 2–11t tính giá Trẻ em (còn <2t mới tính giá Em bé).',
+    'GHÉP ĐOÀN vs ĐOÀN RIÊNG: MẶC ĐỊNH luôn báo GIÁ GHÉP ĐOÀN (0% phụ thu) cho mọi nhóm 1–5 khách. CHỈ tính phụ thu đoàn riêng (+35% cho 1–2k, +20% cho 3–4k, +10% cho 5k, 0% từ 6k — tính trên tiền NL+TE) khi khách hỏi/chọn đi đoàn riêng hoặc chốt ngày chưa có đoàn (0 khách). KHÔNG tự ép sang đoàn riêng khi khách chỉ hỏi giá!',
+    'MARKER: Hỏi tour chung ("X có tour nào") -> KHÔNG gắn marker. Hỏi lịch 1 tour cụ thể hoặc ngày cụ thể chưa chốt -> cuối câu gắn <<<DEPARTURE_CHECK>>>{"tourRef":"T1","date":"YYYY-MM-DD"}<<<END_DEPARTURE_CHECK>>>. Muốn đặt/đã chốt -> <<<BOOKING_DRAFT>>>{"tourRef":"T1","adults":2,"children":0,"infants":0,"startDate":"YYYY-MM-DD","couponCode":"","joinMode":"JoinGuaranteed|GroupJoin|PrivateRequest","paymentPlan":"Full100|Deposit30"}<<<END_BOOKING_DRAFT>>>',
+    promptCtx.pricingGuideNote || '',
     promptCtx.customDateNote || '',
     opsBulletin,
     currentTourText,
-    `[TOUR MỞ BÁN]\n${selectedTourLines.join('\n') || '- Chưa có tour.'}`,
-    `[MÃ ƯU ĐÃI]\n${selectedPromos.join('\n') || '- Chưa có mã.'}`
+    tourBlock,
+    promoBlock
   ].filter(Boolean).join('\n');
 }
 
@@ -335,16 +439,24 @@ function extractDateFromText(text, departures = []) {
 }
 
 function findMentionedTour(text, history, catalog, currentTour) {
-  const combinedRaw = `${text || ''} ${(Array.isArray(history) ? history.slice(-4).map((m) => m.content || '').join(' ') : '')}`;
-  const combinedNorm = slugify(combinedRaw).replace(/-/g, ' ');
-  const byCityOrName = catalog.tours.find((t) => {
-    const cityNorm = slugify(t.destination?.city || '').replace(/-/g, ' ');
-    const nameNorm = slugify(t.name || '').replace(/-/g, ' ');
-    if (cityNorm && cityNorm.length >= 3 && combinedNorm.includes(cityNorm)) return true;
-    const tokens = nameNorm.split(/\s+/).filter((w) => w.length >= 3);
-    return tokens.filter((w) => combinedNorm.includes(w)).length >= 2;
-  });
-  return byCityOrName || currentTour || catalog.tours[0] || null;
+  // 1. Prioritize explicit destination/landmark match in the CURRENT user message first
+  const directCurrent = matchTourInText(text, catalog);
+  if (directCurrent) return { tour: directCurrent, matchedCurrent: true, matchedExplicit: true };
+
+  // 2. Fall back to recent conversation history (most recent turn first)
+  if (Array.isArray(history)) {
+    for (let i = history.length - 1; i >= Math.max(0, history.length - 4); i--) {
+      const m = history[i];
+      if (!m || !m.content) continue;
+      const hit = matchTourInText(m.content, catalog);
+      if (hit) return { tour: hit, matchedCurrent: false, matchedExplicit: true };
+    }
+  }
+
+  // 3. Fall back to current tour detail page context if user is browsing /tours/:slug
+  if (currentTour) return { tour: currentTour, matchedCurrent: false, matchedExplicit: true };
+
+  return { tour: catalog.tours[0] || null, matchedCurrent: false, matchedExplicit: false };
 }
 
 async function resolveTourDepartures(tour, catalog, currentTourCtx) {
@@ -480,16 +592,49 @@ function hydrateBookingDraft(rawDraft, tour, departures, customerUser) {
   };
 }
 
+function extractPartyFromText(str) {
+  const lower = String(str || '').toLowerCase();
+  const adultMatch = lower.match(/(\d+)\s*(người lớn|khách|người|adult)/i);
+  const coupleMatch = /(tôi và vợ|vợ chồng|2 vợ chồng|hai vợ chồng|hai anh em|2 anh em)/i.test(lower);
+  const childMatch = lower.match(/(\d+)\s*(trẻ em|đứa con|bé|con nhỏ|child)/i);
+  const infantMatch = lower.match(/(\d+)\s*(em bé|sơ sinh|dưới 2 tuổi|infant)/i);
+  return {
+    hasAdult: Boolean(adultMatch || coupleMatch),
+    adults: adultMatch ? parseInt(adultMatch[1], 10) : (coupleMatch ? 2 : null),
+    hasChild: Boolean(childMatch),
+    children: childMatch ? parseInt(childMatch[1], 10) : null,
+    hasInfant: Boolean(infantMatch),
+    infants: infantMatch ? parseInt(infantMatch[1], 10) : null
+  };
+}
+
 function detectIntentFromMessage(cleanMsg, history, catalog, currentTourCtx) {
   const lower = String(cleanMsg || '').toLowerCase();
-  const asksScheduleOrPool = /(lịch khởi hành|lịch đoàn|chuyến nào|đủ đoàn|ghép đoàn|bao nhiêu khách|ít khách|còn chỗ|ngày đi|ngày khởi hành|tình trạng đoàn|chọn ngày|kiểm tra ngày|departure|schedule|group)/i.test(lower);
-  const explicitDecision = /(chuyển sang ngày|chọn ngày đã đủ đoàn|giữ ngày này|ghép đoàn linh hoạt|vẫn đi ngày|đặt đoàn riêng|đi đoàn riêng|chốt đi riêng|đoàn riêng|chốt ngày|xác nhận ngày|chọn chuyến|mở chờ ghép)/i.test(lower);
-  const wantsBook = explicitDecision || /(đặt tour|đặt ngay|đặt giúp|đặt chỗ|giữ chỗ|đăng ký tour|tạo đơn|book tour|book this|book now)/i.test(lower);
-  const tour = findMentionedTour(cleanMsg, history, catalog, currentTourCtx.tour);
+  const asksAllToursPool = /(những đoàn nào|các đoàn nào|có đoàn nào|có những đoàn|tour nào.*thiếu|tất cả.*đoàn)/i.test(lower);
+  const asksPricingOrKids = /(giá cả|giá sao|giá thế nào|bao nhiêu tiền|chi phí|tính giá|báo giá|free|miễn phí|trẻ em|con nhỏ|em bé|tuổi)/i.test(lower);
+  const asksScheduleOrPool = asksAllToursPool || /(lịch khởi hành|lịch đoàn|chuyến nào|đoàn nào|đủ đoàn|ghép đoàn|thiếu người|thiếu khách|chưa đủ|bao nhiêu khách|ít khách|còn chỗ|ngày đi|ngày nào|ngày khởi hành|tình trạng đoàn|chọn ngày|kiểm tra ngày|tháng\s*\d{1,2}|cuối tháng|đầu tháng|giữa tháng|tuần sau|tuần tới|cuối tuần|departure|schedule|group)/i.test(lower);
+  const isHypotheticalQuote = /\bnếu\b/i.test(lower) && /(giá|bao nhiêu|thế nào|tính sao|sao\??$)/i.test(lower);
+  const explicitDecision = !isHypotheticalQuote && /(chuyển sang ngày|chọn ngày đã đủ đoàn|giữ ngày này|ghép đoàn linh hoạt|vẫn đi ngày|đặt đoàn riêng|đi đoàn riêng|chốt đi riêng|đoàn riêng|chốt ngày|xác nhận ngày|chọn chuyến|mở chờ ghép)/i.test(lower);
+  const wantsBook = explicitDecision || (!isHypotheticalQuote && /(đặt tour|đặt ngay|đặt giúp|đặt chỗ|giữ chỗ|đăng ký tour|tạo đơn|book tour|book this|book now)/i.test(lower));
 
-  const adultMatch = lower.match(/(\d+)\s*(người lớn|khách|người|adult)/i);
-  const childMatch = lower.match(/(\d+)\s*(trẻ em|bé|child)/i);
-  const infantMatch = lower.match(/(\d+)\s*(em bé|sơ sinh|infant)/i);
+  const tourMatch = findMentionedTour(cleanMsg, history, catalog, currentTourCtx.tour);
+  const tour = tourMatch.tour;
+
+  // Extract party size from current turn; scan up to last 10 history turns in memory (0 token cost!) so family size never drops mid-conversation
+  const curParty = extractPartyFromText(cleanMsg);
+  let adults = curParty.adults;
+  let children = curParty.children;
+  let infants = curParty.infants;
+  if ((!curParty.hasAdult || !curParty.hasChild) && Array.isArray(history)) {
+    const userTurns = history.filter((m) => m && m.role === 'user' && m.content).slice(-10).reverse();
+    for (const ut of userTurns) {
+      const hp = extractPartyFromText(ut.content);
+      if (adults === null && hp.adults !== null) adults = hp.adults;
+      if (children === null && hp.children !== null) children = hp.children;
+      if (infants === null && hp.infants !== null) infants = hp.infants;
+    }
+  }
+
   const promoMatch = catalog.promos.find((p) => p.code && lower.includes(String(p.code).toLowerCase()));
   const joinMode = /(đoàn riêng|đi riêng|riêng tư|private)/i.test(lower)
     ? 'PrivateRequest'
@@ -499,13 +644,18 @@ function detectIntentFromMessage(cleanMsg, history, catalog, currentTourCtx) {
   const paymentPlan = /(cọc|30%|đặt cọc|deposit)/i.test(lower) ? 'Deposit30' : 'Full100';
 
   return {
+    asksAllToursPool,
+    asksPricingOrKids,
     asksScheduleOrPool,
+    isHypotheticalQuote,
     explicitDecision,
     wantsBook,
     tour,
-    adults: adultMatch ? parseInt(adultMatch[1], 10) : 2,
-    children: childMatch ? parseInt(childMatch[1], 10) : 0,
-    infants: infantMatch ? parseInt(infantMatch[1], 10) : 0,
+    matchedCurrentTour: tourMatch.matchedCurrent,
+    matchedExplicitTour: tourMatch.matchedExplicit,
+    adults: adults !== null ? adults : 2,
+    children: children !== null ? children : 0,
+    infants: infants !== null ? infants : 0,
     couponCode: promoMatch ? promoMatch.code : '',
     joinMode,
     paymentPlan
@@ -543,10 +693,12 @@ async function parseMarkersAndHydrate(rawReply, cleanMsg, history, catalog, curr
   const departures = await resolveTourDepartures(resolvedTour, catalog, currentTourCtx);
   const extractedDate = extractDateFromText(cleanMsg, departures);
 
-  // HARD BROWSE GUARD: If the user is only browsing/asking what tours exist (no schedule question, no booking request, no date picked),
-  // NEVER hijack the reply with an unsolicited group-join or booking card!
+  // HARD BROWSE / GENERAL-QUESTION GUARD:
+  // 1) Pure browse ("ninh bình có tour nào") -> NEVER attach departure/booking cards.
+  // 2) Broad company-wide pooling question ("tháng 12 có những đoàn nào đang thiếu người") with NO specific tour mentioned in current message -> do NOT attach a single random tour card!
   const hasScheduleOrBookingIntent = Boolean(intent.asksScheduleOrPool || intent.wantsBook || extractedDate);
-  if (!hasScheduleOrBookingIntent) {
+  const isBroadAllToursQuery = Boolean(intent.asksAllToursPool && !intent.matchedCurrentTour && !currentTourCtx.tour);
+  if (!hasScheduleOrBookingIntent || isBroadAllToursQuery) {
     return {
       reply: cleanReply,
       bookingDraft: null,
@@ -576,7 +728,12 @@ async function parseMarkersAndHydrate(rawReply, cleanMsg, history, catalog, curr
       }, resolvedTour, departures, customerUser);
     }
   } else if (depMarker) {
-    departureDecision = buildDepartureDecision(resolvedTour, departures, extractedDate || depMarker.date, intent.adults, intent.children);
+    // Only open a single-date pooling decision card when user picked a specific date; otherwise list upcoming schedule cleanly
+    const depTargetDate = extractedDate || (depMarker.date && departures.some((d) => d.dateIso === depMarker.date) ? depMarker.date : '');
+    departureDecision = buildDepartureDecision(resolvedTour, departures, depTargetDate, intent.adults, intent.children);
+    if (!extractedDate && departureDecision) {
+      departureDecision.needsGroupDecision = false;
+    }
   } else if (intent.wantsBook && resolvedTour) {
     const chosenDep = (extractedDate && departures.find((d) => d.dateIso === extractedDate)) || null;
     const isNoGroup = Boolean(extractedDate && !chosenDep);
@@ -594,8 +751,15 @@ async function parseMarkersAndHydrate(rawReply, cleanMsg, history, catalog, curr
         paymentPlan: intent.paymentPlan
       }, resolvedTour, departures, customerUser);
     }
-  } else if ((intent.asksScheduleOrPool || extractedDate) && resolvedTour) {
-    departureDecision = buildDepartureDecision(resolvedTour, departures, extractedDate, intent.adults, intent.children);
+  } else if ((intent.asksScheduleOrPool || extractedDate) && resolvedTour && intent.matchedExplicitTour) {
+    // If user only asked general pricing/kids question ("cuối tháng 12... 2 con nhỏ giá thế nào") without picking a date,
+    // keep the schedule list card clean (or skip forcing a single pooling alert)
+    if (extractedDate || /(lịch khởi hành|lịch đoàn|chuyến nào|đủ đoàn|ghép đoàn|thiếu người|thiếu khách|ngày nào|tình trạng đoàn|kiểm tra ngày)/i.test(cleanMsg)) {
+      departureDecision = buildDepartureDecision(resolvedTour, departures, extractedDate, intent.adults, intent.children);
+      if (!extractedDate && departureDecision) {
+        departureDecision.needsGroupDecision = false;
+      }
+    }
   }
 
   return {
@@ -625,6 +789,49 @@ async function buildFallbackReply(cleanMsg, history, catalog, currentTourCtx, op
   const departures = await resolveTourDepartures(tour, catalog, currentTourCtx);
   const mentionedDate = extractDateFromText(cleanMsg, departures);
 
+  // Company-wide pooling query across ALL tours (e.g. "tháng 12 có những đoàn nào đang thiếu người")
+  if (intent.asksAllToursPool && !intent.matchedCurrentTour && !currentTourCtx.tour) {
+    const monthMatch = q.match(/tháng\s*(\d{1,2})/i);
+    const targetMonth = monthMatch ? monthMatch[1].padStart(2, '0') : '';
+    const poolLines = [];
+    for (const t of catalog.tours) {
+      const deps = catalog.departuresByTourId?.get(String(t._id)) || [];
+      const pooling = deps.filter((d) => d.poolStatus === 'Pooling' && (!targetMonth || d.dateIso.slice(5, 7) === targetMonth));
+      if (pooling.length > 0) {
+        const datesStr = pooling.map((d) => `${d.dateDisplay} (${d.enrolledCount}/${d.minGroupSize} khách, thiếu ${d.neededForGuarantee})`).join('; ');
+        poolLines.push(`- **${t.name}**: ${datesStr}`);
+      }
+    }
+    return {
+      reply: poolLines.length > 0
+        ? `Các đoàn đang mở ghép (chưa đủ 6 khách)${targetMonth ? ` trong tháng ${parseInt(targetMonth, 10)}` : ''}:\n${poolLines.slice(0, 8).join('\n')}\n\nBạn muốn kiểm tra chi tiết hoặc giữ chỗ tuyến nào?`
+        : 'Hiện tất cả các chuyến mở lịch đều đã đủ đoàn khởi hành. Bạn muốn xem lịch tuyến nào?',
+      bookingDraft: null,
+      departureDecision: null
+    };
+  }
+
+  // Family / child pricing inquiry without explicit booking yet
+  if (tour && intent.asksPricingOrKids && !intent.wantsBook && !mentionedDate) {
+    const adult = getTourStartingPrice(tour);
+    const child = toNumber(tour.price?.child, Math.round(adult * 0.7));
+    const infant = toNumber(tour.price?.infant, Math.round(adult * 0.2));
+    const a = intent.adults || 2;
+    const kids = intent.children || 2;
+    const totalAsChildren = a * adult + kids * child;
+    const totalAsInfants = a * adult + kids * infant;
+    const depBrief = departures.slice(0, 4).map((d) => (
+      d.poolStatus === 'Guaranteed'
+        ? `${d.dateDisplay} (đủ đoàn ${d.enrolledCount} khách)`
+        : `${d.dateDisplay} (đang ghép ${d.enrolledCount}/${d.minGroupSize} khách)`
+    )).join(', ');
+    return {
+      reply: `Bảng giá ghép đoàn **${tour.name}** (áp dụng giá gốc, không phụ thu):\n- Người lớn (từ 12 tuổi): **${formatVnd(adult)}**/khách\n- Trẻ em (2–11 tuổi): **${formatVnd(child)}**/khách (không miễn phí)\n- Em bé (dưới 2 tuổi): **${formatVnd(infant)}**/bé (không miễn phí hoàn toàn)\n- Ước tính cho ${a} người lớn + ${kids} trẻ em (2–11t): **${formatVnd(totalAsChildren)}** (nếu 2 bé dưới 2 tuổi: **${formatVnd(totalAsInfants)}**)\n- Lịch khởi hành sẵn có: ${depBrief}\n\nBạn muốn chọn ngày khởi hành cụ thể nào để tôi kiểm tra chỗ và giữ suất?`,
+      bookingDraft: null,
+      departureDecision: null
+    };
+  }
+
   if (tour && (intent.asksScheduleOrPool || intent.wantsBook || mentionedDate)) {
     const matchedDep = mentionedDate ? departures.find((d) => d.dateIso === mentionedDate) : null;
     const isNoGroup = Boolean(mentionedDate && !matchedDep);
@@ -652,8 +859,8 @@ async function buildFallbackReply(cleanMsg, history, catalog, currentTourCtx, op
       };
     }
 
-    // Case 1B: User picked a pooling date (low enrollment) and hasn't decided yet
-    if (selectedDep && selectedDep.poolStatus === 'Pooling' && !intent.explicitDecision) {
+    // Case 1B: User picked a pooling date explicitly (mentionedDate) and hasn't decided yet
+    if (mentionedDate && selectedDep && selectedDep.poolStatus === 'Pooling' && !intent.explicitDecision) {
       const decision = buildDepartureDecision(tour, departures, selectedDep.dateIso, intent.adults, intent.children);
       const pq = decision.privateQuote;
       const altText = decision.nearestGuaranteed
@@ -669,12 +876,19 @@ async function buildFallbackReply(cleanMsg, history, catalog, currentTourCtx, op
       };
     }
 
-    // Case 2: User asked about schedule/departures generally (without booking intent yet)
+    // Case 2: User asked about schedule/pooling dates generally for this tour (without picking a specific day yet)
     if (intent.asksScheduleOrPool && !intent.wantsBook && !intent.explicitDecision) {
       const decision = buildDepartureDecision(tour, departures, mentionedDate, intent.adults, intent.children);
-      const lines = departures.slice(0, 4).map((d) => `- ${formatDepartureSummary(d)}`);
+      if (!mentionedDate && decision) decision.needsGroupDecision = false;
+      const asksOnlyPooling = /(thiếu người|thiếu khách|chưa đủ|đang mở ghép)/i.test(q);
+      const filteredDeps = asksOnlyPooling ? departures.filter((d) => d.poolStatus === 'Pooling') : departures.slice(0, 4);
+      const lines = filteredDeps.map((d) => `- ${formatDepartureSummary(d)}`);
       return {
-        reply: `Lịch khởi hành gần nhất của **${tour.name}**:\n${lines.join('\n')}\n\nBạn có thể bấm chọn 1 chuyến có sẵn hoặc chọn ngày khởi hành bất kỳ ở ô chọn ngày bên dưới.`,
+        reply: (asksOnlyPooling
+          ? `Các ngày đang mở ghép (chưa đủ 6 khách) của **${tour.name}**:\n`
+          : `Lịch khởi hành gần nhất của **${tour.name}**:\n`)
+          + (lines.length ? lines.join('\n') : '- Hiện tất cả chuyến đã đủ đoàn khởi hành.')
+          + '\n\nBạn có thể bấm chọn 1 chuyến có sẵn hoặc chọn ngày khởi hành bất kỳ ở ô chọn ngày bên dưới.',
         bookingDraft: null,
         departureDecision: decision
       };
@@ -785,16 +999,16 @@ async function askGroqAssistant({ message, history = [], currentPath = '', lang 
     };
   }
 
-  // Strictly cap history turns and combined char length (prevents multi-conversation history-stuffing token burn)
+  // Strictly cap history turns and combined char length (keeps prompt compact under Groq 8k TPM!)
   const safeHistory = [];
   if (Array.isArray(history)) {
-    let charBudget = 800;
+    let charBudget = 750;
     const recent = history
       .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
       .slice(-4);
     for (const m of recent) {
       if (charBudget <= 0) break;
-      const snippet = m.content.trim().slice(0, Math.min(220, charBudget));
+      const snippet = m.content.trim().slice(0, Math.min(210, charBudget));
       if (snippet) {
         safeHistory.push({ role: m.role, content: snippet });
         charBudget -= snippet.length;
@@ -802,16 +1016,34 @@ async function askGroqAssistant({ message, history = [], currentPath = '', lang 
     }
   }
 
-  // Pre-analyze intent & custom date so the system prompt gives Groq ONLY relevant context
-  // (prevents unsolicited group-join chatter on simple tour-browsing queries, and provides exact private surcharge quotes on custom dates)
-  const preIntent = detectIntentFromMessage(cleanMsg, safeHistory, catalog, currentTourCtx);
+  // Pre-analyze intent & custom date using FULL history in memory (0 extra LLM tokens) so family size & tour context stay 100% accurate
+  const preIntent = detectIntentFromMessage(cleanMsg, history, catalog, currentTourCtx);
   const preDeps = await resolveTourDepartures(preIntent.tour, catalog, currentTourCtx);
   const preDate = extractDateFromText(cleanMsg, preDeps);
   const asksOngoingStats = /(đang diễn ra|đang chạy|đang đi hôm nay|hôm nay có đoàn|bao nhiêu đoàn|mấy đoàn|tình hình đoàn|đoàn hiện tại)/i.test(cleanMsg.toLowerCase());
-  const showScheduleData = Boolean(preIntent.asksScheduleOrPool || preIntent.wantsBook || preDate);
+  const isAllToursPool = Boolean(preIntent.asksAllToursPool && !preIntent.matchedCurrentTour && !currentTourCtx.tour);
+  const showScheduleData = Boolean(preIntent.asksScheduleOrPool || preIntent.asksPricingOrKids || preIntent.wantsBook || preDate);
+  const includePromos = Boolean(preIntent.wantsBook || /(mã|khuyến mãi|giảm giá|voucher|promo|coupon|ưu đãi)/i.test(cleanMsg));
+
+  let pricingGuideNote = '';
+  if (preIntent.asksPricingOrKids && preIntent.tour && preIntent.matchedExplicitTour && !isAllToursPool) {
+    const t = preIntent.tour;
+    const adult = getTourStartingPrice(t);
+    const child = toNumber(t.price?.child, Math.round(adult * 0.7));
+    const infant = toNumber(t.price?.infant, Math.round(adult * 0.2));
+    const a = preIntent.adults || 2;
+    const k = preIntent.children || 2;
+    const sharedWithChildren = a * adult + k * child;
+    const sharedWithInfants = a * adult + k * infant;
+    pricingGuideNote = [
+      `[TÍNH SẴN GIÁ GHÉP ĐOÀN: ${t.name}]`,
+      `- Giá gốc (0% phụ thu): NL=${formatVnd(adult)}, TE(2-11t)=${formatVnd(child)}, Bé(<2t)=${formatVnd(infant)}.`,
+      `- ${a} NL + ${k} TE (2-11t) = ${formatVnd(sharedWithChildren)}; ${a} NL + ${k} Bé (<2t) = ${formatVnd(sharedWithInfants)}.`
+    ].join('\n');
+  }
 
   let customDateNote = '';
-  if (preDate && preIntent.tour) {
+  if (preDate && preIntent.tour && !isAllToursPool) {
     const dec = buildDepartureDecision(preIntent.tour, preDeps, preDate, preIntent.adults, preIntent.children);
     if (dec && dec.selectedDeparture && (dec.noGroupOnDate || dec.selectedDeparture.poolStatus === 'Pooling')) {
       const sel = dec.selectedDeparture;
@@ -819,11 +1051,13 @@ async function askGroqAssistant({ message, history = [], currentPath = '', lang 
       const ng = dec.nearestGuaranteed;
       const statusLabel = dec.noGroupOnDate
         ? 'CHƯA CÓ ĐOÀN GHÉP (0 khách)'
-        : `ĐANG MỞ GHÉP ĐOÀN (${sel.enrolledCount}/${sel.minGroupSize} khách)`;
+        : `ĐANG MỞ GHÉP (${sel.enrolledCount}/${sel.minGroupSize} khách)`;
+      const billableCount = pq.adults + (pq.children || 0);
+      const partyDesc = `${pq.adults} NL${pq.children ? ` + ${pq.children} TE` : ''} (tổng ${billableCount} khách tính vé)`;
       customDateNote = [
-        `[KIỂM TRA NGÀY KHÁCH CHỌN: ${sel.dateDisplay} (${sel.weekdayVi})]`,
-        `- Tour: ${preIntent.tour.name} | Tình trạng: ${statusLabel}`,
-        `- Báo giá chuẩn cho ${pq.adults} người lớn${pq.children ? ` + ${pq.children} trẻ em` : ''}: Giá ghép đoàn = ${formatVnd(pq.sharedTotal)}${ng ? ` (ngày gần nhất đã đủ đoàn: ${ng.dateDisplay}, ${ng.enrolledCount} khách)` : ''}; Giá chốt đi ĐOÀN RIÊNG đúng ngày ${sel.dateDisplay} (phụ thu +${pq.surchargePct}%) = ${formatVnd(pq.privateTotal)} (chênh +${formatVnd(pq.extraCost)}).`
+        `[BÁO GIÁ CHÍNH XÁC NGÀY ${sel.dateDisplay} (${sel.weekdayVi}) — ${statusLabel}]`,
+        `- Nhóm ${partyDesc}: Giá ghép đoàn = ${formatVnd(pq.sharedTotal)}${ng ? ` (ngày gần nhất đã đủ đoàn: ${ng.dateDisplay})` : ''}.`,
+        `- Giá ĐOÀN RIÊNG đúng ngày ${sel.dateDisplay} (phụ thu +${pq.surchargePct}% cho ${billableCount} khách, cộng +${formatVnd(pq.extraCost)}) = TỔNG ${formatVnd(pq.privateTotal)}. (BẮT BUỘC dùng đúng con số tổng ${formatVnd(pq.privateTotal)} này, không tự nhân lại!)`
       ].join('\n');
     }
   }
@@ -833,7 +1067,11 @@ async function askGroqAssistant({ message, history = [], currentPath = '', lang 
       role: 'system',
       content: buildSystemPrompt(catalog, currentTourCtx.text, opsSummary, lang, cleanMsg, {
         showScheduleData,
+        isAllToursPool,
+        matchedTour: (!isAllToursPool && preIntent.matchedExplicitTour) ? preIntent.tour : null,
+        includePromos,
         asksOngoingStats,
+        pricingGuideNote,
         customDateNote
       })
     },
@@ -846,6 +1084,16 @@ async function askGroqAssistant({ message, history = [], currentPath = '', lang 
     const timer = setTimeout(() => controller.abort(), 15000);
 
     try {
+      const bodyPayload = {
+        model,
+        messages,
+        temperature: 0.15,
+        max_completion_tokens: isAllToursPool ? 950 : 750
+      };
+      if (model.startsWith('openai/gpt-oss')) {
+        bodyPayload.reasoning_effort = 'low';
+      }
+
       const response = await fetch(`${baseUrl}/chat/completions`, {
         method: 'POST',
         signal: controller.signal,
@@ -853,12 +1101,7 @@ async function askGroqAssistant({ message, history = [], currentPath = '', lang 
           'Content-Type': 'application/json',
           Authorization: `Bearer ${apiKey}`
         },
-        body: JSON.stringify({
-          model,
-          messages,
-          temperature: 0.2,
-          max_completion_tokens: 1200
-        })
+        body: JSON.stringify(bodyPayload)
       });
 
       if (!response.ok) {
@@ -876,7 +1119,7 @@ async function askGroqAssistant({ message, history = [], currentPath = '', lang 
 
       const rawReply = data?.choices?.[0]?.message?.content?.trim();
       if (rawReply) {
-        const parsed = await parseMarkersAndHydrate(rawReply, cleanMsg, safeHistory, catalog, currentTourCtx, customerUser);
+        const parsed = await parseMarkersAndHydrate(rawReply, cleanMsg, history, catalog, currentTourCtx, customerUser);
         return {
           reply: parsed.reply,
           bookingDraft: parsed.bookingDraft,

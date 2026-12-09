@@ -61,7 +61,7 @@
     const sendBtn = document.getElementById('hv-ai-send');
     if (!panel || !toggleBtn || !messagesEl || !form) return;
 
-    const welcomeText = '<%= t("Xin chào! Tôi là Trợ lý tư vấn HV Travel. Tôi nắm lịch khởi hành và số khách ghép đoàn thực tế của từng chuyến — bạn có thể hỏi \"Tour này chuyến nào đã đủ đoàn?\" hoặc chọn phương án ghép đoàn và đặt tour ngay tại đây.", "Hello! I am the HV Travel Assistant. I check real-time departure schedules and group-join availability so you can choose a departure and book directly in this chat.") %>';
+    const welcomeText = <%- JSON.stringify(t('Xin chào! Tôi là Trợ lý tư vấn HV Travel. Tôi nắm lịch khởi hành và số khách ghép đoàn thực tế của từng chuyến — bạn có thể hỏi "Tour này chuyến nào đã đủ đoàn?" hoặc chọn phương án ghép đoàn và đặt tour ngay tại đây.', 'Hello! I am the HV Travel Assistant. I check real-time departure schedules and group-join availability so you can choose a departure and book directly in this chat.')).replace(/</g, '\\u003c') %>;
 
     let history = [];
     try {
@@ -94,44 +94,53 @@
       return 0.10;
     }
 
-    // XSS-safe text renderer supporting **bold**, [label](/internal-path), bare /internal-path links, and safe <br> cleanup
+    // XSS-safe text renderer supporting **bold**, [label](/internal-path), bare /internal-path links, and crisp block line spacing
     function appendFormattedText(container, text) {
       const normalized = String(text || '').replace(/<br\s*\/?>/gi, '\n');
       const lines = normalized.split('\n');
       const tokenRegex = /(\*\*[^*]+\*\*|\[([^\]]+)\]\(\s*(\/[a-zA-Z0-9/_-]+)\s*\)|(\/(?:tours(?:\/[a-zA-Z0-9_-]+)?|destinations|promotions|inspiration(?:\/[a-zA-Z0-9_-]+)?|lookup|portal|contact|about|auth\/login|auth\/register|booking\/(?:create|payment)\/[a-zA-Z0-9_-]+)))/g;
-      lines.forEach((line, i) => {
-        if (i > 0) container.appendChild(document.createElement('br'));
+      lines.forEach((line) => {
+        const trimmed = line.trim();
+        if (!trimmed) {
+          const spacer = document.createElement('div');
+          spacer.className = 'h-1.5';
+          container.appendChild(spacer);
+          return;
+        }
+        const row = document.createElement('div');
+        row.className = 'mb-1 last:mb-0';
         let lastIdx = 0;
         let m;
         tokenRegex.lastIndex = 0;
         while ((m = tokenRegex.exec(line)) !== null) {
           if (m.index > lastIdx) {
-            container.appendChild(document.createTextNode(line.slice(lastIdx, m.index)));
+            row.appendChild(document.createTextNode(line.slice(lastIdx, m.index)));
           }
           const full = m[1];
           if (full.startsWith('**') && full.endsWith('**')) {
             const strong = document.createElement('strong');
             strong.className = 'font-semibold';
             strong.textContent = full.slice(2, -2);
-            container.appendChild(strong);
+            row.appendChild(strong);
           } else if (m[2] && m[3]) {
             const a = document.createElement('a');
             a.href = m[3];
             a.textContent = m[2];
             a.className = 'font-semibold text-brand underline hover:text-brand-hover';
-            container.appendChild(a);
+            row.appendChild(a);
           } else if (m[4]) {
             const a = document.createElement('a');
             a.href = m[4];
             a.textContent = m[4];
             a.className = 'font-semibold text-brand underline hover:text-brand-hover';
-            container.appendChild(a);
+            row.appendChild(a);
           }
           lastIdx = m.index + full.length;
         }
         if (lastIdx < line.length) {
-          container.appendChild(document.createTextNode(line.slice(lastIdx)));
+          row.appendChild(document.createTextNode(line.slice(lastIdx)));
         }
+        container.appendChild(row);
       });
     }
 
@@ -155,7 +164,10 @@
       card.className = 'rounded-lg border border-line bg-white p-3.5 shadow-sm space-y-2.5';
 
       const pq = decision.privateQuote || null;
-      const paxCount = pq ? pq.adults : 2;
+      const adultCount = pq ? pq.adults : 2;
+      const childCount = pq ? (pq.children || 0) : 0;
+      const partyShort = childCount > 0 ? (adultCount + ' NL + ' + childCount + ' TE') : (adultCount + ' khách');
+      const partyPrompt = childCount > 0 ? ('cho ' + adultCount + ' người lớn và ' + childCount + ' trẻ em') : ('cho ' + adultCount + ' người lớn');
       const tomorrowIso = getTomorrowIso();
 
       const header = document.createElement('div');
@@ -171,7 +183,7 @@
         const alertBox = document.createElement('div');
         alertBox.className = 'rounded-md border border-amber-200 bg-amber-50 p-2.5 text-[12px] text-amber-950 leading-relaxed';
         if (decision.noGroupOnDate) {
-          alertBox.innerHTML = 'Ngày <strong>' + escAttr(sel.dateDisplay) + ' (' + escAttr(sel.weekdayVi) + ')</strong> hiện <strong>chưa có đoàn ghép (0 khách)</strong>. Đi đoàn riêng cần chi trả xe &amp; HDV riêng nên giá cao hơn ngày có đoàn ghép. Chọn phương án cho <strong>' + paxCount + ' khách</strong>:';
+          alertBox.innerHTML = 'Ngày <strong>' + escAttr(sel.dateDisplay) + ' (' + escAttr(sel.weekdayVi) + ')</strong> hiện <strong>chưa có đoàn ghép (0 khách)</strong>. Đi đoàn riêng cần chi trả xe &amp; HDV riêng nên giá cao hơn ngày có đoàn ghép. Chọn phương án cho <strong>' + escAttr(partyShort) + '</strong>:';
         } else {
           alertBox.innerHTML = 'Chuyến <strong>' + escAttr(sel.dateDisplay) + ' (' + escAttr(sel.weekdayVi) + ')</strong> hiện có <strong>' + sel.enrolledCount + '/' + sel.minGroupSize + ' khách</strong> (cần thêm ' + sel.neededForGuarantee + ' khách để đủ đoàn). Chọn quyết định của bạn:';
         }
@@ -188,7 +200,7 @@
           const sharedPriceTxt = pq ? ' · Giá ghép đoàn: ' + fmtVnd(pq.sharedTotal) : '';
           b1.textContent = '1. Chuyển sang ngày ' + ng.dateDisplay + ' — Đã đủ đoàn (' + ng.enrolledCount + ' khách)' + sharedPriceTxt;
           b1.addEventListener('click', () => {
-            sendPrompt('Tôi chọn chuyển sang ngày ' + ng.dateDisplay + ' (' + ng.dateIso + ') đã đủ đoàn cho tour ' + decision.tourName + ' cho ' + paxCount + ' người lớn');
+            sendPrompt('Tôi chọn chuyển sang ngày ' + ng.dateDisplay + ' (' + ng.dateIso + ') đã đủ đoàn cho tour ' + decision.tourName + ' ' + partyPrompt);
           });
           actions.appendChild(b1);
         }
@@ -204,7 +216,7 @@
           b2.textContent = '2. Chốt đi đoàn riêng khởi hành ngày ' + sel.dateDisplay;
         }
         b2.addEventListener('click', () => {
-          sendPrompt('Tôi muốn đặt đoàn riêng ngày ' + sel.dateDisplay + ' (' + sel.dateIso + ') cho tour ' + decision.tourName + ' cho ' + paxCount + ' người lớn');
+          sendPrompt('Tôi muốn đặt đoàn riêng ngày ' + sel.dateDisplay + ' (' + sel.dateIso + ') cho tour ' + decision.tourName + ' ' + partyPrompt);
         });
         actions.appendChild(b2);
 
@@ -215,7 +227,7 @@
         const waitPriceTxt = pq ? ' — Giá gốc ' + fmtVnd(pq.sharedTotal) + ' (chờ đủ ' + sel.minGroupSize + ' khách)' : ' — Ghép đoàn linh hoạt';
         b3.textContent = waitPrefix + sel.dateDisplay + waitPriceTxt;
         b3.addEventListener('click', () => {
-          sendPrompt('Tôi chọn giữ ngày ' + sel.dateDisplay + ' (' + sel.dateIso + ') và ghép đoàn linh hoạt cho tour ' + decision.tourName + ' cho ' + paxCount + ' người lớn');
+          sendPrompt('Tôi chọn giữ ngày ' + sel.dateDisplay + ' (' + sel.dateIso + ') và ghép đoàn linh hoạt cho tour ' + decision.tourName + ' ' + partyPrompt);
         });
         actions.appendChild(b3);
 
@@ -253,9 +265,9 @@
           if (!isSoldOut) {
             row.addEventListener('click', () => {
               if (isGuaranteed) {
-                sendPrompt('Tôi chọn chuyến ngày ' + dep.dateDisplay + ' (' + dep.dateIso + ') đã đủ đoàn cho tour ' + decision.tourName + ' cho ' + paxCount + ' người lớn');
+                sendPrompt('Tôi chọn chuyến ngày ' + dep.dateDisplay + ' (' + dep.dateIso + ') đã đủ đoàn cho tour ' + decision.tourName + ' ' + partyPrompt);
               } else {
-                sendPrompt('Tôi muốn kiểm tra tình trạng ghép đoàn ngày ' + dep.dateDisplay + ' (' + dep.dateIso + ') của tour ' + decision.tourName + ' cho ' + paxCount + ' người lớn');
+                sendPrompt('Tôi muốn kiểm tra tình trạng ghép đoàn ngày ' + dep.dateDisplay + ' (' + dep.dateIso + ') của tour ' + decision.tourName + ' ' + partyPrompt);
               }
             });
           }
@@ -278,7 +290,7 @@
       checkBtn.addEventListener('click', () => {
         const picked = dateInput.value;
         if (!picked) return;
-        sendPrompt('Kiểm tra lịch khởi hành ngày ' + picked + ' cho tour ' + decision.tourName + ' cho ' + paxCount + ' người lớn');
+        sendPrompt('Kiểm tra lịch khởi hành ngày ' + picked + ' cho tour ' + decision.tourName + ' ' + partyPrompt);
       });
       card.appendChild(customPicker);
 
@@ -530,7 +542,7 @@
           },
           body: JSON.stringify({
             message: clean,
-            history: history.slice(-6),
+            history: history.slice(-10).map((m) => ({ role: m.role, content: String(m.content || '').slice(0, 240) })),
             currentPath: window.location.pathname
           })
         });

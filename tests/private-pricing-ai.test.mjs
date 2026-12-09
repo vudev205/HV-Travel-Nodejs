@@ -117,6 +117,61 @@ test('AI chat browse guard suppresses group-join card on general tour queries an
   assert.equal(lockPrivate.bookingDraft.privateSurchargePct, 35);
   assert.ok(lockPrivate.bookingDraft.privateSurchargeTotal > 0);
   assert.ok(lockPrivate.bookingDraft.estimatedSubtotal > lockPrivate.bookingDraft.adultPrice * 2);
+
+  // 4. Family/child pricing question does NOT force private surcharge and does NOT claim children are free
+  const famQuote = await askGroqAssistant({
+    message: 'tôi định khởi hành vào cuối tháng 12, gia đình tôi gồm tôi và vợ, 2 đứa con nhỏ, giá cả như nào đấy? 2 đứa con nhỏ thì có được free ko',
+    history: [
+      { role: 'user', content: 'ninh bình có những tour nào' },
+      { role: 'assistant', content: browse.reply }
+    ],
+    currentPath: '/',
+    budgetExceeded: true
+  });
+  assert.ok(famQuote.reply.includes('không miễn phí'), 'Must clarify children are not free');
+  assert.ok(!/infant/i.test(famQuote.reply), 'Must never leak English word "infant"');
+  assert.equal(famQuote.bookingDraft, null);
+
+  // 5. Company-wide December pooling query does NOT attach a single random tour card
+  const allPool = await askGroqAssistant({
+    message: 'tháng 12 thì có những đoàn nào đang thiếu người',
+    currentPath: '/',
+    budgetExceeded: true
+  });
+  assert.equal(allPool.departureDecision, null, 'Broad all-tours pooling query must not lock onto 1 tour card');
+  assert.ok(allPool.reply.includes('16/12/2026') || allPool.reply.includes('17/12/2026'));
+
+  // 6. Short Vietnamese landmark ("tràng an") matches Ninh Binh cleanly & conditional private quote inherits 2 NL + 2 TE (+20%)
+  const trangAnPool = await askGroqAssistant({
+    message: 'tôi chỉ hỏi tour tràng an vào tháng 12 thì những ngày nào có đoàn thiếu người',
+    currentPath: '/',
+    budgetExceeded: true
+  });
+  assert.ok(trangAnPool.departureDecision, 'Specific tour pooling query returns schedule card');
+  assert.ok(trangAnPool.departureDecision.tourName.toLowerCase().includes('ninh bình'), 'Must match Ninh Binh via "tràng an"');
+  assert.ok(!trangAnPool.reply.includes('2024'), 'Must never hallucinate past year 2024');
+
+  const hypPrivate = await askGroqAssistant({
+    message: 'nếu gia đình tôi muốn chốt đi riêng ngày 2027-01-25 thì giá sao',
+    history: [
+      { role: 'user', content: 'ninh bình có những tour nào' },
+      { role: 'user', content: 'gia đình tôi gồm tôi và vợ, 2 đứa con nhỏ' },
+      { role: 'user', content: '2 đứa con tôi mới 2 tuổi thôi' }
+    ],
+    currentPath: '/',
+    budgetExceeded: true
+  });
+  assert.equal(hypPrivate.bookingDraft, null, 'Hypothetical "nếu ... giá sao" must show comparison, not auto-book');
+  assert.ok(hypPrivate.departureDecision && hypPrivate.departureDecision.noGroupOnDate === true);
+  assert.equal(hypPrivate.departureDecision.privateQuote.adults, 2);
+  assert.equal(hypPrivate.departureDecision.privateQuote.children, 2);
+  assert.equal(hypPrivate.departureDecision.privateQuote.surchargePct, 20);
+
+  // 7. Rendered public homepage chat widget must NOT contain raw HTML entity &#34; in welcomeText
+  const homeRes = await fetch(`${baseUrl}/`);
+  assert.equal(homeRes.status, 200);
+  const homeHtml = await homeRes.text();
+  assert.ok(!homeHtml.includes('hỏi &#34;Tour này'), 'Welcome text must not emit raw &#34; HTML entities');
 });
 
 test('End-to-end PrivateRequest booking persists surcharge and displays on booking & payment pages', async () => {
