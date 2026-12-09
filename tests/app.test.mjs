@@ -660,3 +660,31 @@ test('Anti-multi-conversation IP token burn: history-bomb 400, concurrency lock 
     ]);
   }
 });
+
+test('Live Operations Data: real unique active tours, ongoing groups today, upcoming guaranteed/pooling departures & AI bulletin', async () => {
+  const { getLiveOperationsSummary } = require('../src/services/departureService');
+  const { askGroqAssistant } = require('../src/services/groqAi');
+
+  const ops = await getLiveOperationsSummary();
+  assert.ok(ops.activeTourCount >= 10, `Expected >= 10 unique active tours, got ${ops.activeTourCount}`);
+  assert.ok(ops.ongoingGroupCount >= 4, `Expected real ongoing groups running today, got ${ops.ongoingGroupCount}`);
+  assert.ok(ops.ongoingGuestCount >= 30, `Expected real ongoing guests today, got ${ops.ongoingGuestCount}`);
+  assert.ok(ops.upcomingSummary.guaranteedCount >= 10, 'Expected real guaranteed upcoming departures');
+  assert.ok(ops.upcomingSummary.poolingCount >= 10, 'Expected real pooling upcoming departures');
+
+  // Verify storefront /api/tours returns unique tour names (zero duplicates)
+  const apiRes = await fetch(`${baseUrl}/api/tours?limit=30`);
+  assert.equal(apiRes.status, 200);
+  const { items } = await apiRes.json();
+  const uniqueNames = new Set(items.map((t) => t.name));
+  assert.equal(uniqueNames.size, items.length, 'Public /api/tours must have zero duplicate tour names');
+
+  // Verify AI answers live ongoing-groups query accurately from MongoDB
+  const aiRes = await askGroqAssistant({
+    message: 'Hôm nay có tour nào đang diễn ra và hiện có bao nhiêu đoàn?',
+    currentPath: '/',
+    budgetExceeded: true
+  });
+  assert.ok(aiRes.reply.includes(`${ops.ongoingGroupCount} đoàn`), 'AI must report exact live ongoing group count');
+  assert.ok(aiRes.reply.includes('đoàn đã đủ khách'), 'AI must report upcoming guaranteed/pooling breakdown');
+});

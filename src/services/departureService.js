@@ -11,8 +11,7 @@ function toIsoDay(dateVal) {
 }
 
 function deterministicSeedEnrollment(tourIdStr, dateIso, idx, minGroupSize, maxSeats) {
-  // Deterministic realistic baseline when DB has no live departure bookings yet:
-  // Slot 0 & 2 guaranteed (already enough guests), Slot 1 & 3 pooling (open for group-join)
+  // Fallback ONLY for brand-new tours that have zero stored departures and zero bookings
   let hash = 0;
   const seed = `${tourIdStr}:${dateIso}`;
   for (let i = 0; i < seed.length; i++) {
@@ -26,7 +25,8 @@ function deterministicSeedEnrollment(tourIdStr, dateIso, idx, minGroupSize, maxS
 }
 
 function buildCandidateDates(tour) {
-  const now = Date.now();
+  const now = new Date();
+  const todayIso = toIsoDay(now);
   const baseAdult = getTourStartingPrice(tour);
   const baseChild = toNumber(tour.price?.child, Math.round(baseAdult * 0.7));
   const baseInfant = toNumber(tour.price?.infant, Math.round(baseAdult * 0.2));
@@ -38,48 +38,55 @@ function buildCandidateDates(tour) {
   if (Array.isArray(tour.departures)) {
     for (const dep of tour.departures) {
       if (!dep || !dep.startDate) continue;
+      if (String(dep.status || '').toLowerCase() === 'inprogress') continue;
       const dt = new Date(dep.startDate);
-      if (Number.isNaN(dt.getTime()) || dt.getTime() < now - 86400000) continue;
+      if (Number.isNaN(dt.getTime())) continue;
       const iso = toIsoDay(dt);
-      if (!iso || byIso.has(iso)) continue;
+      if (!iso || iso <= todayIso || byIso.has(iso)) continue;
       const depAdult = toNumber(dep.adultPrice, 0) || baseAdult;
       byIso.set(iso, {
         dateIso: iso,
         startDate: dt,
+        departureCode: dep.departureCode || '',
+        guideName: dep.guideName || '',
         adultPrice: depAdult,
         childPrice: toNumber(dep.childPrice, 0) || Math.round(depAdult * 0.7),
         infantPrice: toNumber(dep.infantPrice, 0) || Math.round(depAdult * 0.2),
         singleSupplement: toNumber(dep.singleSupplement, 0) || singleSupplement,
         maxSeats: Math.max(6, toNumber(dep.maxSeats || dep.capacity, maxSeats)),
         minGroupSize: Math.max(4, toNumber(dep.minGroupSize, minGroupSize)),
-        storedEnrolled: Math.max(0, toNumber(dep.enrolledCount || dep.bookedSeats, 0))
+        storedEnrolled: Math.max(0, toNumber(dep.enrolledCount || dep.bookedSeats, 0)),
+        isStoredReal: true
       });
     }
   }
 
-  // Ensure at least 4 upcoming departures (Thursdays & Saturdays) so every tour offers real date/group-join choice
-  let cursor = new Date(now + 3 * 86400000);
-  while (byIso.size < 4) {
-    const dow = cursor.getDay();
-    if (dow === 4 || dow === 6) {
-      const iso = toIsoDay(cursor);
-      if (!byIso.has(iso)) {
-        const isWeekend = dow === 6;
-        const depAdult = isWeekend ? baseAdult : Math.max(baseAdult, baseAdult);
-        byIso.set(iso, {
-          dateIso: iso,
-          startDate: new Date(cursor),
-          adultPrice: depAdult,
-          childPrice: baseChild,
-          infantPrice: baseInfant,
-          singleSupplement,
-          maxSeats,
-          minGroupSize,
-          storedEnrolled: 0
-        });
+  // Only synthesize fallback dates if the tour has fewer than 3 future stored departures (e.g. brand-new admin tour)
+  if (byIso.size < 3) {
+    let cursor = new Date(now.getTime() + 3 * 86400000);
+    while (byIso.size < 4) {
+      const dow = cursor.getDay();
+      if (dow === 4 || dow === 6) {
+        const iso = toIsoDay(cursor);
+        if (!byIso.has(iso)) {
+          byIso.set(iso, {
+            dateIso: iso,
+            startDate: new Date(cursor),
+            departureCode: '',
+            guideName: '',
+            adultPrice: baseAdult,
+            childPrice: baseChild,
+            infantPrice: baseInfant,
+            singleSupplement,
+            maxSeats,
+            minGroupSize,
+            storedEnrolled: 0,
+            isStoredReal: false
+          });
+        }
       }
+      cursor = new Date(cursor.getTime() + 86400000);
     }
-    cursor = new Date(cursor.getTime() + 86400000);
   }
 
   return Array.from(byIso.values())
@@ -113,14 +120,21 @@ async function getTourDepartures(tour) {
         liveBookedByDate.set(iso, (liveBookedByDate.get(iso) || 0) + pax);
       }
     } catch {
-      // Non-blocking fallback if DB read hiccups
+      // Non-blocking fallback
     }
 
     return candidates.map((item, idx) => {
       const livePax = liveBookedByDate.get(item.dateIso) || 0;
-      const baseEnrolled = item.storedEnrolled > 0
-        ? item.storedEnrolled + livePax
-        : (livePax > 0 ? livePax : deterministicSeedEnrollment(tourIdStr, item.dateIso, idx, item.minGroupSize, item.maxSeats));
+      // Authoritative count: prefer exact live MongoDB Bookings count (zero double-counting!)
+      let baseEnrolled;
+      if (livePax > 0) {
+        baseEnrolled = livePax;
+      } else if (item.isStoredReal) {
+        baseEnrolled = item.storedEnrolled;
+      } else {
+        baseEnrolled = deterministicSeedEnrollment(tourIdStr, item.dateIso, idx, item.minGroupSize, item.maxSeats);
+      }
+
       const enrolledCount = Math.min(item.maxSeats, baseEnrolled);
       const remainingSeats = Math.max(0, item.maxSeats - enrolledCount);
       const neededForGuarantee = Math.max(0, item.minGroupSize - enrolledCount);
@@ -133,6 +147,8 @@ async function getTourDepartures(tour) {
         dateIso: item.dateIso,
         dateDisplay: formatDate(dt),
         weekdayVi: WEEKDAYS_VI[dt.getDay()] || '',
+        departureCode: item.departureCode || '',
+        guideName: item.guideName || '',
         adultPrice: item.adultPrice,
         childPrice: item.childPrice,
         infantPrice: item.infantPrice,
@@ -145,6 +161,108 @@ async function getTourDepartures(tour) {
         poolStatus
       };
     });
+  });
+}
+
+/**
+ * Aggregates REAL live operations metrics across the entire company from MongoDB Tours + Bookings:
+ * - Ongoing groups currently running TODAY (InProgress)
+ * - Upcoming departures (Guaranteed vs Pooling) & real booked guests
+ */
+async function getLiveOperationsSummary() {
+  return cache.getOrSet('departures:live_ops_summary', 30000, async () => {
+    const db = await getDb();
+    const now = new Date();
+    const todayIso = toIsoDay(now);
+
+    const [tours, activeBookings] = await Promise.all([
+      db.collection('Tours')
+        .find({ status: { $nin: ['Deleted', 'Hidden', 'Draft'] } }, {
+          projection: { name: 1, slug: 1, code: 1, destination: 1, duration: 1, departures: 1, maxParticipants: 1, minGroupSize: 1, price: 1 }
+        })
+        .toArray(),
+      db.collection('Bookings')
+        .find(
+          { isDeleted: { $ne: true }, status: { $nin: ['Cancelled', 'Refunded'] } },
+          { projection: { tourId: 1, participantsCount: 1, 'tourSnapshot.startDate': 1 } }
+        )
+        .toArray()
+    ]);
+
+    const paxByTourDate = new Map();
+    for (const b of activeBookings) {
+      const iso = toIsoDay(b.tourSnapshot?.startDate);
+      if (!iso || !b.tourId) continue;
+      const key = `${String(b.tourId)}::${iso}`;
+      paxByTourDate.set(key, (paxByTourDate.get(key) || 0) + Math.max(1, toNumber(b.participantsCount, 1)));
+    }
+
+    const ongoingGroups = [];
+    let upcomingTotal = 0;
+    let guaranteedCount = 0;
+    let poolingCount = 0;
+    let soldOutCount = 0;
+    let upcomingBookedGuests = 0;
+    let upcomingOpenSeats = 0;
+
+    for (const tour of tours) {
+      const tid = String(tour._id);
+      const totalDays = Math.max(1, toNumber(tour.duration?.days, 3));
+      const deps = Array.isArray(tour.departures) ? tour.departures : [];
+
+      for (const dep of deps) {
+        if (!dep || !dep.startDate) continue;
+        const startDt = new Date(dep.startDate);
+        if (Number.isNaN(startDt.getTime())) continue;
+        const endDt = dep.endDate ? new Date(dep.endDate) : new Date(startDt.getTime() + (totalDays - 1) * 86400000);
+        const startIso = toIsoDay(startDt);
+        const endIso = toIsoDay(endDt);
+        const livePax = paxByTourDate.get(`${tid}::${startIso}`) || toNumber(dep.enrolledCount, 0);
+        const maxSeats = Math.max(6, toNumber(dep.maxSeats, toNumber(tour.maxParticipants, 20)));
+        const minGroup = Math.max(4, toNumber(dep.minGroupSize, toNumber(tour.minGroupSize, 6)));
+
+        if (startIso <= todayIso && endIso >= todayIso) {
+          const dayNum = Math.min(totalDays, Math.max(1, Math.floor((now.getTime() - startDt.getTime()) / 86400000) + 1));
+          ongoingGroups.push({
+            tourId: tid,
+            tourName: tour.name,
+            tourSlug: tour.slug || tid,
+            city: tour.destination?.city || 'Việt Nam',
+            departureCode: dep.departureCode || '',
+            guideName: dep.guideName || 'HDV HV Travel',
+            startDateDisplay: formatDate(startDt),
+            endDateDisplay: formatDate(endDt),
+            currentDay: dayNum,
+            totalDays,
+            enrolledCount: livePax
+          });
+        } else if (startIso > todayIso) {
+          upcomingTotal += 1;
+          upcomingBookedGuests += livePax;
+          const open = Math.max(0, maxSeats - livePax);
+          upcomingOpenSeats += open;
+          if (open <= 0) soldOutCount += 1;
+          else if (livePax >= minGroup) guaranteedCount += 1;
+          else poolingCount += 1;
+        }
+      }
+    }
+
+    return {
+      asOfDate: formatDate(now),
+      activeTourCount: tours.length,
+      ongoingGroups,
+      ongoingGroupCount: ongoingGroups.length,
+      ongoingGuestCount: ongoingGroups.reduce((acc, g) => acc + g.enrolledCount, 0),
+      upcomingSummary: {
+        totalDepartures: upcomingTotal,
+        guaranteedCount,
+        poolingCount,
+        soldOutCount,
+        bookedGuests: upcomingBookedGuests,
+        openSeats: upcomingOpenSeats
+      }
+    };
   });
 }
 
@@ -264,6 +382,7 @@ async function validatePromoCode(db, rawCode, subtotal) {
 
 module.exports = {
   getTourDepartures,
+  getLiveOperationsSummary,
   findNearestGuaranteedDeparture,
   calculateBookingPricing,
   validatePromoCode

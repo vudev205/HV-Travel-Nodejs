@@ -1,7 +1,7 @@
 const { getDb, tryObjectId } = require('../config/db');
 const cache = require('./cache');
 const { recordAiTokens } = require('../middlewares/security');
-const { getTourDepartures, findNearestGuaranteedDeparture } = require('./departureService');
+const { getTourDepartures, getLiveOperationsSummary, findNearestGuaranteedDeparture } = require('./departureService');
 const {
   toNumber,
   slugify,
@@ -91,12 +91,12 @@ async function getLiveCatalogSnapshot() {
     const db = await getDb();
     const [rawTours, promos] = await Promise.all([
       db.collection('Tours')
-        .find({ status: { $ne: 'Deleted' } })
+        .find({ status: { $nin: ['Deleted', 'Hidden', 'Draft'] } })
         .sort({ rating: -1, reviewCount: -1 })
         .limit(36)
         .toArray(),
       db.collection('Promotions')
-        .find({ isActive: true })
+        .find({ isActive: true, validTo: { $gte: new Date() } })
         .sort({ priority: 1, validTo: -1 })
         .limit(10)
         .toArray()
@@ -194,9 +194,22 @@ async function resolveCurrentTourContext(currentPath) {
   return { tour, departures, text };
 }
 
-function buildSystemPrompt(catalog, currentTourText, lang, cleanMsg = '') {
+function formatLiveOpsBulletin(opsSummary) {
+  if (!opsSummary) return '';
+  const ongoingLines = (opsSummary.ongoingGroups || []).slice(0, 6).map((g) => (
+    `- ${g.tourName} (${g.city}): Ngày ${g.currentDay}/${g.totalDays} (${g.startDateDisplay}–${g.endDateDisplay}), ${g.enrolledCount} khách, HDV ${g.guideName}`
+  ));
+  const up = opsSummary.upcomingSummary || {};
+  return [
+    `[VẬN HÀNH ĐOÀN THỜI GIAN THỰC NGÀY ${opsSummary.asOfDate}]`,
+    `Tổng tuyến mở bán: ${opsSummary.activeTourCount} tuyến | Đang diễn ra hôm nay: ${opsSummary.ongoingGroupCount} đoàn (${opsSummary.ongoingGuestCount} khách)`,
+    `Sắp khởi hành 30 ngày tới: ${up.totalDepartures || 0} chuyến (${up.guaranteedCount || 0} đoàn đã đủ khách, ${up.poolingCount || 0} đoàn đang mở ghép, ${up.bookedGuests || 0} khách đã đặt chỗ)`,
+    ongoingLines.length ? `Các đoàn đang đi hôm nay:\n${ongoingLines.join('\n')}` : ''
+  ].filter(Boolean).join('\n');
+}
+
+function buildSystemPrompt(catalog, currentTourText, opsSummary, lang, cleanMsg = '') {
   const isEn = lang === 'en';
-  // Keep prompt compact (~1.4k tokens) to avoid upstream TPM throttling during live demos
   const qWords = String(cleanMsg || '').toLowerCase().split(/\s+/).filter((w) => w.length >= 2);
   let selectedTourLines = catalog.tourLines;
   if (selectedTourLines.length > 10) {
@@ -210,14 +223,16 @@ function buildSystemPrompt(catalog, currentTourText, lang, cleanMsg = '') {
     selectedTourLines = [...matched, ...rest].slice(0, 10);
   }
   const selectedPromos = catalog.promoLines.slice(0, 5);
+  const opsBulletin = formatLiveOpsBulletin(opsSummary);
 
   return [
     isEn
       ? 'You are HV Travel Virtual Assistant — concise travel booking specialist with real-time departure & group-join knowledge.'
-      : 'Bạn là Trợ lý tư vấn & đặt tour HV Travel — nắm lịch khởi hành và số khách ghép đoàn thực tế từng chuyến, hỗ trợ khách chốt ngày/ghép đoàn và tạo đơn ngay trên khung chat.',
-    'ĐỊNH DẠNG BẮT BUỘC: Chỉ trả lời bằng văn xuôi ngắn và gạch đầu dòng (- ), tối đa 120 từ. TUYỆT ĐỐI KHÔNG kẻ bảng Markdown (|---|), KHÔNG dùng thẻ HTML (<br>), KHÔNG in mã nội bộ (Ref/ID), không emoji, không nhắc công nghệ. Hotline: 1900 1808. Trang: /tours, /promotions, /lookup, /portal.',
+      : 'Bạn là Trợ lý tư vấn & đặt tour HV Travel — nắm số liệu vận hành thực tế gồm các đoàn đang đi hôm nay, lịch khởi hành và số khách ghép đoàn từng chuyến, hỗ trợ khách chốt ngày/ghép đoàn và tạo đơn ngay trên khung chat.',
+    'ĐỊNH DẠNG BẮT BUỘC: Chỉ trả lời bằng văn xuôi ngắn và gạch đầu dòng (- ), tối đa 130 từ. TUYỆT ĐỐI KHÔNG kẻ bảng Markdown (|---|), KHÔNG dùng thẻ HTML (<br>), KHÔNG in mã nội bộ (Ref/ID), không emoji, không nhắc công nghệ. Hotline: 1900 1808. Trang: /tours, /promotions, /lookup, /portal.',
     'GHÉP ĐOÀN: Nếu khách hỏi lịch đoàn hoặc chọn ngày đang mở ghép đoàn (chưa đủ khách) mà chưa chốt phương án, báo rõ số khách hiện có, gợi ý ngày gần nhất đã đủ đoàn và mời khách chọn trực tiếp bên dưới; kèm marker ẩn cuối câu: <<<DEPARTURE_CHECK>>>{"tourRef":"T1","date":"YYYY-MM-DD"}<<<END_DEPARTURE_CHECK>>>',
     'ĐẶT TOUR: Khi khách muốn đặt hoặc đã chốt phương án, xác nhận gọn và kèm marker ẩn cuối câu (không code fence): <<<BOOKING_DRAFT>>>{"tourRef":"T1","adults":2,"children":0,"infants":0,"startDate":"YYYY-MM-DD","couponCode":"","joinMode":"JoinGuaranteed|GroupJoin|PrivateRequest","paymentPlan":"Full100|Deposit30"}<<<END_BOOKING_DRAFT>>>',
+    opsBulletin,
     currentTourText,
     `[TOUR MỞ BÁN]\n${selectedTourLines.join('\n') || '- Chưa có tour.'}`,
     `[MÃ ƯU ĐÃI]\n${selectedPromos.join('\n') || '- Chưa có mã.'}`
@@ -450,9 +465,21 @@ async function parseMarkersAndHydrate(rawReply, cleanMsg, history, catalog, curr
   };
 }
 
-async function buildFallbackReply(cleanMsg, history, catalog, currentTourCtx, customerUser, lang) {
+async function buildFallbackReply(cleanMsg, history, catalog, currentTourCtx, opsSummary, customerUser, lang) {
   const q = String(cleanMsg || '').toLowerCase();
   const isEn = lang === 'en';
+  const asksOngoingStats = /(đang diễn ra|đang chạy|đang đi hôm nay|hôm nay có đoàn|bao nhiêu đoàn|mấy đoàn|tình hình đoàn|đoàn hiện tại)/i.test(q);
+  if (asksOngoingStats && opsSummary) {
+    const up = opsSummary.upcomingSummary || {};
+    const runningLines = (opsSummary.ongoingGroups || []).slice(0, 5).map((g) => (
+      `- **${g.tourName}** (${g.city}): Ngày ${g.currentDay}/${g.totalDays} (${g.startDateDisplay}–${g.endDateDisplay}), ${g.enrolledCount} khách, HDV ${g.guideName}`
+    ));
+    return {
+      reply: `Tình hình đoàn HV Travel hôm nay (**${opsSummary.asOfDate}**):\n- **Đang diễn ra:** ${opsSummary.ongoingGroupCount} đoàn (${opsSummary.ongoingGuestCount} khách)\n- **Sắp khởi hành trong 30 ngày tới:** ${up.totalDepartures || 0} chuyến (**${up.guaranteedCount || 0} đoàn đã đủ khách**, **${up.poolingCount || 0} đoàn đang mở ghép**, tổng ${up.bookedGuests || 0} khách đã giữ chỗ)\n${runningLines.length ? '\nCác đoàn đang khởi hành hôm nay:\n' + runningLines.join('\n') : ''}\n\nBạn muốn kiểm tra lịch ghép đoàn hoặc đặt chỗ cho tuyến nào?`,
+      bookingDraft: null,
+      departureDecision: null
+    };
+  }
   const intent = detectIntentFromMessage(cleanMsg, history, catalog, currentTourCtx);
   const tour = intent.tour;
   const departures = await resolveTourDepartures(tour, catalog, currentTourCtx);
@@ -556,9 +583,10 @@ async function askGroqAssistant({ message, history = [], currentPath = '', lang 
     throw new Error('Vui lòng nhập nội dung câu hỏi.');
   }
 
-  const [catalog, currentTourCtx] = await Promise.all([
+  const [catalog, currentTourCtx, opsSummary] = await Promise.all([
     getLiveCatalogSnapshot(),
-    resolveCurrentTourContext(currentPath)
+    resolveCurrentTourContext(currentPath),
+    getLiveOperationsSummary().catch(() => null)
   ]);
 
   const apiKey = (process.env.GROQ_API_KEY || '').trim();
@@ -578,7 +606,7 @@ async function askGroqAssistant({ message, history = [], currentPath = '', lang 
   }
 
   if (!apiKey || budgetExceeded) {
-    const fb = await buildFallbackReply(cleanMsg, history, catalog, currentTourCtx, customerUser, lang);
+    const fb = await buildFallbackReply(cleanMsg, history, catalog, currentTourCtx, opsSummary, customerUser, lang);
     return {
       reply: fb.reply,
       bookingDraft: fb.bookingDraft,
@@ -605,7 +633,7 @@ async function askGroqAssistant({ message, history = [], currentPath = '', lang 
   }
 
   const messages = [
-    { role: 'system', content: buildSystemPrompt(catalog, currentTourCtx.text, lang, cleanMsg) },
+    { role: 'system', content: buildSystemPrompt(catalog, currentTourCtx.text, opsSummary, lang, cleanMsg) },
     ...safeHistory,
     { role: 'user', content: cleanMsg }
   ];
@@ -660,7 +688,7 @@ async function askGroqAssistant({ message, history = [], currentPath = '', lang 
     }
   }
 
-  const fb = await buildFallbackReply(cleanMsg, history, catalog, currentTourCtx, customerUser, lang);
+  const fb = await buildFallbackReply(cleanMsg, history, catalog, currentTourCtx, opsSummary, customerUser, lang);
   return {
     reply: fb.reply,
     bookingDraft: fb.bookingDraft,

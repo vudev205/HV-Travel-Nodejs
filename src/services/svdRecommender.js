@@ -58,7 +58,7 @@ function bookingToImplicitScore(booking) {
 
 async function buildInteractionDataset(db) {
   const [tours, bookings, reviews] = await Promise.all([
-    db.collection('Tours').find({ status: { $ne: 'Deleted' } }, {
+    db.collection('Tours').find({ status: { $nin: ['Deleted', 'Hidden', 'Draft'] } }, {
       projection: { _id: 1, code: 1, name: 1, slug: 1, destination: 1, price: 1, duration: 1, rating: 1, reviewCount: 1, images: 1, status: 1, departures: 1, cancellationPolicy: 1 }
     }).toArray(),
     db.collection('Bookings').find({ isDeleted: { $ne: true } }, {
@@ -615,7 +615,7 @@ async function recommendTours({ customerId = null, customerEmail = null, viewedT
     getOrTrainModel(),
     cache.getOrSet('public:tours_all', 45000, async () => {
       const db = await getDb();
-      return db.collection('Tours').find({ status: { $ne: 'Deleted' } }).toArray();
+      return db.collection('Tours').find({ status: { $nin: ['Deleted', 'Hidden', 'Draft'] } }).toArray();
     })
   ]);
 

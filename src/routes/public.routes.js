@@ -29,7 +29,7 @@ router.get('/', async (req, res, next) => {
     const data = await cache.getOrSet('public:home', 45000, async () => {
       const db = await getDb();
       const [tours, articles, promos] = await Promise.all([
-        db.collection('Tours').find({ status: { $ne: 'Deleted' } }).sort({ rating: -1, createdAt: -1 }).limit(24).toArray(),
+        db.collection('Tours').find({ status: { $nin: ['Deleted', 'Hidden', 'Draft'] } }).sort({ rating: -1, createdAt: -1 }).limit(24).toArray(),
         db.collection('TravelArticles').find({ isPublished: { $ne: false } }).sort({ publishedAt: -1 }).limit(4).toArray(),
         db.collection('Promotions').find({ isActive: true }).sort({ priority: 1 }).limit(6).toArray()
       ]);
@@ -67,7 +67,7 @@ router.get('/tours', async (req, res, next) => {
 
     const allTours = await cache.getOrSet('public:tours_all', 45000, async () => {
       const db = await getDb();
-      return db.collection('Tours').find({ status: { $ne: 'Deleted' } }).toArray();
+      return db.collection('Tours').find({ status: { $nin: ['Deleted', 'Hidden', 'Draft'] } }).toArray();
     });
 
     const regionsSet = new Set();
@@ -151,7 +151,7 @@ router.get('/tours/:idOrSlug', async (req, res, next) => {
       }).sort({ createdAt: -1 }).limit(12).toArray(),
       db.collection('Tours').find({
         _id: { $ne: tour._id },
-        status: { $ne: 'Deleted' }
+        status: { $nin: ['Deleted', 'Hidden', 'Draft'] }
       }).limit(4).toArray(),
       getTourDepartures(tour)
     ]);
@@ -173,7 +173,7 @@ router.get('/destinations', async (req, res, next) => {
   try {
     const tours = await cache.getOrSet('public:tours_all', 45000, async () => {
       const db = await getDb();
-      return db.collection('Tours').find({ status: { $ne: 'Deleted' } }).toArray();
+      return db.collection('Tours').find({ status: { $nin: ['Deleted', 'Hidden', 'Draft'] } }).toArray();
     });
     const byRegion = new Map();
     for (const t of tours) {

@@ -255,7 +255,7 @@ Chạy bộ kiểm thử tích hợp & bảo mật OWASP bằng **Node.js Built-
 npm test
 ```
 
-Phạm vi kiểm thử (`tests/app.test.mjs` — **20/20 test cases**):
+Phạm vi kiểm thử (`tests/app.test.mjs` — **21/21 test cases**):
 - Kết nối thực tế tới MongoDB Atlas `HV-Travel`, kiểm tra HTTP security headers (`CSP`, `X-Content-Type-Options`, `X-Robots-Tag: noai`) và render HTTP 200 cho toàn bộ trang công khai + chi tiết tour
 - Chặn tấn công **OWASP Top 10**: IDOR (`403`), CSRF (`403`), NoSQL injection sanitizer, SSRF URL allowlist, Admin `no-store`, sao lưu JSON + phát hiện giả mạo chữ ký **SHA-256**
 - Kiểm thử **Admin 2FA TOTP (RFC 6238)** + mã dự phòng, **Anti-AI-Scraper** (`/robots.txt` + chặn `GPTBot` `403`), **chống bào token AI** (>500 ký tự `400`, chống lặp `429`) và **đặt tour trực tiếp qua bot** (`POST /api/ai/book`)

@@ -281,7 +281,7 @@ router.get('/tours', async (req, res, next) => {
     const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 20));
     const items = await cache.getOrSet(`api:tours:${limit}`, 45000, async () => {
       const db = await getDb();
-      const tours = await db.collection('Tours').find({ status: { $ne: 'Deleted' } }).sort({ rating: -1 }).limit(limit).toArray();
+      const tours = await db.collection('Tours').find({ status: { $nin: ['Deleted', 'Hidden', 'Draft'] } }).sort({ rating: -1 }).limit(limit).toArray();
       return tours.map((t, idx) => ({
         id: String(t._id),
         code: t.code,
