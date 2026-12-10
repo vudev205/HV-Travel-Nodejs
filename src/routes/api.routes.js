@@ -11,6 +11,7 @@ const {
   paymentRateLimiter,
   searchRateLimiter,
   requireApiClientToken,
+  adminIpWhitelistGuard,
   writeAuditLog
 } = require('../middlewares/security');
 const {
@@ -572,7 +573,7 @@ router.get('/tours/:idOrSlug', requireApiClientToken, searchRateLimiter, async (
   }
 });
 
-router.get('/dashboard/revenue', requireAdmin, async (req, res, next) => {
+router.get('/dashboard/revenue', adminIpWhitelistGuard, requireAdmin, async (req, res, next) => {
   try {
     const range = ['week', 'month', 'year'].includes(req.query.range) ? req.query.range : 'year';
     const payload = await cache.getOrSet(`admin:revenue:${range}`, 20000, async () => {

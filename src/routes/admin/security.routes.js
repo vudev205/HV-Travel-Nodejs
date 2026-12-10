@@ -14,7 +14,12 @@ const {
   blockIpAddress,
   unblockIpAddress,
   listBlockedIps,
+  getClientIp,
   normalizeClientIp,
+  parseWhitelistEntry,
+  isIpAllowedByWhitelist,
+  getAdminIpWhitelistConfig,
+  saveAdminIpWhitelistConfig,
   writeAuditLog,
   verifyAuditChain
 } = require('../../middlewares/security');
@@ -49,7 +54,25 @@ const { clearAllCaches, paginateList } = require('./helpers');
 
 const router = express.Router();
 
-async function loadSecurityCenterViewData(req, { filter = 'all', search = '', page = 1, verifyResult = null, restoreResult = null, notice = null, error = null, newRecoveryCodes = null } = {}) {
+const SECURITY_TABS = ['whitelist', 'waf', 'users', 'policy', 'backup', 'logs'];
+const SECURITY_TAB_TITLES = {
+  whitelist: 'IP Whitelist Quản trị',
+  waf: 'Tường lửa WAF & Chặn IP',
+  users: 'Tài khoản & Phân quyền (RBAC)',
+  policy: 'Chính sách Bảo mật & OWASP',
+  backup: 'Sao lưu & Phục hồi (DR)',
+  logs: 'Nhật ký Kiểm toán & SIEM'
+};
+
+function resolveSecurityTab(req, fallback = 'whitelist') {
+  const raw = String(req.query.tab || '').toLowerCase();
+  if (SECURITY_TABS.includes(raw)) return raw;
+  if (req.query.filter || req.query.search || req.query.page || req.query.integrity) return 'logs';
+  return fallback;
+}
+
+async function loadSecurityCenterViewData(req, { tab = 'whitelist', filter = 'all', search = '', page = 1, verifyResult = null, restoreResult = null, notice = null, error = null, newRecoveryCodes = null } = {}) {
+  const activeTab = SECURITY_TABS.includes(tab) ? tab : 'whitelist';
   const db = await getDb();
   const [
     allLogs,
@@ -61,6 +84,7 @@ async function loadSecurityCenterViewData(req, { filter = 'all', search = '', pa
     customersCount,
     blockedIps,
     securityPolicy,
+    adminIpWhitelist,
     recentBackups
   ] = await Promise.all([
     db.collection('AuditLogs').find({}).sort({ timestamp: -1, createdAt: -1 }).limit(300).toArray(),
@@ -72,6 +96,7 @@ async function loadSecurityCenterViewData(req, { filter = 'all', search = '', pa
     db.collection('Customers').countDocuments(),
     listBlockedIps(),
     getSecurityPolicy(),
+    getAdminIpWhitelistConfig(true),
     listRecentBackupRuns(8)
   ]);
 
@@ -89,10 +114,10 @@ async function loadSecurityCenterViewData(req, { filter = 'all', search = '', pa
   }).length;
   const wafBlocked24h = allLogs.filter((l) => {
     const ts = new Date(l.timestamp || l.createdAt || 0).getTime();
-    return ts >= dayAgo && /WAF_|NOSQL_|AI_SCRAPER|DDOS_/i.test(String(l.action || ''));
+    return ts >= dayAgo && /WAF_|NOSQL_|AI_SCRAPER|DDOS_|ADMIN_IP_WHITELIST/i.test(String(l.action || ''));
   }).length;
   const lockedUsersCount = adminUsers.filter((u) => u.lockoutEnd && new Date(u.lockoutEnd) > new Date()).length;
-  const lastBackupLog = allLogs.find((l) => /DATABASE_BACKUP_EXPORTED|AUTOMATED_BACKUP_COMPLETED/.test(String(l.action || ''))) || null;
+  const lastBackupLog = allLogs.find((l) => /DATABASE_BACKUP_EXPORTED|AUTOMATED_BACKUP_COMPLETED|DatabaseBackupCreated/.test(String(l.action || ''))) || null;
 
   const enrichedUsers = adminUsers.map((u) => {
     const rot = getPasswordRotationStatus(u);
@@ -114,7 +139,7 @@ async function loadSecurityCenterViewData(req, { filter = 'all', search = '', pa
     if (filter === 'warnings' && !(String(l.severity || '').toLowerCase() === 'warning' || String(l.severity || '').toLowerCase() === 'critical' || l.success === false)) return false;
     if (filter === 'auth' && String(l.category || '').toLowerCase() !== 'auth') return false;
     if (filter === 'backup' && !/BACKUP/i.test(String(l.action || ''))) return false;
-    if (filter === 'waf' && !/WAF_|NOSQL_|DDOS_|AI_SCRAPER|RBAC_/i.test(String(l.action || ''))) return false;
+    if (filter === 'waf' && !/WAF_|NOSQL_|DDOS_|AI_SCRAPER|RBAC_|ADMIN_IP_WHITELIST/i.test(String(l.action || ''))) return false;
     if (cleanSearch) {
       const hay = `${l.action || ''} ${l.category || ''} ${l.actorEmail || l.actor || ''} ${l.ipAddress || ''} ${l.details || ''}`.toLowerCase();
       if (!hay.includes(cleanSearch)) return false;
@@ -124,17 +149,25 @@ async function loadSecurityCenterViewData(req, { filter = 'all', search = '', pa
 
   const pg = paginateList(filteredLogs, page, 20);
   const qs = new URLSearchParams();
+  qs.set('tab', 'logs');
   if (filter !== 'all') qs.set('filter', filter);
   if (search) qs.set('search', search);
 
+  const currentClientIp = getClientIp(req);
+  const currentIpWhitelisted = isIpAllowedByWhitelist(currentClientIp, adminIpWhitelist);
+
   return {
-    title: 'Bảo mật, Sao lưu & Kiểm toán',
+    title: SECURITY_TAB_TITLES[activeTab] || 'Trung tâm Bảo mật',
     adminSection: 'security',
+    securityTab: activeTab,
     logs: pg.items,
     adminUsers: enrichedUsers,
     roles: BACKOFFICE_ROLES,
     blockedIps,
     securityPolicy,
+    adminIpWhitelist,
+    currentClientIp,
+    currentIpWhitelisted,
     recentBackups,
     alertStatus: getAlertChannelStatus(),
     twoFa: {
@@ -165,8 +198,10 @@ async function loadSecurityCenterViewData(req, { filter = 'all', search = '', pa
 
 router.get('/security', requireRole('admin'), async (req, res, next) => {
   try {
+    const tab = resolveSecurityTab(req, 'whitelist');
     const filter = ['all', 'warnings', 'auth', 'backup', 'waf'].includes(req.query.filter) ? req.query.filter : 'all';
     const vm = await loadSecurityCenterViewData(req, {
+      tab,
       filter,
       search: req.query.search || '',
       page: req.query.page,
@@ -209,7 +244,7 @@ router.post('/security/logs/verify-integrity', requireRole('admin'), async (req,
       details: `Scanned ${report.scanned}: valid=${report.valid}, tampered=${report.tampered}${report.tamperedIds.length ? ` [${report.tamperedIds.join(',')}]` : ''}, chained=${report.chained}, brokenLinks=${report.brokenLinks}, deletedRows=${report.deletedRows}${report.brokenSeqs.length ? ` (${report.brokenSeqs.join(',')})` : ''}, unsigned=${report.unsigned}`,
       success: report.ok
     });
-    return res.redirect(`/admin/security?integrity=${report.valid}-${report.tampered}-${report.unsigned}-${report.scanned}-${report.chained}-${report.brokenLinks}-${report.deletedRows}#tuan-thu`);
+    return res.redirect(`/admin/security?tab=logs&integrity=${report.valid}-${report.tampered}-${report.unsigned}-${report.scanned}-${report.chained}-${report.brokenLinks}-${report.deletedRows}`);
   } catch (err) {
     next(err);
   }
@@ -282,7 +317,7 @@ router.post('/security/backup/verify', requireRole('admin'), async (req, res, ne
       success: verifyResult.valid
     });
 
-    const vm = await loadSecurityCenterViewData(req, { verifyResult });
+    const vm = await loadSecurityCenterViewData(req, { tab: 'backup', verifyResult });
     return res.render('admin/security', vm);
   } catch (err) {
     next(err);
@@ -310,7 +345,7 @@ router.post('/security/backup/restore', requireRole('admin'), async (req, res, n
       success: restoreResult.ok
     });
 
-    const vm = await loadSecurityCenterViewData(req, { restoreResult });
+    const vm = await loadSecurityCenterViewData(req, { tab: 'backup', restoreResult });
     return res.render('admin/security', vm);
   } catch (err) {
     next(err);
@@ -438,7 +473,7 @@ router.post('/security/users/:id/unlock', requireRole('admin'), async (req, res,
         details: `Unlocked user ${oid}`
       });
     }
-    return res.redirect('/admin/security?msg=unlocked');
+    return res.redirect('/admin/security?tab=users&msg=unlocked');
   } catch (err) {
     next(err);
   }
@@ -449,10 +484,10 @@ router.post('/security/users/:id/role', requireRole('admin'), async (req, res, n
     const db = await getDb();
     const oid = tryObjectId(req.params.id);
     const nextRole = BACKOFFICE_ROLES.find((r) => r.toLowerCase() === String(req.body.role || '').trim().toLowerCase());
-    if (!oid || !nextRole) return res.redirect('/admin/security?err=invalid_role');
+    if (!oid || !nextRole) return res.redirect('/admin/security?tab=users&err=invalid_role');
 
     const target = await db.collection('Users').findOne({ _id: oid });
-    if (!target) return res.redirect('/admin/security');
+    if (!target) return res.redirect('/admin/security?tab=users');
 
     // Prevent demoting the last active Admin account
     if (String(target.role || '').toLowerCase() === 'admin' && nextRole !== 'Admin') {
@@ -461,7 +496,7 @@ router.post('/security/users/:id/role', requireRole('admin'), async (req, res, n
         status: { $ne: 'Inactive' }
       });
       if (activeAdmins <= 1) {
-        return res.redirect('/admin/security?err=last_admin');
+        return res.redirect('/admin/security?tab=users&err=last_admin');
       }
     }
 
@@ -478,7 +513,7 @@ router.post('/security/users/:id/role', requireRole('admin'), async (req, res, n
       ip: req.ip,
       details: `Changed ${target.email} role: ${target.role || 'Staff'} -> ${nextRole} (sessions revoked)`
     });
-    return res.redirect('/admin/security?msg=role_updated');
+    return res.redirect('/admin/security?tab=users&msg=role_updated');
   } catch (err) {
     next(err);
   }
@@ -489,10 +524,10 @@ router.post('/security/users/:id/status', requireRole('admin'), async (req, res,
     const db = await getDb();
     const oid = tryObjectId(req.params.id);
     if (!oid || String(oid) === String(req.adminUser.sub)) {
-      return res.redirect('/admin/security?err=cannot_disable_self');
+      return res.redirect('/admin/security?tab=users&err=cannot_disable_self');
     }
     const target = await db.collection('Users').findOne({ _id: oid });
-    if (!target) return res.redirect('/admin/security');
+    if (!target) return res.redirect('/admin/security?tab=users');
 
     const nextStatus = String(target.status || 'Active').toLowerCase() === 'active' ? 'Inactive' : 'Active';
     await db.collection('Users').updateOne(
@@ -508,7 +543,7 @@ router.post('/security/users/:id/status', requireRole('admin'), async (req, res,
       ip: req.ip,
       details: `Set ${target.email} status -> ${nextStatus}`
     });
-    return res.redirect('/admin/security?msg=status_updated');
+    return res.redirect('/admin/security?tab=users&msg=status_updated');
   } catch (err) {
     next(err);
   }
@@ -533,7 +568,7 @@ router.post('/security/users/:id/revoke', requireRole('admin'), async (req, res,
         details: `Revoked all active JWT sessions for user ${oid}`
       });
     }
-    return res.redirect('/admin/security?msg=sessions_revoked');
+    return res.redirect('/admin/security?tab=users&msg=sessions_revoked');
   } catch (err) {
     next(err);
   }
@@ -556,7 +591,7 @@ router.post('/security/users/:id/review', requireRole('admin'), async (req, res,
         details: `Completed periodic least-privilege access review for user ${oid}`
       });
     }
-    return res.redirect('/admin/security?msg=access_reviewed');
+    return res.redirect('/admin/security?tab=users&msg=access_reviewed');
   } catch (err) {
     next(err);
   }
@@ -590,7 +625,7 @@ router.post('/security/policy', requireRole('admin'), async (req, res, next) => 
       ip: req.ip,
       details: `enforceAdmin2FA=${enforceAdmin2FA}, enforcePasswordRotation90d=${enforcePasswordRotation90d}`
     });
-    return res.redirect('/admin/security?msg=policy_saved');
+    return res.redirect('/admin/security?tab=policy&msg=policy_saved');
   } catch (err) {
     next(err);
   }
@@ -602,7 +637,7 @@ router.post('/security/waf/block-ip', requireRole('admin'), async (req, res, nex
     const reason = String(req.body.reason || 'Blocked manually by Administrator').trim().slice(0, 200);
     const durationMinutes = Math.max(0, Math.min(43200, parseInt(req.body.durationMinutes, 10) || 1440));
     if (!rawIp || rawIp === 'unknown' || rawIp === normalizeClientIp(req.ip)) {
-      return res.redirect('/admin/security?err=invalid_ip');
+      return res.redirect('/admin/security?tab=waf&err=invalid_ip');
     }
     await blockIpAddress({
       ip: rawIp,
@@ -619,7 +654,7 @@ router.post('/security/waf/block-ip', requireRole('admin'), async (req, res, nex
       ip: req.ip,
       details: `Blocked IP ${rawIp} (${durationMinutes ? `${durationMinutes}m` : 'permanent'}): ${reason}`
     });
-    return res.redirect('/admin/security?msg=ip_blocked');
+    return res.redirect('/admin/security?tab=waf&msg=ip_blocked');
   } catch (err) {
     next(err);
   }
@@ -638,7 +673,121 @@ router.post('/security/waf/unblock-ip', requireRole('admin'), async (req, res, n
         details: `Unblocked IP ${rawIp}`
       });
     }
-    return res.redirect('/admin/security?msg=ip_unblocked');
+    return res.redirect('/admin/security?tab=waf&msg=ip_unblocked');
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/security/ip-whitelist/toggle', requireRole('admin'), async (req, res, next) => {
+  try {
+    const enabled = req.body.enabled === 'on' || req.body.enabled === 'true';
+    const allowLoopback = req.body.allowLoopback === 'on' || req.body.allowLoopback === 'true';
+    const cfg = await getAdminIpWhitelistConfig(true);
+    const clientIp = getClientIp(req);
+
+    // Anti-lockout: refuse enabling unless the current admin's IP is allowed under the proposed config
+    if (enabled && !cfg.envDisabled) {
+      const candidate = { allowLoopback, effectiveEntries: cfg.effectiveEntries };
+      if (!isIpAllowedByWhitelist(clientIp, candidate)) {
+        return res.redirect('/admin/security?tab=whitelist&err=whitelist_lockout');
+      }
+    }
+
+    await saveAdminIpWhitelistConfig({
+      enabled,
+      allowLoopback,
+      entries: cfg.dbEntries,
+      updatedBy: req.adminUser.email
+    });
+    await writeAuditLog({
+      action: 'ADMIN_IP_WHITELIST_UPDATED',
+      category: 'Security',
+      severity: 'Warning',
+      actor: req.adminUser.email,
+      ip: clientIp,
+      details: `enabled=${enabled}, allowLoopback=${allowLoopback}, entries=${cfg.dbEntries.length}`
+    });
+    return res.redirect('/admin/security?tab=whitelist&msg=whitelist_saved');
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/security/ip-whitelist/add', requireRole('admin'), async (req, res, next) => {
+  try {
+    const clientIp = getClientIp(req);
+    const useCurrent = req.body.useCurrentIp === '1' || req.body.useCurrentIp === 'true';
+    const rawInput = useCurrent ? clientIp : req.body.ip;
+    const parsed = parseWhitelistEntry(rawInput);
+    if (!parsed) {
+      return res.redirect('/admin/security?tab=whitelist&err=whitelist_invalid_ip');
+    }
+
+    const cfg = await getAdminIpWhitelistConfig(true);
+    if (cfg.dbEntries.some((e) => e.cidr === parsed.cidr)) {
+      return res.redirect('/admin/security?tab=whitelist&err=whitelist_duplicate');
+    }
+
+    const label = String(req.body.label || (useCurrent ? 'IP hiện tại của quản trị viên' : '')).trim().slice(0, 80);
+    const nextEntries = [
+      ...cfg.dbEntries,
+      { cidr: parsed.cidr, label, addedBy: req.adminUser.email, addedAt: new Date() }
+    ];
+    await saveAdminIpWhitelistConfig({
+      enabled: cfg.dbEnabled,
+      allowLoopback: cfg.allowLoopback,
+      entries: nextEntries,
+      updatedBy: req.adminUser.email
+    });
+    await writeAuditLog({
+      action: 'ADMIN_IP_WHITELIST_UPDATED',
+      category: 'Security',
+      severity: 'Warning',
+      actor: req.adminUser.email,
+      ip: clientIp,
+      details: `Added ${parsed.cidr}${label ? ` (${label})` : ''} to Admin IP Whitelist`
+    });
+    return res.redirect('/admin/security?tab=whitelist&msg=whitelist_added');
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/security/ip-whitelist/remove', requireRole('admin'), async (req, res, next) => {
+  try {
+    const clientIp = getClientIp(req);
+    const parsed = parseWhitelistEntry(req.body.cidr);
+    if (!parsed) {
+      return res.redirect('/admin/security?tab=whitelist&err=whitelist_invalid_ip');
+    }
+
+    const cfg = await getAdminIpWhitelistConfig(true);
+    const nextEntries = cfg.dbEntries.filter((e) => e.cidr !== parsed.cidr);
+
+    // Anti-lockout: prevent removing an entry that keeps the current admin allowed while whitelist is active
+    if (cfg.effectiveEnabled) {
+      const candidate = { allowLoopback: cfg.allowLoopback, effectiveEntries: [...cfg.envEntries, ...nextEntries] };
+      if (!isIpAllowedByWhitelist(clientIp, candidate)) {
+        return res.redirect('/admin/security?tab=whitelist&err=whitelist_lockout');
+      }
+    }
+
+    await saveAdminIpWhitelistConfig({
+      enabled: cfg.dbEnabled,
+      allowLoopback: cfg.allowLoopback,
+      entries: nextEntries,
+      updatedBy: req.adminUser.email
+    });
+    await writeAuditLog({
+      action: 'ADMIN_IP_WHITELIST_UPDATED',
+      category: 'Security',
+      severity: 'Warning',
+      actor: req.adminUser.email,
+      ip: clientIp,
+      details: `Removed ${parsed.cidr} from Admin IP Whitelist`
+    });
+    return res.redirect('/admin/security?tab=whitelist&msg=whitelist_removed');
   } catch (err) {
     next(err);
   }

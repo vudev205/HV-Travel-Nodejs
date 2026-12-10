@@ -1,9 +1,36 @@
 <%- include('../partials/admin-header') %>
+<%
+  const tab = typeof accountTab === 'string' && ['password', '2fa', 'passkey', 'sessions'].includes(accountTab) ? accountTab : 'password';
+  const adminPks = (typeof passkeys !== 'undefined' && Array.isArray(passkeys)) ? passkeys : [];
+  const adminSess = (typeof activeSessions !== 'undefined' && Array.isArray(activeSessions)) ? activeSessions : [];
+%>
 
 <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
   <div>
-    <h1 class="text-[19px] font-bold tracking-tight text-ink">Bảo mật Tài khoản Quản trị (2FA &amp; Mật khẩu mạnh)</h1>
-    <p class="mt-0.5 text-[12px] text-ink-muted">Áp dụng cho mọi vai trò nội bộ (Admin, Manager, Editor, Staff): bắt buộc mật khẩu mạnh &gt; 12 ký tự, chống tái sử dụng 5 mật khẩu gần nhất, chu kỳ đổi 90 ngày và Xác thực 2 lớp (TOTP).</p>
+    <h1 class="text-[19px] font-bold tracking-tight text-ink">Tài khoản &amp; Đăng nhập cá nhân</h1>
+    <p class="mt-0.5 text-[12px] text-ink-muted">Tài khoản <strong><%= adminUser.email %></strong> · <span class="font-medium text-ink-secondary"><%= roleInfo.label %></span></p>
+  </div>
+  <% if (String(adminUser?.role || '').toLowerCase() === 'admin') { %>
+    <a href="/admin/security?tab=whitelist" class="rounded border border-hairline bg-white px-3 py-1.5 text-[12px] font-semibold text-ink hover:border-[#0052CC] hover:text-[#0052CC]">Sang Bảo mật Hệ thống →</a>
+  <% } %>
+</div>
+
+<!-- 1 Tab = 1 Function -->
+<div class="mb-5 border-b border-hairline pb-3">
+  <div class="inline-flex flex-wrap rounded border border-hairline bg-surface-rail p-0.5 text-[12px] font-medium">
+    <a href="/admin/account/security?tab=password" class="rounded px-3 py-1.5 <%= tab === 'password' ? 'bg-white font-semibold text-[#0052CC]' : 'text-ink-secondary hover:text-ink' %>">
+      Đổi mật khẩu
+    </a>
+    <a href="/admin/account/security?tab=2fa" class="rounded px-3 py-1.5 <%= tab === '2fa' ? 'bg-white font-semibold text-[#0052CC]' : 'text-ink-secondary hover:text-ink' %>">
+      Xác thực 2FA
+      <span class="ml-1 rounded px-1.5 py-0.5 text-[10px] font-semibold <%= twoFa.enabled ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800' %>"><%= twoFa.enabled ? 'Bật' : 'Tắt' %></span>
+    </a>
+    <a href="/admin/account/security?tab=passkey" class="rounded px-3 py-1.5 <%= tab === 'passkey' ? 'bg-white font-semibold text-[#0052CC]' : 'text-ink-secondary hover:text-ink' %>">
+      Passkey (<span class="tabular-nums"><%= adminPks.length %></span>)
+    </a>
+    <a href="/admin/account/security?tab=sessions" class="rounded px-3 py-1.5 <%= tab === 'sessions' ? 'bg-white font-semibold text-[#0052CC]' : 'text-ink-secondary hover:text-ink' %>">
+      Phiên đăng nhập (<span class="tabular-nums"><%= adminSess.length %></span>)
+    </a>
   </div>
 </div>
 
@@ -45,46 +72,20 @@
   </div>
 <% } %>
 
-<!-- Account Security Summary Strip -->
-<section class="mb-5 grid grid-cols-1 divide-y divide-hairline rounded border border-hairline bg-white sm:grid-cols-3 sm:divide-y-0 sm:divide-x">
-  <div class="p-4">
-    <p class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">Vai trò &amp; Phạm vi quyền (Least Privilege)</p>
-    <p class="mt-1 text-[15px] font-bold text-ink"><%= roleInfo.label %></p>
-    <p class="mt-1 text-[11.5px] leading-relaxed text-ink-secondary"><%= roleInfo.scope %></p>
-  </div>
-  <div class="p-4">
-    <p class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">Xác thực đa nhân tố (MFA / 2FA)</p>
-    <p class="mt-1 text-[15px] font-bold <%= twoFa.enabled ? 'text-emerald-700' : 'text-amber-700' %>">
-      <%= twoFa.enabled ? 'Đang bật (TOTP RFC 6238)' : 'Chưa kích hoạt' %>
-    </p>
-    <p class="mt-1 text-[11.5px] text-ink-secondary">
-      Chính sách tổ chức: <strong><%= policy.enforceAdmin2FA ? 'Bắt buộc mọi tài khoản quản trị' : 'Khuyến nghị mạnh (có thể bật bắt buộc)' %></strong>
-    </p>
-  </div>
-  <div class="p-4">
-    <p class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">Chu kỳ mật khẩu (90 ngày)</p>
-    <p class="mt-1 text-[15px] font-bold tabular-nums <%= rotation.isExpired ? 'text-red-700' : (rotation.needsInitialUpgrade ? 'text-amber-700' : 'text-emerald-700') %>">
-      <% if (rotation.isExpired) { %>
-        Đã hết hạn (<%= rotation.daysSinceChange %> ngày)
-      <% } else if (rotation.needsInitialUpgrade) { %>
-        Chưa chuẩn hóa (&gt; 12 ký tự)
-      <% } else { %>
-        Còn <%= rotation.daysRemaining %> / 90 ngày
-      <% } %>
-    </p>
-    <p class="mt-1 text-[11.5px] text-ink-secondary">
-      <%= rotation.passwordChangedAt ? ('Đổi gần nhất: ' + h.formatDate(rotation.passwordChangedAt, true)) : 'Khuyến nghị đổi ngay sang mật khẩu > 12 ký tự phức tạp.' %>
-    </p>
-  </div>
-</section>
-
-<div class="grid grid-cols-1 gap-5 xl:grid-cols-12">
-  <!-- Change Admin Password Form (Strong Policy > 12 chars + No Reuse + 90d Rotation) -->
-  <section class="rounded border border-hairline bg-white p-5 xl:col-span-6">
-    <h2 class="text-[14.5px] font-semibold text-ink">Đổi mật khẩu tài khoản quản trị</h2>
-    <p class="mt-1 text-[12px] text-ink-muted">
-      Chính sách mật khẩu quản trị: độ dài <strong>&gt; 12 ký tự (tối thiểu 13 ký tự)</strong>, kết hợp chữ hoa, chữ thường, chữ số và ký tự đặc biệt; <strong>không tái sử dụng</strong> 5 mật khẩu gần nhất; tự động yêu cầu thay đổi sau <strong>90 ngày</strong>.
-    </p>
+<% if (tab === 'password') { %>
+  <!-- TAB 1: ĐỔI MẬT KHẨU -->
+  <section class="max-w-[720px] rounded border border-hairline bg-white p-5">
+    <div class="flex flex-wrap items-start justify-between gap-3 border-b border-hairline pb-3">
+      <div>
+        <h2 class="text-[15px] font-semibold text-ink">Đổi mật khẩu tài khoản quản trị</h2>
+        <p class="mt-0.5 text-[12px] text-ink-muted">Độ dài &ge; 13 ký tự, có Hoa / Thường / Số / Ký tự đặc biệt, không trùng 5 mật khẩu gần nhất.</p>
+      </div>
+      <span class="rounded border px-2.5 py-1 text-[11.5px] font-semibold tabular-nums <%= rotation.isExpired ? 'border-red-200 bg-red-50 text-red-700' : (rotation.needsInitialUpgrade ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-emerald-200 bg-emerald-50 text-emerald-700') %>">
+        <% if (rotation.isExpired) { %>Hết hạn (<%= rotation.daysSinceChange %> ngày)
+        <% } else if (rotation.needsInitialUpgrade) { %>Chưa chuẩn hóa
+        <% } else { %>Còn <%= rotation.daysRemaining %> / 90 ngày<% } %>
+      </span>
+    </div>
 
     <form method="post" action="/admin/account/password" class="mt-4 space-y-3.5">
       <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
@@ -92,50 +93,44 @@
         <label for="currentPassword" class="block text-[12px] font-semibold text-ink">Mật khẩu hiện tại</label>
         <input id="currentPassword" name="currentPassword" type="password" required autocomplete="current-password" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px]" />
       </div>
-      <div>
-        <label for="newPassword" class="block text-[12px] font-semibold text-ink">Mật khẩu mới (&ge; 13 ký tự, có Hoa/Thường/Số/Ký tự đặc biệt)</label>
-        <input id="newPassword" name="newPassword" type="password" required minlength="13" autocomplete="new-password" placeholder="Ví dụ: HvTr@vel#2026!Secure" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px]" />
+      <div class="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+        <div>
+          <label for="newPassword" class="block text-[12px] font-semibold text-ink">Mật khẩu mới (&ge; 13 ký tự)</label>
+          <input id="newPassword" name="newPassword" type="password" required minlength="13" autocomplete="new-password" placeholder="VD: HvTr@vel#2026!Secure" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px]" />
+        </div>
+        <div>
+          <label for="confirmPassword" class="block text-[12px] font-semibold text-ink">Xác nhận mật khẩu mới</label>
+          <input id="confirmPassword" name="confirmPassword" type="password" required minlength="13" autocomplete="new-password" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px]" />
+        </div>
       </div>
-      <div>
-        <label for="confirmPassword" class="block text-[12px] font-semibold text-ink">Xác nhận mật khẩu mới</label>
-        <input id="confirmPassword" name="confirmPassword" type="password" required minlength="13" autocomplete="new-password" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px]" />
-      </div>
-      <div class="rounded border border-hairline bg-surface-rail p-3 text-[11.5px] text-ink-secondary space-y-1">
+      <div class="rounded border border-hairline bg-surface-rail p-3 text-[11.5px] text-ink-secondary">
         <p class="font-semibold text-ink">Tiêu chuẩn mật khẩu bắt buộc:</p>
-        <ul class="list-disc pl-4 space-y-0.5">
-          <li>Độ dài lớn hơn 12 ký tự (tối thiểu 13 ký tự)</li>
-          <li>Chứa chữ cái viết hoa (A–Z), viết thường (a–z), chữ số (0–9) và ký tự đặc biệt (!@#$%...)</li>
-          <li>Không chứa email, họ tên hoặc chuỗi phổ biến (password, 123456, hvtravel...)</li>
-          <li>Không trùng với mật khẩu hiện tại hoặc 5 mật khẩu đã dùng trước đó</li>
+        <ul class="mt-1 list-disc pl-4 space-y-0.5">
+          <li>Ít nhất 13 ký tự, gồm chữ hoa (A–Z), chữ thường (a–z), số (0–9) và ký tự đặc biệt</li>
+          <li>Không chứa email, họ tên, mật khẩu bị lộ (HIBP) hoặc trùng 5 mật khẩu gần nhất</li>
+          <li>Đổi gần nhất: <strong><%= rotation.passwordChangedAt ? h.formatDate(rotation.passwordChangedAt, true) : 'Chưa ghi nhận' %></strong></li>
         </ul>
       </div>
       <button type="submit" class="rounded bg-[#0052CC] px-4 py-2 text-[12.5px] font-semibold text-white hover:bg-[#0747A6]">
         Cập nhật mật khẩu &amp; Thu hồi phiên cũ
       </button>
     </form>
-
-    <div class="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-4">
-      <p class="text-[11.5px] text-ink-muted">Đăng xuất khẩn cấp toàn bộ thiết bị đang mở phiên quản trị này:</p>
-      <form method="post" action="/admin/account/revoke-all" data-confirm="Thu hồi tất cả phiên đăng nhập (bao gồm phiên hiện tại) và quay về trang đăng nhập?">
-        <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
-        <button type="submit" class="rounded border border-red-200 bg-red-50 px-3 py-1.5 text-[11.5px] font-semibold text-red-700 hover:bg-red-100">Đăng xuất tất cả thiết bị</button>
-      </form>
-    </div>
   </section>
 
-  <!-- 2FA TOTP Management (Self-Service for ALL Backoffice Roles) -->
-  <section class="rounded border border-hairline bg-white p-5 xl:col-span-6">
-    <div class="flex flex-wrap items-start justify-between gap-3">
+<% } else if (tab === '2fa') { %>
+  <!-- TAB 2: XÁC THỰC 2 LỚP (2FA TOTP) -->
+  <section class="max-w-[780px] rounded border border-hairline bg-white p-5">
+    <div class="flex flex-wrap items-start justify-between gap-3 border-b border-hairline pb-3">
       <div>
         <div class="flex items-center gap-2">
-          <h2 class="text-[14.5px] font-semibold text-ink">Xác thực 2 lớp (2FA · Google Authenticator / Authy)</h2>
+          <h2 class="text-[15px] font-semibold text-ink">Xác thực 2 lớp (2FA · Google Authenticator / Authy)</h2>
           <% if (twoFa.enabled) { %>
             <span class="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">Đang bật</span>
           <% } else { %>
             <span class="rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">Chưa bật</span>
           <% } %>
         </div>
-        <p class="mt-1 text-[12px] text-ink-muted">Bảo vệ tài khoản <strong><%= adminUser.email %></strong> bằng mã TOTP 6 số (đổi mới mỗi 30 giây) và 6 mã khôi phục dự phòng dùng 1 lần.</p>
+        <p class="mt-0.5 text-[12px] text-ink-muted">Mã TOTP 6 số (RFC 6238, dùng 1 lần chống phát lại) kèm 6 mã khôi phục dự phòng.</p>
       </div>
       <% if (!twoFa.enabled && !twoFa.pendingSecret) { %>
         <form method="post" action="/admin/account/2fa/start">
@@ -157,127 +152,135 @@
     <% } %>
 
     <% if (!twoFa.enabled && twoFa.pendingSecret) { %>
-      <div class="mt-4 space-y-4 border-t border-hairline pt-4">
-        <div class="flex flex-col items-center gap-3 sm:flex-row sm:items-start">
-          <% if (twoFa.qrSvg) { %>
-            <div class="shrink-0 rounded border border-hairline bg-white p-2"><%- twoFa.qrSvg %></div>
-          <% } %>
-          <div class="space-y-2.5">
-            <div>
-              <p class="text-[12px] font-semibold text-ink">Bước 1: Quét mã QR bằng Google Authenticator hoặc nhập thủ công khóa:</p>
-              <code class="mt-1 inline-block rounded border border-hairline bg-surface-rail px-3 py-1.5 font-mono text-[12.5px] font-bold tracking-wider text-[#0052CC]"><%= twoFa.pendingSecret %></code>
-            </div>
-            <form method="post" action="/admin/account/2fa/enable" class="flex flex-wrap items-end gap-2">
-              <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
-              <div>
-                <label class="block text-[12px] font-semibold text-ink">Bước 2: Nhập mã 6 chữ số để kích hoạt</label>
-                <input name="totpCode" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="000000" class="mt-1 w-[160px] rounded border border-[#D5DCE4] px-3 py-1.5 font-mono text-[15px] font-bold tracking-[0.25em]" />
-              </div>
-              <button type="submit" class="rounded bg-emerald-600 px-3.5 py-2 text-[12px] font-semibold text-white hover:bg-emerald-700">Kích hoạt 2FA</button>
-            </form>
-            <form method="post" action="/admin/account/2fa/cancel" class="inline">
-              <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
-              <button type="submit" class="text-[12px] text-ink-muted underline hover:text-ink">Hủy thiết lập</button>
-            </form>
+      <div class="mt-4 flex flex-col items-center gap-4 sm:flex-row sm:items-start">
+        <% if (twoFa.qrSvg) { %>
+          <div class="shrink-0 rounded border border-hairline bg-white p-2"><%- twoFa.qrSvg %></div>
+        <% } %>
+        <div class="space-y-3">
+          <div>
+            <p class="text-[12px] font-semibold text-ink">Bước 1: Quét mã QR bằng Google Authenticator hoặc nhập thủ công khóa:</p>
+            <code class="mt-1 inline-block rounded border border-hairline bg-surface-rail px-3 py-1.5 font-mono text-[13px] font-bold tracking-wider text-[#0052CC]"><%= twoFa.pendingSecret %></code>
           </div>
+          <form method="post" action="/admin/account/2fa/enable" class="flex flex-wrap items-end gap-2">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+            <div>
+              <label class="block text-[12px] font-semibold text-ink">Bước 2: Nhập mã 6 chữ số để kích hoạt</label>
+              <input name="totpCode" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="000000" class="mt-1 w-[160px] rounded border border-[#D5DCE4] px-3 py-1.5 font-mono text-[15px] font-bold tracking-[0.25em]" />
+            </div>
+            <button type="submit" class="rounded bg-emerald-600 px-3.5 py-2 text-[12px] font-semibold text-white hover:bg-emerald-700">Kích hoạt 2FA</button>
+          </form>
+          <form method="post" action="/admin/account/2fa/cancel" class="inline">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+            <button type="submit" class="text-[12px] text-ink-muted underline hover:text-ink">Hủy thiết lập</button>
+          </form>
         </div>
       </div>
+    <% } else if (!twoFa.enabled) { %>
+      <p class="mt-4 rounded border border-hairline bg-surface-rail px-3.5 py-3 text-[12.5px] text-ink-secondary">
+        Tài khoản <strong><%= adminUser.email %></strong> chưa bật 2FA. Bấm <strong>“Thiết lập 2FA ngay”</strong> ở góc phải để lấy mã QR.
+      </p>
     <% } %>
 
     <% if (twoFa.enabled) { %>
-      <div class="mt-4 space-y-3 border-t border-hairline pt-4">
-        <p class="text-[12px] text-ink-secondary">Số mã khôi phục dự phòng còn lại: <strong class="text-ink tabular-nums"><%= twoFa.remainingRecoveryCount %> / 6</strong></p>
+      <div class="mt-4 space-y-3">
+        <p class="text-[12.5px] text-ink-secondary">Số mã khôi phục dự phòng còn lại: <strong class="text-ink tabular-nums"><%= twoFa.remainingRecoveryCount %> / 6</strong></p>
         <% if (policy.enforceAdmin2FA) { %>
-          <p class="rounded border border-blue-200 bg-blue-50 px-3 py-2 text-[11.5px] text-blue-800">
-            Chính sách <strong>Bắt buộc 2FA</strong> đang bật — không thể tắt 2FA cho tài khoản quản trị.
+          <p class="rounded border border-blue-200 bg-blue-50 px-3 py-2 text-[12px] text-blue-800">
+            Chính sách <strong>Bắt buộc 2FA</strong> của tổ chức đang bật — không thể tắt 2FA.
           </p>
         <% } else { %>
-          <form method="post" action="/admin/account/2fa/disable" class="flex flex-wrap items-center gap-2" data-confirm="Xác nhận tắt bảo vệ 2FA cho tài khoản này?">
+          <form method="post" action="/admin/account/2fa/disable" class="flex flex-wrap items-center gap-2 border-t border-hairline pt-4" data-confirm="Xác nhận tắt bảo vệ 2FA cho tài khoản này?">
             <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
-            <input name="adminPassword" type="password" required placeholder="Nhập mật khẩu hiện tại để tắt 2FA" class="w-[230px] rounded border border-[#D5DCE4] px-2.5 py-1.5 text-[12px]" />
+            <input name="adminPassword" type="password" required placeholder="Nhập mật khẩu hiện tại để tắt 2FA" class="w-[240px] rounded border border-[#D5DCE4] px-2.5 py-1.5 text-[12px]" />
             <button type="submit" class="rounded border border-red-200 bg-white px-3 py-1.5 text-[12px] font-semibold text-red-600 hover:bg-red-50">Tắt 2FA</button>
           </form>
         <% } %>
       </div>
     <% } %>
   </section>
-</div>
 
-<!-- Admin FIDO2 / WebAuthn Passkeys -->
-<section class="mt-5 rounded border border-hairline bg-white p-5">
-  <div class="flex flex-wrap items-start justify-between gap-3 border-b border-hairline pb-3">
-    <div>
-      <h2 class="text-[14.5px] font-semibold text-ink">Passkey / Windows Hello Quản trị (FIDO2 · NIST AAL3)</h2>
-      <p class="mt-0.5 text-[12px] text-ink-muted">Đăng nhập cổng quản trị không mật khẩu bằng vân tay / Windows Hello — khóa công khai gắn chặt tên miền (chống Phishing tuyệt đối) và phát hiện sao chép khóa (<code class="font-mono">signCount</code>).</p>
+<% } else if (tab === 'passkey') { %>
+  <!-- TAB 3: PASSKEY (FIDO2 / WEBAUTHN) -->
+  <section class="max-w-[820px] rounded border border-hairline bg-white p-5">
+    <div class="flex flex-wrap items-start justify-between gap-3 border-b border-hairline pb-3">
+      <div>
+        <h2 class="text-[15px] font-semibold text-ink">Passkey / Windows Hello Quản trị (FIDO2 · NIST AAL3)</h2>
+        <p class="mt-0.5 text-[12px] text-ink-muted">Đăng nhập không mật khẩu bằng vân tay / Windows Hello — khóa gắn chặt tên miền (chống Phishing tuyệt đối) và phát hiện sao chép khóa (<code class="font-mono">signCount</code>).</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <input id="admin-passkey-name" type="text" maxlength="60" placeholder="Tên thiết bị (VD: Laptop Admin)" class="w-[210px] rounded border border-[#D5DCE4] px-2.5 py-1.5 text-[12px]" />
+        <button type="button" data-passkey-register="admin" data-name-input="admin-passkey-name" data-status-target="admin-passkey-status" class="rounded bg-[#0052CC] px-3.5 py-1.5 text-[12px] font-semibold text-white hover:bg-[#0747A6]">+ Đăng ký Passkey</button>
+      </div>
     </div>
-    <div class="flex flex-wrap items-center gap-2">
-      <input id="admin-passkey-name" type="text" maxlength="60" placeholder="Tên thiết bị (VD: Laptop Admin)" class="w-[210px] rounded border border-[#D5DCE4] px-2.5 py-1.5 text-[12px]" />
-      <button type="button" data-passkey-register="admin" data-name-input="admin-passkey-name" data-status-target="admin-passkey-status" class="rounded bg-[#0052CC] px-3.5 py-1.5 text-[12px] font-semibold text-white hover:bg-[#0747A6]">+ Đăng ký Passkey</button>
-    </div>
-  </div>
-  <p id="admin-passkey-status" class="mt-3 hidden rounded border px-3 py-2 text-[12px] font-medium"></p>
-  <% const adminPks = (typeof passkeys !== 'undefined' && Array.isArray(passkeys)) ? passkeys : []; %>
-  <% if (adminPks.length === 0) { %>
-    <p class="mt-3 text-[12.5px] text-ink-muted">Chưa có Passkey nào được đăng ký cho tài khoản <strong><%= adminUser.email %></strong>.</p>
-  <% } else { %>
-    <div class="mt-3 divide-y divide-hairline rounded border border-hairline">
-      <% adminPks.forEach((pk) => { %>
-        <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 hover:bg-surface-rail">
-          <div>
-            <div class="flex items-center gap-2">
-              <span class="text-[13px] font-semibold text-ink"><%= pk.deviceName %></span>
-              <span class="rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-blue-700"><%= pk.alg === -257 ? 'RS256' : 'ES256' %></span>
-              <span class="text-[11px] text-ink-muted">signCount: <strong class="tabular-nums"><%= pk.counter || 0 %></strong></span>
+    <p id="admin-passkey-status" class="mt-3 hidden rounded border px-3 py-2 text-[12px] font-medium"></p>
+    <% if (adminPks.length === 0) { %>
+      <p class="mt-4 rounded border border-hairline bg-surface-rail px-3.5 py-3 text-[12.5px] text-ink-muted">Chưa có Passkey nào được đăng ký cho tài khoản <strong><%= adminUser.email %></strong>.</p>
+    <% } else { %>
+      <div class="mt-4 divide-y divide-hairline rounded border border-hairline">
+        <% adminPks.forEach((pk) => { %>
+          <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-surface-rail">
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="text-[13px] font-semibold text-ink"><%= pk.deviceName %></span>
+                <span class="rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-blue-700"><%= pk.alg === -257 ? 'RS256' : 'ES256' %></span>
+                <span class="text-[11px] text-ink-muted">signCount: <strong class="tabular-nums"><%= pk.counter || 0 %></strong></span>
+              </div>
+              <p class="mt-0.5 text-[11.5px] text-ink-muted">Đăng ký: <span class="tabular-nums"><%= h.formatDate(pk.createdAt, true) %></span><% if (pk.lastUsedAt) { %> · Dùng gần nhất: <span class="tabular-nums"><%= h.formatDate(pk.lastUsedAt, true) %></span><% } %></p>
             </div>
-            <p class="mt-0.5 text-[11.5px] text-ink-muted">Đăng ký: <span class="tabular-nums"><%= h.formatDate(pk.createdAt, true) %></span><% if (pk.lastUsedAt) { %> · Dùng gần nhất: <span class="tabular-nums"><%= h.formatDate(pk.lastUsedAt, true) %></span><% } %></p>
-          </div>
-          <form method="post" action="/admin/account/passkeys/<%= encodeURIComponent(pk.credentialId) %>/delete" data-confirm="Gỡ bỏ khóa Passkey này khỏi tài khoản quản trị?">
-            <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
-            <button type="submit" class="rounded border border-red-200 bg-white px-3 py-1 text-[11.5px] font-semibold text-red-600 hover:bg-red-50">Gỡ khóa</button>
-          </form>
-        </div>
-      <% }) %>
-    </div>
-  <% } %>
-</section>
-
-<!-- Active Admin Sessions Per Device -->
-<section class="mt-5 rounded border border-hairline bg-white p-5">
-  <div class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
-    <div>
-      <h2 class="text-[14.5px] font-semibold text-ink">Phiên đăng nhập quản trị đang hoạt động theo từng thiết bị</h2>
-      <p class="mt-0.5 text-[12px] text-ink-muted">Theo dõi mọi trình duyệt đang giữ cookie quản trị và thu hồi riêng từng thiết bị ngay lập tức.</p>
-    </div>
-  </div>
-  <% const adminSess = (typeof activeSessions !== 'undefined' && Array.isArray(activeSessions)) ? activeSessions : []; %>
-  <% if (adminSess.length === 0) { %>
-    <p class="mt-3 text-[12.5px] text-ink-muted">Chỉ có phiên hiện tại đang hoạt động.</p>
-  <% } else { %>
-    <div class="mt-3 divide-y divide-hairline rounded border border-hairline">
-      <% adminSess.forEach((s) => { %>
-        <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 hover:bg-surface-rail">
-          <div>
-            <div class="flex items-center gap-2">
-              <span class="text-[13px] font-semibold text-ink"><%= s.device %></span>
-              <% if (s.isCurrent) { %>
-                <span class="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-700">Phiên hiện tại</span>
-              <% } %>
-            </div>
-            <p class="mt-0.5 text-[11.5px] text-ink-muted">
-              IP: <span class="font-mono"><%= s.ip %></span> · Đăng nhập: <span class="tabular-nums"><%= h.formatDate(s.createdAt, true) %></span> · Hoạt động: <span class="tabular-nums"><%= h.formatDate(s.lastSeenAt, true) %></span>
-            </p>
-          </div>
-          <% if (!s.isCurrent) { %>
-            <form method="post" action="/admin/account/sessions/<%= encodeURIComponent(s.sid) %>/revoke" data-confirm="Thu hồi phiên quản trị trên thiết bị này ngay lập tức?">
+            <form method="post" action="/admin/account/passkeys/<%= encodeURIComponent(pk.credentialId) %>/delete" data-confirm="Gỡ bỏ khóa Passkey này khỏi tài khoản quản trị?">
               <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
-              <button type="submit" class="rounded border border-red-200 bg-white px-3 py-1 text-[11.5px] font-semibold text-red-600 hover:bg-red-50">Thu hồi phiên này</button>
+              <button type="submit" class="rounded border border-red-200 bg-white px-3 py-1 text-[11.5px] font-semibold text-red-600 hover:bg-red-50">Gỡ khóa</button>
             </form>
-          <% } %>
-        </div>
-      <% }) %>
-    </div>
-  <% } %>
-</section>
+          </div>
+        <% }) %>
+      </div>
+    <% } %>
+  </section>
 
-<script nonce="<%= cspNonce %>" src="/js/hv-passkey.js?v=<%= typeof assetVersion !== 'undefined' ? assetVersion : '1' %>" defer></script>
+<% } else if (tab === 'sessions') { %>
+  <!-- TAB 4: PHIÊN ĐĂNG NHẬP -->
+  <section class="max-w-[820px] rounded border border-hairline bg-white p-5">
+    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
+      <div>
+        <h2 class="text-[15px] font-semibold text-ink">Phiên đăng nhập quản trị đang hoạt động</h2>
+        <p class="mt-0.5 text-[12px] text-ink-muted">Theo dõi từng thiết bị đang giữ phiên đăng nhập và thu hồi ngay khi phát hiện thiết bị lạ.</p>
+      </div>
+      <form method="post" action="/admin/account/revoke-all" data-confirm="Thu hồi tất cả phiên đăng nhập (bao gồm phiên hiện tại) và quay về trang đăng nhập?">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+        <button type="submit" class="rounded border border-red-200 bg-red-50 px-3 py-1.5 text-[12px] font-semibold text-red-700 hover:bg-red-100">Đăng xuất tất cả thiết bị</button>
+      </form>
+    </div>
+    <% if (adminSess.length === 0) { %>
+      <p class="mt-4 rounded border border-hairline bg-surface-rail px-3.5 py-3 text-[12.5px] text-ink-muted">Chỉ có phiên hiện tại đang hoạt động.</p>
+    <% } else { %>
+      <div class="mt-4 divide-y divide-hairline rounded border border-hairline">
+        <% adminSess.forEach((s) => { %>
+          <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-surface-rail">
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="text-[13px] font-semibold text-ink"><%= s.device %></span>
+                <% if (s.isCurrent) { %>
+                  <span class="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-700">Phiên hiện tại</span>
+                <% } %>
+              </div>
+              <p class="mt-0.5 text-[11.5px] text-ink-muted">
+                IP: <span class="font-mono"><%= s.ip %></span> · Đăng nhập: <span class="tabular-nums"><%= h.formatDate(s.createdAt, true) %></span> · Hoạt động: <span class="tabular-nums"><%= h.formatDate(s.lastSeenAt, true) %></span>
+              </p>
+            </div>
+            <% if (!s.isCurrent) { %>
+              <form method="post" action="/admin/account/sessions/<%= encodeURIComponent(s.sid) %>/revoke" data-confirm="Thu hồi phiên quản trị trên thiết bị này ngay lập tức?">
+                <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+                <button type="submit" class="rounded border border-red-200 bg-white px-3 py-1 text-[11.5px] font-semibold text-red-600 hover:bg-red-50">Thu hồi phiên này</button>
+              </form>
+            <% } %>
+          </div>
+        <% }) %>
+      </div>
+    <% } %>
+  </section>
+<% } %>
+
+<% if (tab === 'passkey') { %>
+  <script nonce="<%= cspNonce %>" src="/js/hv-passkey.js?v=<%= typeof assetVersion !== 'undefined' ? assetVersion : '1' %>" defer></script>
+<% } %>
 <%- include('../partials/admin-footer') %>

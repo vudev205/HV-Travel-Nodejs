@@ -1,20 +1,15 @@
 <%- include('../partials/admin-header') %>
-
-<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
-  <div>
-    <h1 class="text-[19px] font-bold tracking-tight text-ink">Trung tâm Bảo mật, WAF, Sao lưu DR &amp; Giám sát SIEM</h1>
-    <p class="mt-0.5 text-[12px] text-ink-muted">Kiểm soát tường lửa ứng dụng (WAF &amp; IP Blocklist), phân quyền tối thiểu (Least Privilege), chính sách 2FA/mật khẩu 90 ngày, sao lưu &amp; diễn tập phục hồi SHA-256 và xuất log SIEM.</p>
-  </div>
-  <div class="flex flex-wrap items-center gap-2">
-    <a href="/admin/account/security" class="rounded border border-hairline bg-white px-3 py-1.5 text-[12px] font-semibold text-ink hover:border-[#0052CC] hover:text-[#0052CC]">Đổi MK &amp; 2FA cá nhân</a>
-    <a href="/privacy-security" target="_blank" class="rounded border border-hairline bg-white px-3 py-1.5 text-[12px] font-semibold text-ink hover:border-[#0052CC] hover:text-[#0052CC]">Chính sách Bảo mật công khai</a>
-  </div>
-</div>
-
 <%
+  const tab = typeof securityTab === 'string' && ['whitelist', 'waf', 'users', 'policy', 'backup', 'logs'].includes(securityTab) ? securityTab : 'whitelist';
+  const wl = typeof adminIpWhitelist !== 'undefined' && adminIpWhitelist
+    ? adminIpWhitelist
+    : { dbEnabled: false, envDisabled: false, envEnforced: false, effectiveEnabled: false, allowLoopback: true, envEntries: [], dbEntries: [], effectiveEntries: [] };
+  const myIp = typeof currentClientIp === 'string' ? currentClientIp : 'unknown';
+  const myIpAllowed = typeof currentIpWhitelisted === 'boolean' ? currentIpWhitelisted : true;
+
   const noticeMessages = {
     unlocked: 'Đã mở khóa tài khoản quản trị và đặt lại số lần đăng nhập sai về 0.',
-    '2fa_enabled': 'Đã kích hoạt Xác thực 2 lớp (2FA TOTP) thành công! Hãy lưu ngay 6 mã dự phòng bên dưới ở nơi an toàn.',
+    '2fa_enabled': 'Đã kích hoạt Xác thực 2 lớp (2FA TOTP) thành công!',
     '2fa_disabled': 'Đã tắt Xác thực 2 lớp (2FA) cho tài khoản của bạn.',
     role_updated: 'Đã cập nhật vai trò phân quyền (Least Privilege) và thu hồi các phiên đăng nhập cũ của tài khoản.',
     status_updated: 'Đã cập nhật trạng thái hoạt động của tài khoản quản trị.',
@@ -22,7 +17,10 @@
     access_reviewed: 'Đã ghi nhận hoàn tất rà soát quyền truy cập định kỳ (Access Review).',
     policy_saved: 'Đã lưu chính sách bảo mật bắt buộc của tổ chức.',
     ip_blocked: 'Đã thêm địa chỉ IP vào danh sách chặn của WAF (lưu đồng bộ trên MongoDB).',
-    ip_unblocked: 'Đã gỡ chặn địa chỉ IP khỏi danh sách WAF.'
+    ip_unblocked: 'Đã gỡ chặn địa chỉ IP khỏi danh sách WAF.',
+    whitelist_saved: 'Đã lưu cấu hình Danh sách trắng IP Quản trị (Admin IP Whitelist).',
+    whitelist_added: 'Đã thêm địa chỉ IP / dải CIDR vào Danh sách trắng IP Quản trị.',
+    whitelist_removed: 'Đã xóa địa chỉ IP / dải CIDR khỏi Danh sách trắng IP Quản trị.'
   };
   const errorMessages = {
     '2fa_invalid_code': 'Mã xác thực 6 chữ số không đúng. Vui lòng kiểm tra đồng hồ thiết bị và thử lại.',
@@ -31,9 +29,49 @@
     invalid_role: 'Vai trò không hợp lệ.',
     last_admin: 'Không thể hạ quyền tài khoản Admin hoạt động cuối cùng của hệ thống.',
     cannot_disable_self: 'Không thể tự vô hiệu hóa tài khoản Admin đang đăng nhập.',
-    invalid_ip: 'Địa chỉ IP không hợp lệ hoặc trùng với IP hiện tại của bạn.'
+    invalid_ip: 'Địa chỉ IP không hợp lệ hoặc trùng với IP hiện tại của bạn.',
+    whitelist_invalid_ip: 'Địa chỉ IP hoặc dải CIDR không hợp lệ (ví dụ hợp lệ: 203.113.10.5 hoặc 113.161.0.0/24).',
+    whitelist_duplicate: 'Địa chỉ IP / dải CIDR này đã có trong danh sách trắng.',
+    whitelist_lockout: 'Bị từ chối để chống tự khóa (Anti-lockout): IP hiện tại của bạn phải được phép truy cập trước khi bật hoặc xóa mục này.'
   };
 %>
+
+<div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+  <div>
+    <h1 class="text-[19px] font-bold tracking-tight text-ink">Hệ thống &amp; Bảo mật</h1>
+    <p class="mt-0.5 text-[12px] text-ink-muted">Mỗi tab quản lý đúng 1 chức năng bảo mật hệ thống. Cài đặt đăng nhập cá nhân (Mật khẩu, 2FA, Passkey, Phiên) nằm ở mục <strong>Tài khoản &amp; Đăng nhập</strong>.</p>
+  </div>
+  <div class="flex flex-wrap items-center gap-2">
+    <a href="/admin/account/security?tab=2fa" class="rounded border border-hairline bg-white px-3 py-1.5 text-[12px] font-semibold text-ink hover:border-[#0052CC] hover:text-[#0052CC]">Đổi MK, 2FA &amp; Phiên cá nhân</a>
+    <a href="/privacy-security" target="_blank" class="rounded border border-hairline bg-white px-3 py-1.5 text-[12px] font-semibold text-ink hover:border-[#0052CC] hover:text-[#0052CC]">Chính sách công khai</a>
+  </div>
+</div>
+
+<!-- 1 Tab = 1 Function Navigation Strip -->
+<div class="mb-5 border-b border-hairline pb-3">
+  <div class="inline-flex flex-wrap rounded border border-hairline bg-surface-rail p-0.5 text-[12px] font-medium">
+    <a href="/admin/security?tab=whitelist" class="rounded px-3 py-1.5 <%= tab === 'whitelist' ? 'bg-white font-semibold text-[#0052CC]' : 'text-ink-secondary hover:text-ink' %>">
+      IP Whitelist
+      <span class="ml-1 rounded px-1.5 py-0.5 text-[10px] font-semibold <%= wl.envDisabled ? 'bg-amber-50 text-amber-800' : (wl.effectiveEnabled ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-200/70 text-slate-600') %>"><%= wl.envDisabled ? 'Tắt .env' : (wl.effectiveEnabled ? 'Bật' : 'Tắt') %></span>
+    </a>
+    <a href="/admin/security?tab=waf" class="rounded px-3 py-1.5 <%= tab === 'waf' ? 'bg-white font-semibold text-[#0052CC]' : 'text-ink-secondary hover:text-ink' %>">
+      Tường lửa WAF (<span class="tabular-nums"><%= blockedIps.length %></span>)
+    </a>
+    <a href="/admin/security?tab=users" class="rounded px-3 py-1.5 <%= tab === 'users' ? 'bg-white font-semibold text-[#0052CC]' : 'text-ink-secondary hover:text-ink' %>">
+      Tài khoản &amp; RBAC (<span class="tabular-nums"><%= stats.usersCount %></span>)
+    </a>
+    <a href="/admin/security?tab=policy" class="rounded px-3 py-1.5 <%= tab === 'policy' ? 'bg-white font-semibold text-[#0052CC]' : 'text-ink-secondary hover:text-ink' %>">
+      Chính sách &amp; OWASP
+    </a>
+    <a href="/admin/security?tab=backup" class="rounded px-3 py-1.5 <%= tab === 'backup' ? 'bg-white font-semibold text-[#0052CC]' : 'text-ink-secondary hover:text-ink' %>">
+      Sao lưu &amp; Phục hồi
+    </a>
+    <a href="/admin/security?tab=logs" class="rounded px-3 py-1.5 <%= tab === 'logs' ? 'bg-white font-semibold text-[#0052CC]' : 'text-ink-secondary hover:text-ink' %>">
+      Nhật ký &amp; SIEM
+      <% if (wafBlocked24h > 0) { %><span class="ml-1 rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 tabular-nums"><%= wafBlocked24h %></span><% } %>
+    </a>
+  </div>
+</div>
 
 <% if (notice && noticeMessages[notice]) { %>
   <div class="mb-4 rounded border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-[12.5px] font-medium text-emerald-800">
@@ -42,146 +80,175 @@
 <% } %>
 <% if (typeof error !== 'undefined' && error) { %>
   <div class="mb-4 rounded border border-red-200 bg-red-50 px-3.5 py-2.5 text-[12.5px] font-medium text-red-700">
-    <%= errorMessages[error] || 'Vui lòng bắt đầu thiết lập 2FA trước khi xác nhận.' %>
+    <%= errorMessages[error] || 'Đã xảy ra lỗi khi xử lý yêu cầu bảo mật.' %>
   </div>
 <% } %>
 
-<% if (verifyResult) { %>
-  <div class="mb-4 rounded border px-4 py-3 text-[12.5px] <%= verifyResult.valid ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-red-200 bg-red-50 text-red-800' %>">
-    <p class="font-bold"><%= verifyResult.valid ? 'Xác minh toàn vẹn thành công (SHA-256 Hợp lệ)' : 'Xác minh thất bại — Phát hiện sai lệch toàn vẹn' %></p>
-    <p class="mt-1"><%= verifyResult.reason %></p>
-    <% if (verifyResult.expectedChecksum) { %>
-      <p class="mt-1.5 font-mono text-[11px] break-all">
-        Checksum gốc: <%= verifyResult.expectedChecksum %><br/>
-        Checksum tính lại: <%= verifyResult.actualChecksum %>
-      </p>
-    <% } %>
-    <% if (verifyResult.totalDocuments) { %>
-      <p class="mt-1 text-[11.5px] tabular-nums">Quy mô bản sao lưu: <strong><%= verifyResult.totalDocuments %></strong> bản ghi trên <strong><%= verifyResult.collectionsCount %></strong> bảng · Xuất lúc <%= h.formatDate(verifyResult.exportedAt, true) %> bởi <%= verifyResult.exportedBy || 'admin' %>.</p>
-    <% } %>
-  </div>
-<% } %>
-
-<% if (typeof restoreResult !== 'undefined' && restoreResult) { %>
-  <div class="mb-4 rounded border px-4 py-3 text-[12.5px] <%= restoreResult.ok ? 'border-blue-200 bg-blue-50 text-blue-950' : 'border-red-200 bg-red-50 text-red-800' %>">
-    <p class="font-bold"><%= restoreResult.dryRun ? 'Kết quả Diễn tập Phục hồi (DR Dry-Run)' : 'Kết quả Phục hồi Dữ liệu (Live Restore)' %></p>
-    <p class="mt-1"><%= restoreResult.reason %></p>
-    <% if (Array.isArray(restoreResult.summary) && restoreResult.summary.length > 0) { %>
-      <div class="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3 text-[11px]">
-        <% restoreResult.summary.forEach((s) => { %>
-          <div class="rounded border border-blue-200/70 bg-white px-2.5 py-1.5">
-            <span class="font-semibold text-ink"><%= s.collection %></span>: <span class="tabular-nums"><%= s.documents %> docs</span>
-            <span class="block text-ink-muted"><%= s.note %></span>
-          </div>
-        <% }) %>
-      </div>
-    <% } %>
-  </div>
-<% } %>
-
-<!-- Security Posture KPI Strip -->
-<section class="mb-5 grid grid-cols-2 divide-y divide-hairline rounded border border-hairline bg-white lg:grid-cols-4 lg:divide-y-0 lg:divide-x">
-  <div class="p-4">
-    <p class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">Cảnh báo &amp; WAF chặn (24h)</p>
-    <p class="mt-1 text-[20px] font-bold tabular-nums <%= failedLogins24h > 0 ? 'text-amber-700' : 'text-emerald-700' %>"><%= failedLogins24h %> <span class="text-[12px] font-medium text-ink-muted">(<%= wafBlocked24h %> WAF)</span></p>
-    <p class="mt-0.5 text-[11px] text-ink-muted"><%= blockedIps.length %> IP đang bị chặn bởi WAF</p>
-  </div>
-  <div class="p-4">
-    <p class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">Tài khoản nội bộ (RBAC)</p>
-    <p class="mt-1 text-[20px] font-bold text-ink tabular-nums"><%= stats.usersCount %> <span class="text-[12px] font-medium text-ink-muted">(<%= lockedUsersCount %> đang khóa)</span></p>
-    <p class="mt-0.5 text-[11px] text-ink-muted">4 vai trò · Rà soát quyền 90 ngày</p>
-  </div>
-  <div class="p-4">
-    <p class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">Cảnh báo thời gian thực &amp; SIEM</p>
-    <p class="mt-1 text-[14px] font-bold text-ink">
-      SMTP: <span class="<%= alertStatus.emailReady ? 'text-emerald-700' : 'text-amber-700' %>"><%= alertStatus.emailReady ? 'Sẵn sàng' : 'Chưa cấu hình' %></span>
-      · Webhook: <span class="<%= alertStatus.webhookReady ? 'text-emerald-700' : 'text-ink-muted' %>"><%= alertStatus.webhookReady ? 'Bật' : 'Tùy chọn' %></span>
-    </p>
-    <p class="mt-0.5 text-[11px] text-ink-muted">Hỗ trợ xuất SIEM chuẩn NDJSON &amp; CEF</p>
-  </div>
-  <div class="p-4">
-    <p class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">Sao lưu gần nhất (DR 14 bảng)</p>
-    <p class="mt-1 text-[14px] font-bold text-ink tabular-nums"><%= lastBackupLog ? h.formatDate(lastBackupLog.timestamp || lastBackupLog.createdAt, true) : 'Chưa tạo bản sao lưu' %></p>
-    <p class="mt-0.5 text-[11px] text-ink-muted"><%= recentBackups.length %> bản ghi manifest · Vercel Cron 02:00 UTC</p>
-  </div>
-</section>
-
-<!-- Policy Enforcement & WAF IP Blocklist -->
-<section class="mb-5 grid grid-cols-1 gap-5 xl:grid-cols-12">
-  <!-- Organization Security Policy Controls -->
-  <div class="rounded border border-hairline bg-white p-4 xl:col-span-5 space-y-3">
-    <div class="border-b border-hairline pb-2.5">
-      <h2 class="text-[14px] font-semibold text-ink">Chính sách Bắt buộc Tài khoản Quản trị</h2>
-      <p class="mt-0.5 text-[11.5px] text-ink-muted">Áp dụng tức thời cho toàn bộ tài khoản Admin, Manager, Editor, Staff.</p>
-    </div>
-    <form method="post" action="/admin/security/policy" class="space-y-3">
-      <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
-      <label class="flex items-start gap-2.5 rounded border border-hairline bg-surface-rail p-3 cursor-pointer">
-        <input type="checkbox" name="enforceAdmin2FA" <%= securityPolicy.enforceAdmin2FA ? 'checked' : '' %> class="mt-0.5 rounded border-[#D5DCE4] text-[#0052CC]" />
-        <span class="text-[12px]">
-          <strong class="block text-ink">Bắt buộc Xác thực 2 lớp (MFA/2FA) cho tất cả tài khoản quản trị</strong>
-          <span class="text-ink-muted">Tài khoản quản trị chưa bật 2FA sẽ được chuyển hướng bắt buộc sang trang thiết lập QR TOTP trước khi thao tác.</span>
-        </span>
-      </label>
-      <label class="flex items-start gap-2.5 rounded border border-hairline bg-surface-rail p-3 cursor-pointer">
-        <input type="checkbox" name="enforcePasswordRotation90d" <%= securityPolicy.enforcePasswordRotation90d ? 'checked' : '' %> class="mt-0.5 rounded border-[#D5DCE4] text-[#0052CC]" />
-        <span class="text-[12px]">
-          <strong class="block text-ink">Ép đổi mật khẩu định kỳ 90 ngày (&gt; 12 ký tự, không trùng 5 MK cũ)</strong>
-          <span class="text-ink-muted">Tự động yêu cầu đặt mật khẩu mạnh mới khi quá chu kỳ 90 ngày kể từ lần đổi gần nhất.</span>
-        </span>
-      </label>
-      <button type="submit" class="rounded bg-[#0052CC] px-3.5 py-2 text-[12px] font-semibold text-white hover:bg-[#0747A6]">
-        Lưu Chính sách Bảo mật
-      </button>
-    </form>
-  </div>
-
-  <!-- WAF & IP Blocklist Management -->
-  <div class="rounded border border-hairline bg-white p-4 xl:col-span-7 space-y-3">
-    <div class="flex flex-wrap items-start justify-between gap-2 border-b border-hairline pb-2.5">
+<% if (tab === 'whitelist') { %>
+  <!-- TAB 1: ADMIN IP WHITELIST -->
+  <section id="ip-whitelist" class="rounded border border-hairline bg-white p-5 space-y-5">
+    <div class="flex flex-wrap items-start justify-between gap-3 border-b border-hairline pb-3.5">
       <div>
-        <h2 class="text-[14px] font-semibold text-ink">Tường lửa Ứng dụng Web (WAF) &amp; Kiểm soát IP Đáng ngờ</h2>
-        <p class="mt-0.5 text-[11.5px] text-ink-muted">Tự động chặn SQLi, XSS, Path Traversal, Command Injection, probe <code>/.env</code> và auto-ban 60 phút sau 5 vi phạm.</p>
+        <div class="flex flex-wrap items-center gap-2">
+          <h2 class="text-[15px] font-semibold text-ink">Danh sách trắng IP Quản trị (Admin IP Whitelist)</h2>
+          <% if (wl.envDisabled) { %>
+            <span class="rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">Tắt khẩn cấp (.env)</span>
+          <% } else if (wl.effectiveEnabled) { %>
+            <span class="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">Đang bật (<%= wl.effectiveEntries.length %> mục)</span>
+          <% } else { %>
+            <span class="rounded border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">Đang tắt (Mặc định)</span>
+          <% } %>
+        </div>
+        <p class="mt-0.5 text-[12px] text-ink-muted">Khi bật, chỉ các IP / dải CIDR trong danh sách mới truy cập được <code>/admin/*</code> (kể cả trang đăng nhập, 2FA, Passkey) và <code>/api/dashboard/*</code>. IP lạ bị chặn <code>403</code> và ghi log <code>ADMIN_IP_WHITELIST_BLOCKED</code>.</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2 rounded border border-hairline bg-surface-rail px-3 py-2 text-[12px]">
+        <span>IP hiện tại của bạn: <strong class="font-mono text-[#0052CC]"><%= myIp %></strong></span>
+        <% if (myIpAllowed) { %>
+          <span class="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-emerald-700">Đã được phép</span>
+        <% } else { %>
+          <span class="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-800">Chưa trong whitelist</span>
+        <% } %>
+        <form method="post" action="/admin/security/ip-whitelist/add" class="inline">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+          <input type="hidden" name="useCurrentIp" value="1" />
+          <button type="submit" class="rounded border border-[#0052CC] bg-white px-2.5 py-1 text-[11.5px] font-semibold text-[#0052CC] hover:bg-[#EEF4FF]">+ Thêm IP hiện tại</button>
+        </form>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 gap-5 xl:grid-cols-12">
+      <div class="xl:col-span-5 space-y-3">
+        <form method="post" action="/admin/security/ip-whitelist/toggle" class="space-y-3">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+          <label class="flex items-start gap-2.5 rounded border border-hairline bg-surface-rail p-3.5 cursor-pointer">
+            <input type="checkbox" name="enabled" <%= wl.dbEnabled ? 'checked' : '' %> class="mt-0.5 rounded border-[#D5DCE4] text-[#0052CC]" />
+            <span class="text-[12px]">
+              <strong class="block text-ink">Bật kiểm soát Admin IP Whitelist</strong>
+              <span class="text-ink-muted">Chặn mọi truy cập vào <code>/admin</code> từ IP lạ. Hệ thống chống tự khóa sẽ chặn bật nếu IP hiện tại chưa được phép.</span>
+            </span>
+          </label>
+          <label class="flex items-start gap-2.5 rounded border border-hairline bg-surface-rail p-3.5 cursor-pointer">
+            <input type="checkbox" name="allowLoopback" <%= wl.allowLoopback ? 'checked' : '' %> class="mt-0.5 rounded border-[#D5DCE4] text-[#0052CC]" />
+            <span class="text-[12px]">
+              <strong class="block text-ink">Luôn cho phép Localhost (127.0.0.1 / ::1)</strong>
+              <span class="text-ink-muted">Giữ lối vào khẩn cấp khi thao tác trực tiếp trên máy chủ/VPS.</span>
+            </span>
+          </label>
+          <button type="submit" class="rounded bg-[#0052CC] px-4 py-2 text-[12px] font-semibold text-white hover:bg-[#0747A6]">
+            Lưu cấu hình IP Whitelist
+          </button>
+        </form>
+        <p class="rounded border border-blue-200/70 bg-blue-50/70 px-3.5 py-2.5 text-[11.5px] text-blue-950">
+          <strong>Đường thoát khẩn cấp khi đổi mạng / IP động:</strong> Đặt <code>ADMIN_IP_WHITELIST_DISABLE=true</code> (hoặc thêm IP vào <code>ADMIN_IP_WHITELIST</code>) trong tệp <code>.env</code> rồi khởi động lại server.
+          <% if (wl.envEnforced) { %><span class="mt-1 block font-semibold text-[#0052CC]">Biến môi trường <code>ADMIN_IP_WHITELIST</code> hiện đang bật sẵn <%= wl.envEntries.length %> mục.</span><% } %>
+        </p>
+      </div>
+
+      <div class="xl:col-span-7 space-y-3">
+        <form method="post" action="/admin/security/ip-whitelist/add" class="grid grid-cols-1 gap-2 sm:grid-cols-12">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+          <input name="ip" type="text" required placeholder="IP hoặc dải CIDR (vd: 203.113.10.5 hoặc 113.161.0.0/24)" class="sm:col-span-6 rounded border border-[#D5DCE4] px-2.5 py-2 font-mono text-[12px]" />
+          <input name="label" type="text" maxlength="80" placeholder="Ghi chú (vd: Văn phòng HCM, 4G Admin)" class="sm:col-span-4 rounded border border-[#D5DCE4] px-2.5 py-2 text-[12px]" />
+          <button type="submit" class="sm:col-span-2 rounded bg-emerald-600 px-3 py-2 text-[12px] font-semibold text-white hover:bg-emerald-700">Thêm IP</button>
+        </form>
+
+        <% if (wl.effectiveEntries.length === 0) { %>
+          <p class="rounded border border-hairline bg-surface-rail px-3.5 py-3 text-[12px] text-ink-muted">Chưa có địa chỉ IP nào trong danh sách trắng. Hãy bấm <strong>“+ Thêm IP hiện tại”</strong> ở góc trên trước khi bật bảo vệ.</p>
+        <% } else { %>
+          <div class="overflow-x-auto rounded border border-hairline">
+            <table class="w-full border-collapse text-left text-[12px]">
+              <thead>
+                <tr class="border-b border-hairline bg-surface-rail text-[10.5px] font-semibold uppercase text-ink-muted">
+                  <th class="py-2 px-3.5">IP / Dải CIDR</th>
+                  <th class="py-2 px-3.5">Ghi chú</th>
+                  <th class="py-2 px-3.5">Nguồn</th>
+                  <th class="py-2 px-3.5 text-right">Thao tác</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-hairline">
+                <% wl.effectiveEntries.forEach((entry) => { %>
+                  <tr class="hover:bg-surface-rail">
+                    <td class="py-2 px-3.5 font-mono font-semibold text-[#0052CC]"><%= entry.cidr %></td>
+                    <td class="py-2 px-3.5 text-ink-secondary"><%= entry.label || '—' %></td>
+                    <td class="py-2 px-3.5">
+                      <% if (entry.source === 'env') { %>
+                        <span class="rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-blue-700">.env (chỉ đọc)</span>
+                      <% } else { %>
+                        <span class="rounded border border-hairline bg-surface-rail px-1.5 py-0.5 text-[10.5px] font-semibold text-ink-secondary">Quản trị</span>
+                      <% } %>
+                    </td>
+                    <td class="py-2 px-3.5 text-right">
+                      <% if (entry.source === 'db') { %>
+                        <form method="post" action="/admin/security/ip-whitelist/remove" class="inline">
+                          <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+                          <input type="hidden" name="cidr" value="<%= entry.cidr %>" />
+                          <button type="submit" class="rounded border border-red-200 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-red-600 hover:bg-red-50">Xóa</button>
+                        </form>
+                      <% } else { %>
+                        <span class="text-[11px] text-ink-muted">Sửa trong .env</span>
+                      <% } %>
+                    </td>
+                  </tr>
+                <% }) %>
+              </tbody>
+            </table>
+          </div>
+        <% } %>
+      </div>
+    </div>
+  </section>
+
+<% } else if (tab === 'waf') { %>
+  <!-- TAB 2: TƯỜNG LỬA WAF & CHẶN IP (BLOCKLIST) -->
+  <section class="rounded border border-hairline bg-white p-5 space-y-4">
+    <div class="flex flex-wrap items-start justify-between gap-3 border-b border-hairline pb-3">
+      <div>
+        <h2 class="text-[15px] font-semibold text-ink">Tường lửa Ứng dụng Web (WAF) &amp; Danh sách chặn IP (Blocklist)</h2>
+        <p class="mt-0.5 text-[12px] text-ink-muted">Chặn SQLi, XSS, Path Traversal, Command Injection, quét <code>/.env</code>, chống DDoS <strong>60 req/phút/IP</strong> và tự động cấm IP 60 phút sau 5 vi phạm.</p>
+      </div>
+      <div class="flex items-center gap-2 text-[12px]">
+        <span class="rounded border border-hairline bg-surface-rail px-2.5 py-1 font-medium text-ink-secondary">WAF chặn 24h: <strong class="text-ink tabular-nums"><%= wafBlocked24h %></strong></span>
+        <span class="rounded border border-hairline bg-surface-rail px-2.5 py-1 font-medium text-ink-secondary">IP đang bị chặn: <strong class="text-red-700 tabular-nums"><%= blockedIps.length %></strong></span>
       </div>
     </div>
 
     <form method="post" action="/admin/security/waf/block-ip" class="grid grid-cols-1 gap-2 sm:grid-cols-12">
       <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
-      <input name="ip" type="text" required placeholder="IP cần chặn (vd: 203.0.113.50)" class="sm:col-span-4 rounded border border-[#D5DCE4] px-2.5 py-1.5 text-[12px]" />
-      <input name="reason" type="text" placeholder="Lý do chặn (vd: Quét lỗ hổng / DDoS)" class="sm:col-span-4 rounded border border-[#D5DCE4] px-2.5 py-1.5 text-[12px]" />
-      <select name="durationMinutes" class="sm:col-span-2 rounded border border-[#D5DCE4] bg-white px-2 py-1.5 text-[12px]">
+      <input name="ip" type="text" required placeholder="IP cần chặn (vd: 203.0.113.50)" class="sm:col-span-4 rounded border border-[#D5DCE4] px-2.5 py-2 font-mono text-[12px]" />
+      <input name="reason" type="text" placeholder="Lý do chặn (vd: Quét lỗ hổng / DDoS)" class="sm:col-span-4 rounded border border-[#D5DCE4] px-2.5 py-2 text-[12px]" />
+      <select name="durationMinutes" class="sm:col-span-2 rounded border border-[#D5DCE4] bg-white px-2.5 py-2 text-[12px]">
         <option value="60">1 giờ</option>
         <option value="1440" selected>24 giờ</option>
         <option value="10080">7 ngày</option>
         <option value="0">Vĩnh viễn</option>
       </select>
-      <button type="submit" class="sm:col-span-2 rounded bg-red-600 px-3 py-1.5 text-[12px] font-semibold text-white hover:bg-red-700">Chặn IP</button>
+      <button type="submit" class="sm:col-span-2 rounded bg-red-600 px-3 py-2 text-[12px] font-semibold text-white hover:bg-red-700">Chặn IP</button>
     </form>
 
     <% if (blockedIps.length === 0) { %>
-      <p class="rounded border border-hairline bg-surface-rail px-3 py-2 text-[12px] text-ink-muted">Hiện chưa có địa chỉ IP nào nằm trong danh sách chặn WAF.</p>
+      <p class="rounded border border-hairline bg-surface-rail px-3.5 py-3 text-[12px] text-ink-muted">Hiện chưa có địa chỉ IP nào nằm trong danh sách chặn WAF.</p>
     <% } else { %>
       <div class="overflow-x-auto rounded border border-hairline">
-        <table class="w-full border-collapse text-left text-[11.5px]">
+        <table class="w-full border-collapse text-left text-[12px]">
           <thead>
-            <tr class="border-b border-hairline bg-surface-rail text-[10px] font-semibold uppercase text-ink-muted">
-              <th class="py-1.5 px-3">IP</th>
-              <th class="py-1.5 px-3">Lý do</th>
-              <th class="py-1.5 px-3">Hết hạn</th>
-              <th class="py-1.5 px-3 text-right">Thao tác</th>
+            <tr class="border-b border-hairline bg-surface-rail text-[10.5px] font-semibold uppercase text-ink-muted">
+              <th class="py-2 px-3.5">IP bị chặn</th>
+              <th class="py-2 px-3.5">Lý do</th>
+              <th class="py-2 px-3.5">Hết hạn</th>
+              <th class="py-2 px-3.5 text-right">Thao tác</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-hairline">
             <% blockedIps.forEach((b) => { %>
-              <tr>
-                <td class="py-1.5 px-3 font-mono font-semibold text-red-700"><%= b.ip %></td>
-                <td class="py-1.5 px-3 text-ink-secondary"><%= b.reason || 'WAF Blocked' %></td>
-                <td class="py-1.5 px-3 text-ink-muted whitespace-nowrap"><%= b.expiresAt ? h.formatDate(b.expiresAt, true) : 'Vĩnh viễn' %></td>
-                <td class="py-1.5 px-3 text-right">
+              <tr class="hover:bg-surface-rail">
+                <td class="py-2 px-3.5 font-mono font-semibold text-red-700"><%= b.ip %></td>
+                <td class="py-2 px-3.5 text-ink-secondary"><%= b.reason || 'WAF Blocked' %></td>
+                <td class="py-2 px-3.5 text-ink-muted whitespace-nowrap"><%= b.expiresAt ? h.formatDate(b.expiresAt, true) : 'Vĩnh viễn' %></td>
+                <td class="py-2 px-3.5 text-right">
                   <form method="post" action="/admin/security/waf/unblock-ip" class="inline">
                     <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
                     <input type="hidden" name="ip" value="<%= b.ip %>" />
-                    <button type="submit" class="rounded border border-hairline bg-white px-2 py-0.5 text-[11px] font-semibold text-ink hover:border-[#0052CC] hover:text-[#0052CC]">Gỡ chặn</button>
+                    <button type="submit" class="rounded border border-hairline bg-white px-2.5 py-0.5 text-[11px] font-semibold text-ink hover:border-[#0052CC] hover:text-[#0052CC]">Gỡ chặn</button>
                   </form>
                 </td>
               </tr>
@@ -190,266 +257,294 @@
         </table>
       </div>
     <% } %>
-  </div>
-</section>
+  </section>
 
-<!-- Backup, Verify SHA-256 & Restore Dry-Run DR -->
-<section class="mb-5 rounded border border-hairline bg-white p-4 space-y-4">
-  <div class="flex flex-wrap items-start justify-between gap-3 border-b border-hairline pb-3">
-    <div>
-      <h2 class="text-[14px] font-semibold text-ink">Sao lưu Tự động, Xác minh Toàn vẹn &amp; Phục hồi Dữ liệu (Backup &amp; DR 3-2-1)</h2>
-      <p class="mt-0.5 text-[11.5px] text-ink-muted">Xuất đầy đủ 14 collection (gồm <code>Users</code> đã lược mật khẩu/secret, <code>siteSettings</code>, <code>AuditLogs</code>, <code>BlockedIps</code>) kèm chữ ký SHA-256. Tự động chạy hàng ngày qua Vercel Cron &amp; GitHub Actions (Ngày/Tuần/Tháng).</p>
+<% } else if (tab === 'users') { %>
+  <!-- TAB 3: TÀI KHOẢN NỘI BỘ & PHÂN QUYỀN RBAC -->
+  <section class="rounded border border-hairline bg-white">
+    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline px-5 py-3.5">
+      <div>
+        <h2 class="text-[15px] font-semibold text-ink">Quản lý Tài khoản nội bộ &amp; Phân quyền Tối thiểu (RBAC)</h2>
+        <p class="mt-0.5 text-[12px] text-ink-muted">4 vai trò <strong>Admin · Manager · Editor · Staff</strong>, theo dõi trạng thái 2FA, tuổi mật khẩu 90 ngày, mở khóa và rà soát quyền định kỳ.</p>
+      </div>
+      <span class="rounded border border-hairline bg-surface-rail px-2.5 py-1 text-[12px] text-ink-secondary">
+        Tổng: <strong class="text-ink tabular-nums"><%= stats.usersCount %></strong> · Đang khóa: <strong class="tabular-nums <%= lockedUsersCount > 0 ? 'text-red-700' : 'text-emerald-700' %>"><%= lockedUsersCount %></strong>
+      </span>
     </div>
-    <form method="post" action="/admin/security/backup/download">
-      <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
-      <button type="submit" class="rounded bg-[#0052CC] px-3.5 py-2 text-[12px] font-semibold text-white hover:bg-[#0747A6] whitespace-nowrap">
-        Tải bản sao lưu (14 bảng + SHA-256)
-      </button>
-    </form>
-  </div>
+    <div class="overflow-x-auto">
+      <table class="w-full border-collapse text-left text-[12px]">
+        <thead>
+          <tr class="border-b border-hairline bg-surface-rail text-[10.5px] font-semibold uppercase tracking-wider text-ink-muted">
+            <th class="py-2.5 px-4">Tài khoản</th>
+            <th class="py-2.5 px-4">Vai trò (Least Privilege)</th>
+            <th class="py-2.5 px-4">2FA &amp; Mật khẩu</th>
+            <th class="py-2.5 px-4">Trạng thái &amp; Rà soát</th>
+            <th class="py-2.5 px-4 text-right">Thao tác quản trị</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-hairline">
+          <% adminUsers.forEach((u) => {
+            const locked = u.lockoutEnd && new Date(u.lockoutEnd) > new Date();
+            const fails = h.toNumber(u.failedLoginAttempts, 0);
+            const isInactive = String(u.status || 'Active').toLowerCase() === 'inactive';
+          %>
+            <tr class="hover:bg-surface-rail">
+              <td class="py-2.5 px-4">
+                <p class="font-semibold text-ink"><%= u.fullName || u.email %></p>
+                <p class="text-[11px] text-ink-muted"><%= u.email %></p>
+                <p class="text-[10.5px] text-ink-muted">Đăng nhập cuối: <%= u.lastLogin ? h.formatDate(u.lastLogin, true) : 'Chưa ghi nhận' %><% if (u._dormant) { %> <span class="font-semibold text-red-600">(Không hoạt động &ge;90 ngày)</span><% } %></p>
+              </td>
+              <td class="py-2.5 px-4 whitespace-nowrap">
+                <form method="post" action="/admin/security/users/<%= u._id %>/role" class="inline-flex items-center gap-1.5">
+                  <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+                  <select name="role" class="rounded border border-[#D5DCE4] bg-white px-2 py-1 text-[11.5px] font-semibold text-ink">
+                    <% roles.forEach((r) => { %>
+                      <option value="<%= r %>" <%= String(u.role || 'Staff').toLowerCase() === r.toLowerCase() ? 'selected' : '' %>><%= r %></option>
+                    <% }) %>
+                  </select>
+                  <button type="submit" class="rounded border border-hairline bg-white px-2 py-1 text-[11px] font-semibold text-ink hover:border-[#0052CC] hover:text-[#0052CC]">Lưu</button>
+                </form>
+              </td>
+              <td class="py-2.5 px-4 whitespace-nowrap space-y-1">
+                <div>
+                  <% if (u.twoFactorEnabled) { %>
+                    <span class="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-emerald-700">2FA: Bật</span>
+                  <% } else { %>
+                    <span class="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-800">2FA: Chưa bật</span>
+                  <% } %>
+                </div>
+                <p class="text-[10.5px] text-ink-muted">
+                  MK: <%= u._rot.isExpired ? 'Hết hạn 90 ngày' : (u._rot.hasTrackedChangeDate ? ('Còn ' + u._rot.daysRemaining + ' ngày') : 'Chưa chuẩn hóa') %> · Sai: <%= fails %>/5
+                </p>
+              </td>
+              <td class="py-2.5 px-4 whitespace-nowrap space-y-1">
+                <div>
+                  <% if (isInactive) { %>
+                    <span class="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 text-[10.5px] font-semibold text-slate-600">Vô hiệu hóa</span>
+                  <% } else if (locked) { %>
+                    <span class="rounded border border-red-200 bg-red-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-red-700">Đang tạm khóa</span>
+                  <% } else { %>
+                    <span class="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-emerald-700">Hoạt động</span>
+                  <% } %>
+                </div>
+                <p class="text-[10.5px] <%= u._needsAccessReview ? 'text-amber-700 font-medium' : 'text-ink-muted' %>">
+                  Rà soát: <%= u.lastAccessReviewAt ? h.formatDate(u.lastAccessReviewAt) : 'Cần rà soát định kỳ' %>
+                </p>
+              </td>
+              <td class="py-2.5 px-4 text-right whitespace-nowrap">
+                <div class="inline-flex flex-wrap justify-end gap-1.5">
+                  <% if (locked || fails > 0) { %>
+                    <form method="post" action="/admin/security/users/<%= u._id %>/unlock" class="inline">
+                      <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+                      <button type="submit" class="rounded border border-[#0052CC] bg-white px-2 py-1 text-[11px] font-semibold text-[#0052CC] hover:bg-[#EEF4FF]">Mở khóa</button>
+                    </form>
+                  <% } %>
+                  <form method="post" action="/admin/security/users/<%= u._id %>/review" class="inline">
+                    <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+                    <button type="submit" class="rounded border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100">Xác nhận rà soát</button>
+                  </form>
+                  <form method="post" action="/admin/security/users/<%= u._id %>/revoke" class="inline">
+                    <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+                    <button type="submit" class="rounded border border-hairline bg-white px-2 py-1 text-[11px] font-medium text-ink-secondary hover:border-amber-400 hover:text-amber-800">Thu hồi phiên</button>
+                  </form>
+                  <% if (String(u._id) !== String(adminUser.sub)) { %>
+                    <form method="post" action="/admin/security/users/<%= u._id %>/status" class="inline">
+                      <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+                      <button type="submit" class="rounded border border-red-200 bg-white px-2 py-1 text-[11px] font-semibold text-red-600 hover:bg-red-50"><%= isInactive ? 'Kích hoạt' : 'Khóa TK' %></button>
+                    </form>
+                  <% } %>
+                </div>
+              </td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+  </section>
 
-  <div class="grid grid-cols-1 gap-4 xl:grid-cols-12">
-    <div class="xl:col-span-7 space-y-2.5">
-      <label class="block text-[12px] font-semibold text-ink">Kiểm tra toàn vẹn SHA-256 / Diễn tập phục hồi (Dry-Run) / Phục hồi dữ liệu</label>
-      <input type="file" id="backup-file-picker" accept=".json,application/json" class="block w-full rounded border border-[#D5DCE4] bg-surface-rail px-2.5 py-1.5 text-[12px] text-ink-secondary" />
-      <form method="post" action="/admin/security/backup/verify" id="backup-dr-form" class="space-y-2.5">
+<% } else if (tab === 'policy') { %>
+  <!-- TAB 4: CHÍNH SÁCH BẢO MẬT & MA TRẬN OWASP TOP 10 -->
+  <div class="space-y-5">
+    <section class="max-w-[780px] rounded border border-hairline bg-white p-5 space-y-3.5">
+      <div class="border-b border-hairline pb-3">
+        <h2 class="text-[15px] font-semibold text-ink">Chính sách Bắt buộc toàn tổ chức</h2>
+        <p class="mt-0.5 text-[12px] text-ink-muted">Áp dụng tức thời cho tất cả tài khoản Admin, Manager, Editor, Staff.</p>
+      </div>
+      <form method="post" action="/admin/security/policy" class="space-y-3">
         <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
-        <textarea name="backupJson" id="backup-json-input" rows="3" placeholder="Chọn tệp .json ở trên hoặc dán trực tiếp nội dung bản sao lưu..." class="w-full rounded border border-[#D5DCE4] px-3 py-1.5 font-mono text-[11px]"></textarea>
-        <div class="flex flex-wrap items-center gap-2">
-          <button type="submit" formaction="/admin/security/backup/verify" class="rounded border border-[#0052CC] bg-white px-3 py-1.5 text-[12px] font-semibold text-[#0052CC] hover:bg-[#EEF4FF]">
-            1. Xác minh SHA-256
-          </button>
-          <button type="submit" name="mode" value="dryrun" formaction="/admin/security/backup/restore" class="rounded border border-emerald-600 bg-emerald-50 px-3 py-1.5 text-[12px] font-semibold text-emerald-800 hover:bg-emerald-100">
-            2. Diễn tập Phục hồi (Dry-Run)
-          </button>
-          <label class="inline-flex items-center gap-1.5 text-[11.5px] text-ink-secondary ml-1">
-            <input type="checkbox" name="confirmRestore" value="yes" class="rounded border-[#D5DCE4] text-red-600" />
-            <span>Xác nhận ghi đè phục hồi</span>
-          </label>
-          <button type="submit" name="mode" value="apply" formaction="/admin/security/backup/restore" data-confirm="Xác nhận phục hồi dữ liệu từ bản sao lưu đã ký SHA-256?" class="rounded border border-red-300 bg-red-50 px-3 py-1.5 text-[12px] font-semibold text-red-700 hover:bg-red-100">
-            3. Phục hồi Dữ liệu
-          </button>
-        </div>
+        <label class="flex items-start gap-2.5 rounded border border-hairline bg-surface-rail p-3.5 cursor-pointer">
+          <input type="checkbox" name="enforceAdmin2FA" <%= securityPolicy.enforceAdmin2FA ? 'checked' : '' %> class="mt-0.5 rounded border-[#D5DCE4] text-[#0052CC]" />
+          <span class="text-[12px]">
+            <strong class="block text-ink">Bắt buộc Xác thực 2 lớp (MFA/2FA) cho tất cả tài khoản quản trị</strong>
+            <span class="text-ink-muted">Tài khoản quản trị chưa bật 2FA sẽ được chuyển hướng bắt buộc sang trang thiết lập QR TOTP trước khi thao tác.</span>
+          </span>
+        </label>
+        <label class="flex items-start gap-2.5 rounded border border-hairline bg-surface-rail p-3.5 cursor-pointer">
+          <input type="checkbox" name="enforcePasswordRotation90d" <%= securityPolicy.enforcePasswordRotation90d ? 'checked' : '' %> class="mt-0.5 rounded border-[#D5DCE4] text-[#0052CC]" />
+          <span class="text-[12px]">
+            <strong class="block text-ink">Ép đổi mật khẩu định kỳ 90 ngày (&gt; 12 ký tự, không trùng 5 MK cũ)</strong>
+            <span class="text-ink-muted">Tự động yêu cầu đặt mật khẩu mạnh mới khi quá chu kỳ 90 ngày kể từ lần đổi gần nhất.</span>
+          </span>
+        </label>
+        <button type="submit" class="rounded bg-[#0052CC] px-4 py-2 text-[12px] font-semibold text-white hover:bg-[#0747A6]">
+          Lưu Chính sách Bảo mật
+        </button>
       </form>
-    </div>
+    </section>
 
-    <div class="xl:col-span-5">
-      <p class="mb-2 text-[12px] font-semibold text-ink">Lịch sử Sao lưu gần nhất (Tự động &amp; Thủ công)</p>
-      <% if (recentBackups.length === 0) { %>
-        <p class="rounded border border-hairline bg-surface-rail px-3 py-2.5 text-[11.5px] text-ink-muted">Chưa có bản ghi manifest. Bấm tải bản sao lưu hoặc chạy <code>npm run backup</code>.</p>
-      <% } else { %>
-        <div class="space-y-1.5 max-h-[170px] overflow-y-auto">
-          <% recentBackups.forEach((bk) => { %>
-            <div class="rounded border border-hairline bg-surface-rail px-3 py-2 text-[11.5px]">
-              <div class="flex items-center justify-between gap-2">
-                <span class="font-semibold text-ink uppercase"><%= bk.tier || 'manual' %> · <%= bk.totalDocuments %> docs</span>
-                <span class="text-ink-muted tabular-nums"><%= h.formatDate(bk.exportedAt || bk.createdAt, true) %></span>
-              </div>
-              <p class="mt-0.5 font-mono text-[10.5px] text-ink-muted truncate">SHA-256: <%= bk.checksum %> <%= bk.dryRunVerified ? '· Dry-Run OK' : '' %></p>
+    <section id="tuan-thu" class="rounded border border-hairline bg-white p-5">
+      <div class="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-3">
+        <div>
+          <h2 class="text-[15px] font-semibold text-ink">Ma trận Kiểm soát Bảo mật · OWASP Top 10 (2021)</h2>
+          <p class="mt-0.5 text-[12px] text-ink-muted">Tài liệu đối chiếu chi tiết &amp; kịch bản demo: <code class="font-mono">docs/SECURITY-CONTROLS.md</code></p>
+        </div>
+        <span class="rounded border border-hairline bg-surface-rail px-2.5 py-1 text-[11.5px] text-ink-secondary">
+          SMTP: <strong class="<%= alertStatus.emailReady ? 'text-emerald-700' : 'text-amber-700' %>"><%= alertStatus.emailReady ? 'Sẵn sàng' : 'Chưa cấu hình' %></strong>
+          · Webhook: <strong class="<%= alertStatus.webhookReady ? 'text-emerald-700' : 'text-ink-muted' %>"><%= alertStatus.webhookReady ? 'Bật' : 'Tùy chọn' %></strong>
+        </span>
+      </div>
+      <div class="grid grid-cols-1 gap-2.5 text-[11.5px] sm:grid-cols-2 lg:grid-cols-4">
+        <% [
+          ['A01 · Kiểm soát truy cập', 'RBAC 4 vai trò, Admin IP Whitelist (IPv4/IPv6/CIDR), chống IDOR (token HMAC có hạn), xác minh chủ đơn'],
+          ['A02 · Mã hóa', 'HTTPS/HSTS preload, bcrypt, AES-256-GCM cho khóa 2FA, HKDF tách khóa theo mục đích'],
+          ['A03 · Injection', 'NoSQL sanitizer, WAF SQLi/XSS/CMDi, CSP nonce + script-src-attr none, sanitize HTML'],
+          ['A04 · Thiết kế an toàn', 'Xác minh số tiền thanh toán phía server, OTP 1 lần, idempotent IPN, khóa theo (TK+IP)'],
+          ['A05 · Cấu hình', 'Helmet, Permissions-Policy, CORP/COOP, giới hạn body 100kb, no-store trang nhạy cảm'],
+          ['A06 · Thành phần lỗi thời', 'npm audit CI (0 lỗ hổng prod), SRI cho CDN, Tailwind build tĩnh, ESLint security'],
+          ['A07 · Xác thực', 'MK mạnh + HIBP, 2FA TOTP + Passkey FIDO2, chống dò TK, cảnh báo thiết bị mới, OTP email'],
+          ['A08 · Toàn vẹn dữ liệu', 'Chữ ký HMAC VNPAY/MoMo/ZaloPay, nhật ký Hash Chain, backup SHA-256, VietQR CRC-16'],
+          ['A09 · Giám sát', 'AuditLogs có User-Agent, CSP report, SIEM CEF/NDJSON, cảnh báo email/webhook'],
+          ['A10 · SSRF', 'Allow-list host cổng thanh toán & webhook, chặn IP nội bộ/metadata'],
+          ['Chống bot & DDoS', 'Rate limit 60 req/phút, reCAPTCHA, honeypot form + link bẫy, token API theo IP, chặn UA'],
+          ['Quyền riêng tư (NĐ 13/2023)', 'Tải dữ liệu cá nhân JSON, yêu cầu xóa TK 30 ngày, che IP/email, chặn email tạm']
+        ].forEach(([code, desc]) => { %>
+          <div class="rounded border border-hairline bg-surface-rail px-3 py-2.5">
+            <p class="font-bold text-[#0052CC]"><%= code %></p>
+            <p class="mt-0.5 text-ink-secondary"><%= desc %></p>
+          </div>
+        <% }) %>
+      </div>
+    </section>
+  </div>
+
+<% } else if (tab === 'backup') { %>
+  <!-- TAB 5: SAO LƯU & PHỤC HỒI (BACKUP & DR) -->
+  <% if (verifyResult) { %>
+    <div class="mb-4 rounded border px-4 py-3 text-[12.5px] <%= verifyResult.valid ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-red-200 bg-red-50 text-red-800' %>">
+      <p class="font-bold"><%= verifyResult.valid ? 'Xác minh toàn vẹn thành công (SHA-256 Hợp lệ)' : 'Xác minh thất bại — Phát hiện sai lệch toàn vẹn' %></p>
+      <p class="mt-1"><%= verifyResult.reason %></p>
+      <% if (verifyResult.expectedChecksum) { %>
+        <p class="mt-1.5 font-mono text-[11px] break-all">
+          Checksum gốc: <%= verifyResult.expectedChecksum %><br/>
+          Checksum tính lại: <%= verifyResult.actualChecksum %>
+        </p>
+      <% } %>
+      <% if (verifyResult.totalDocuments) { %>
+        <p class="mt-1 text-[11.5px] tabular-nums">Quy mô bản sao lưu: <strong><%= verifyResult.totalDocuments %></strong> bản ghi trên <strong><%= verifyResult.collectionsCount %></strong> bảng · Xuất lúc <%= h.formatDate(verifyResult.exportedAt, true) %> bởi <%= verifyResult.exportedBy || 'admin' %>.</p>
+      <% } %>
+    </div>
+  <% } %>
+
+  <% if (typeof restoreResult !== 'undefined' && restoreResult) { %>
+    <div class="mb-4 rounded border px-4 py-3 text-[12.5px] <%= restoreResult.ok ? 'border-blue-200 bg-blue-50 text-blue-950' : 'border-red-200 bg-red-50 text-red-800' %>">
+      <p class="font-bold"><%= restoreResult.dryRun ? 'Kết quả Diễn tập Phục hồi (DR Dry-Run)' : 'Kết quả Phục hồi Dữ liệu (Live Restore)' %></p>
+      <p class="mt-1"><%= restoreResult.reason %></p>
+      <% if (Array.isArray(restoreResult.summary) && restoreResult.summary.length > 0) { %>
+        <div class="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3 text-[11px]">
+          <% restoreResult.summary.forEach((s) => { %>
+            <div class="rounded border border-blue-200/70 bg-white px-2.5 py-1.5">
+              <span class="font-semibold text-ink"><%= s.collection %></span>: <span class="tabular-nums"><%= s.documents %> docs</span>
+              <span class="block text-ink-muted"><%= s.note %></span>
             </div>
           <% }) %>
         </div>
       <% } %>
     </div>
-  </div>
-</section>
+  <% } %>
 
-<!-- Admin Accounts: RBAC Least Privilege + Lockout + Periodic Access Review -->
-<section class="mb-5 rounded border border-hairline bg-white">
-  <div class="border-b border-hairline px-4 py-3 flex flex-wrap items-center justify-between gap-2">
-    <div>
-      <h2 class="text-[14px] font-semibold text-ink">Quản lý Tài khoản, Phân quyền Tối thiểu (RBAC) &amp; Đánh giá Quyền Định kỳ</h2>
-      <p class="mt-0.5 text-[11.5px] text-ink-muted">Phân tách 4 vai trò <strong>Admin · Manager · Editor · Staff</strong>, kiểm tra trạng thái 2FA, tuổi mật khẩu 90 ngày, tài khoản không hoạt động và rà soát quyền định kỳ.</p>
-    </div>
-  </div>
-  <div class="overflow-x-auto">
-    <table class="w-full border-collapse text-left text-[12px]">
-      <thead>
-        <tr class="border-b border-hairline bg-surface-rail text-[10.5px] font-semibold uppercase tracking-wider text-ink-muted">
-          <th class="py-2 px-3.5">Tài khoản</th>
-          <th class="py-2 px-3.5">Vai trò (Least Privilege)</th>
-          <th class="py-2 px-3.5">2FA &amp; Mật khẩu</th>
-          <th class="py-2 px-3.5">Trạng thái &amp; Rà soát</th>
-          <th class="py-2 px-3.5 text-right">Thao tác quản trị</th>
-        </tr>
-      </thead>
-      <tbody class="divide-y divide-hairline">
-        <% adminUsers.forEach((u) => {
-          const locked = u.lockoutEnd && new Date(u.lockoutEnd) > new Date();
-          const fails = h.toNumber(u.failedLoginAttempts, 0);
-          const isInactive = String(u.status || 'Active').toLowerCase() === 'inactive';
-        %>
-          <tr class="hover:bg-surface-rail">
-            <td class="py-2.5 px-3.5">
-              <p class="font-semibold text-ink"><%= u.fullName || u.email %></p>
-              <p class="text-[11px] text-ink-muted"><%= u.email %></p>
-              <p class="text-[10.5px] text-ink-muted">Đăng nhập cuối: <%= u.lastLogin ? h.formatDate(u.lastLogin, true) : 'Chưa ghi nhận' %><% if (u._dormant) { %> <span class="text-red-600 font-semibold">(Không hoạt động &ge;90 ngày)</span><% } %></p>
-            </td>
-            <td class="py-2.5 px-3.5 whitespace-nowrap">
-              <form method="post" action="/admin/security/users/<%= u._id %>/role" class="inline-flex items-center gap-1.5">
-                <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
-                <select name="role" class="rounded border border-[#D5DCE4] bg-white px-2 py-1 text-[11.5px] font-semibold text-ink">
-                  <% roles.forEach((r) => { %>
-                    <option value="<%= r %>" <%= String(u.role || 'Staff').toLowerCase() === r.toLowerCase() ? 'selected' : '' %>><%= r %></option>
-                  <% }) %>
-                </select>
-                <button type="submit" class="rounded border border-hairline bg-white px-2 py-1 text-[11px] font-semibold text-ink hover:border-[#0052CC] hover:text-[#0052CC]">Lưu</button>
-              </form>
-            </td>
-            <td class="py-2.5 px-3.5 whitespace-nowrap space-y-1">
-              <div>
-                <% if (u.twoFactorEnabled) { %>
-                  <span class="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-emerald-700">2FA: Bật</span>
-                <% } else { %>
-                  <span class="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-800">2FA: Chưa bật</span>
-                <% } %>
-              </div>
-              <p class="text-[10.5px] text-ink-muted">
-                MK: <%= u._rot.isExpired ? 'Hết hạn 90 ngày' : (u._rot.hasTrackedChangeDate ? ('Còn ' + u._rot.daysRemaining + ' ngày') : 'Chưa chuẩn hóa') %>
-                · Sai: <%= fails %>/5
-              </p>
-            </td>
-            <td class="py-2.5 px-3.5 whitespace-nowrap space-y-1">
-              <div>
-                <% if (isInactive) { %>
-                  <span class="rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 text-[10.5px] font-semibold text-slate-600">Vô hiệu hóa</span>
-                <% } else if (locked) { %>
-                  <span class="rounded border border-red-200 bg-red-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-red-700">Đang tạm khóa</span>
-                <% } else { %>
-                  <span class="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10.5px] font-semibold text-emerald-700">Hoạt động</span>
-                <% } %>
-              </div>
-              <p class="text-[10.5px] <%= u._needsAccessReview ? 'text-amber-700 font-medium' : 'text-ink-muted' %>">
-                Rà soát: <%= u.lastAccessReviewAt ? h.formatDate(u.lastAccessReviewAt) : 'Cần rà soát định kỳ' %>
-              </p>
-            </td>
-            <td class="py-2.5 px-3.5 text-right whitespace-nowrap">
-              <div class="inline-flex flex-wrap justify-end gap-1.5">
-                <% if (locked || fails > 0) { %>
-                  <form method="post" action="/admin/security/users/<%= u._id %>/unlock" class="inline">
-                    <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
-                    <button type="submit" class="rounded border border-[#0052CC] bg-white px-2 py-1 text-[11px] font-semibold text-[#0052CC] hover:bg-[#EEF4FF]">Mở khóa</button>
-                  </form>
-                <% } %>
-                <form method="post" action="/admin/security/users/<%= u._id %>/review" class="inline">
-                  <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
-                  <button type="submit" class="rounded border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100">Xác nhận rà soát</button>
-                </form>
-                <form method="post" action="/admin/security/users/<%= u._id %>/revoke" class="inline">
-                  <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
-                  <button type="submit" class="rounded border border-hairline bg-white px-2 py-1 text-[11px] font-medium text-ink-secondary hover:border-amber-400 hover:text-amber-800">Thu hồi phiên</button>
-                </form>
-                <% if (String(u._id) !== String(adminUser.sub)) { %>
-                  <form method="post" action="/admin/security/users/<%= u._id %>/status" class="inline">
-                    <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
-                    <button type="submit" class="rounded border border-red-200 bg-white px-2 py-1 text-[11px] font-semibold text-red-600 hover:bg-red-50"><%= isInactive ? 'Kích hoạt' : 'Khóa TK' %></button>
-                  </form>
-                <% } %>
-              </div>
-            </td>
-          </tr>
-        <% }) %>
-      </tbody>
-    </table>
-  </div>
-</section>
-
-<!-- 2FA TOTP Management Card (Quick access for current Admin) -->
-<section class="mb-5 rounded border border-hairline bg-white p-4">
-  <div class="flex flex-wrap items-start justify-between gap-4">
-    <div>
-      <div class="flex items-center gap-2">
-        <h2 class="text-[14px] font-semibold text-ink">Xác thực 2 lớp (2FA · Google Authenticator / Authy)</h2>
-        <% if (twoFa && twoFa.enabled) { %>
-          <span class="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">Đang bật</span>
-        <% } else { %>
-          <span class="rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">Chưa bật</span>
-        <% } %>
+  <section class="rounded border border-hairline bg-white p-5 space-y-4">
+    <div class="flex flex-wrap items-start justify-between gap-3 border-b border-hairline pb-3">
+      <div>
+        <h2 class="text-[15px] font-semibold text-ink">Sao lưu Tự động, Xác minh SHA-256 &amp; Phục hồi Dữ liệu (DR 3-2-1)</h2>
+        <p class="mt-0.5 text-[12px] text-ink-muted">Xuất đầy đủ 14 bảng (đã lược mật khẩu/secret) kèm chữ ký SHA-256. Sao lưu gần nhất: <strong><%= lastBackupLog ? h.formatDate(lastBackupLog.timestamp || lastBackupLog.createdAt, true) : 'Chưa tạo bản sao lưu' %></strong>.</p>
       </div>
-      <p class="mt-0.5 text-[12px] text-ink-muted">Bảo vệ tài khoản quản trị <strong><%= adminUser.email %></strong> bằng mã TOTP 6 chữ số (RFC 6238) cùng 6 mã khôi phục dùng 1 lần. Các vai trò Manager/Editor/Staff tự thiết lập tại <a href="/admin/account/security" class="text-[#0052CC] underline">/admin/account/security</a>.</p>
-    </div>
-
-    <% if (!twoFa || (!twoFa.enabled && !twoFa.pendingSecret)) { %>
-      <form method="post" action="/admin/security/2fa/start">
+      <form method="post" action="/admin/security/backup/download">
         <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
-        <button type="submit" class="rounded bg-[#0052CC] px-3.5 py-2 text-[12px] font-semibold text-white hover:bg-[#0747A6]">Thiết lập 2FA ngay</button>
+        <button type="submit" class="rounded bg-[#0052CC] px-3.5 py-2 text-[12px] font-semibold text-white hover:bg-[#0747A6] whitespace-nowrap">
+          Tải bản sao lưu (14 bảng + SHA-256)
+        </button>
       </form>
-    <% } %>
-  </div>
-
-  <% if (twoFa && twoFa.newRecoveryCodes && twoFa.newRecoveryCodes.length > 0) { %>
-    <div class="mt-4 rounded border border-amber-200 bg-amber-50 p-3.5">
-      <p class="text-[12px] font-bold text-amber-900">6 Mã khôi phục dự phòng (lưu lại ngay — mỗi mã dùng được 1 lần nếu mất điện thoại):</p>
-      <div class="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-        <% twoFa.newRecoveryCodes.forEach((rc) => { %>
-          <code class="rounded border border-amber-300 bg-white px-2.5 py-1.5 text-center font-mono text-[12.5px] font-bold text-ink"><%= rc %></code>
-        <% }) %>
-      </div>
     </div>
-  <% } %>
 
-  <% if (twoFa && !twoFa.enabled && twoFa.pendingSecret) { %>
-    <div class="mt-4 grid grid-cols-1 gap-5 border-t border-hairline pt-4 md:grid-cols-[190px_minmax(0,1fr)]">
-      <div class="flex flex-col items-center justify-center rounded border border-hairline bg-surface-rail p-3">
-        <% if (twoFa.qrSvg) { %>
-          <div class="bg-white p-1.5 rounded border border-hairline"><%- twoFa.qrSvg %></div>
-        <% } %>
-        <p class="mt-2 text-center text-[11px] text-ink-muted">Quét mã QR bằng Google Authenticator</p>
-      </div>
-      <div class="space-y-3">
-        <div>
-          <p class="text-[12px] font-semibold text-ink">Bước 1: Quét mã QR hoặc nhập thủ công khóa bí mật:</p>
-          <code class="mt-1 inline-block rounded border border-hairline bg-surface-rail px-3 py-1.5 font-mono text-[13px] font-bold tracking-wider text-[#0052CC]"><%= twoFa.pendingSecret %></code>
-        </div>
-        <form method="post" action="/admin/security/2fa/enable" class="flex flex-wrap items-end gap-2.5">
+    <div class="grid grid-cols-1 gap-5 xl:grid-cols-12">
+      <div class="xl:col-span-7 space-y-2.5">
+        <label class="block text-[12px] font-semibold text-ink">Kiểm tra toàn vẹn SHA-256 / Diễn tập phục hồi (Dry-Run) / Phục hồi dữ liệu</label>
+        <input type="file" id="backup-file-picker" accept=".json,application/json" class="block w-full rounded border border-[#D5DCE4] bg-surface-rail px-2.5 py-1.5 text-[12px] text-ink-secondary" />
+        <form method="post" action="/admin/security/backup/verify" id="backup-dr-form" class="space-y-3">
           <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
-          <div>
-            <label class="block text-[12px] font-semibold text-ink">Bước 2: Nhập mã 6 số hiển thị trên ứng dụng để kích hoạt</label>
-            <input name="totpCode" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="000000" class="mt-1 w-[180px] rounded border border-[#D5DCE4] px-3 py-1.5 font-mono text-[15px] font-bold tracking-[0.25em]" />
+          <textarea name="backupJson" id="backup-json-input" rows="5" placeholder="Chọn tệp .json ở trên hoặc dán trực tiếp nội dung bản sao lưu..." class="w-full rounded border border-[#D5DCE4] px-3 py-2 font-mono text-[11.5px]"></textarea>
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="submit" formaction="/admin/security/backup/verify" class="rounded border border-[#0052CC] bg-white px-3 py-1.5 text-[12px] font-semibold text-[#0052CC] hover:bg-[#EEF4FF]">
+              1. Xác minh SHA-256
+            </button>
+            <button type="submit" name="mode" value="dryrun" formaction="/admin/security/backup/restore" class="rounded border border-emerald-600 bg-emerald-50 px-3 py-1.5 text-[12px] font-semibold text-emerald-800 hover:bg-emerald-100">
+              2. Diễn tập Phục hồi (Dry-Run)
+            </button>
+            <label class="ml-1 inline-flex items-center gap-1.5 text-[11.5px] text-ink-secondary">
+              <input type="checkbox" name="confirmRestore" value="yes" class="rounded border-[#D5DCE4] text-red-600" />
+              <span>Xác nhận ghi đè phục hồi</span>
+            </label>
+            <button type="submit" name="mode" value="apply" formaction="/admin/security/backup/restore" data-confirm="Xác nhận phục hồi dữ liệu từ bản sao lưu đã ký SHA-256?" class="rounded border border-red-300 bg-red-50 px-3 py-1.5 text-[12px] font-semibold text-red-700 hover:bg-red-100">
+              3. Phục hồi Dữ liệu
+            </button>
           </div>
-          <button type="submit" class="rounded bg-emerald-600 px-4 py-2 text-[12px] font-semibold text-white hover:bg-emerald-700">Kích hoạt 2FA</button>
-        </form>
-        <form method="post" action="/admin/security/2fa/cancel" class="inline">
-          <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
-          <button type="submit" class="text-[12px] text-ink-muted hover:text-ink underline">Hủy thiết lập</button>
         </form>
       </div>
-    </div>
-  <% } %>
 
-  <% if (twoFa && twoFa.enabled) { %>
-    <div class="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-hairline pt-3.5">
-      <p class="text-[12px] text-ink-secondary">Số mã khôi phục dự phòng còn lại: <strong class="text-ink tabular-nums"><%= twoFa.remainingRecoveryCount %> / 6</strong></p>
-      <% if (!securityPolicy.enforceAdmin2FA) { %>
-        <form method="post" action="/admin/security/2fa/disable" class="flex flex-wrap items-center gap-2" data-confirm="Xác nhận tắt bảo vệ 2FA cho tài khoản quản trị này?">
-          <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
-          <input name="adminPassword" type="password" required placeholder="Nhập mật khẩu Admin để tắt 2FA" class="w-[230px] rounded border border-[#D5DCE4] px-2.5 py-1.5 text-[12px]" />
-          <button type="submit" class="rounded border border-red-200 bg-white px-3 py-1.5 text-[12px] font-semibold text-red-600 hover:bg-red-50">Tắt 2FA</button>
-        </form>
-      <% } else { %>
-        <span class="text-[11.5px] font-medium text-[#0052CC]">Chính sách bắt buộc 2FA đang bật</span>
-      <% } %>
+      <div class="xl:col-span-5">
+        <p class="mb-2 text-[12px] font-semibold text-ink">Lịch sử Sao lưu gần nhất</p>
+        <% if (recentBackups.length === 0) { %>
+          <p class="rounded border border-hairline bg-surface-rail px-3.5 py-3 text-[12px] text-ink-muted">Chưa có bản ghi manifest. Bấm tải bản sao lưu hoặc chạy <code>npm run backup</code>.</p>
+        <% } else { %>
+          <div class="space-y-2 max-h-[260px] overflow-y-auto">
+            <% recentBackups.forEach((bk) => { %>
+              <div class="rounded border border-hairline bg-surface-rail px-3 py-2 text-[11.5px]">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-semibold text-ink uppercase"><%= bk.tier || 'manual' %> · <%= bk.totalDocuments %> docs</span>
+                  <span class="text-ink-muted tabular-nums"><%= h.formatDate(bk.exportedAt || bk.createdAt, true) %></span>
+                </div>
+                <p class="mt-0.5 font-mono text-[10.5px] text-ink-muted truncate">SHA-256: <%= bk.checksum %> <%= bk.dryRunVerified ? '· Dry-Run OK' : '' %></p>
+              </div>
+            <% }) %>
+          </div>
+        <% } %>
+      </div>
     </div>
-  <% } %>
-</section>
+  </section>
 
-<!-- Security controls compliance matrix (OWASP Top 10 2021 mapping) + audit-log tamper check -->
-<section id="tuan-thu" class="mb-5 scroll-mt-16 rounded border border-hairline bg-white p-4">
-  <div class="mb-3 flex flex-wrap items-start justify-between gap-3">
-    <div>
-      <h2 class="text-[14px] font-semibold text-ink">Ma trận Kiểm soát Bảo mật · Ánh xạ OWASP Top 10 (2021)</h2>
-      <p class="text-[11.5px] text-ink-muted">Danh mục đầy đủ & cách demo: <code class="font-mono">docs/SECURITY-CONTROLS.md</code></p>
-    </div>
-    <form method="post" action="/admin/security/logs/verify-integrity">
-      <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
-      <button type="submit" class="rounded bg-[#0052CC] px-3 py-1.5 text-[12px] font-semibold text-white hover:bg-[#0747A6]">Kiểm tra toàn vẹn (HMAC + Hash Chain)</button>
-    </form>
-  </div>
+  <script nonce="<%= cspNonce %>">
+    (function () {
+      const picker = document.getElementById('backup-file-picker');
+      const textarea = document.getElementById('backup-json-input');
+      if (!picker || !textarea) return;
+      picker.addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          textarea.value = String(reader.result || '');
+        };
+        reader.readAsText(file, 'utf-8');
+      });
+    })();
+  </script>
 
+<% } else if (tab === 'logs') { %>
+  <!-- TAB 6: NHẬT KÝ KIỂM TOÁN, HASH CHAIN & XUẤT SIEM -->
   <% if (typeof integrityResult !== 'undefined' && integrityResult) {
     const hasChainIssue = (integrityResult.tampered || 0) > 0 || (integrityResult.brokenLinks || 0) > 0 || (integrityResult.deletedRows || 0) > 0;
   %>
-    <div class="mb-3 rounded border px-3 py-2.5 text-[12.5px] <%= hasChainIssue ? 'border-red-300 bg-red-50 text-red-800' : 'border-emerald-200 bg-emerald-50 text-emerald-800' %>">
+    <div class="mb-4 rounded border px-4 py-3 text-[12.5px] <%= hasChainIssue ? 'border-red-300 bg-red-50 text-red-800' : 'border-emerald-200 bg-emerald-50 text-emerald-800' %>">
       <% if (hasChainIssue) { %>
         <strong>PHÁT HIỆN BẤT THƯỜNG TOÀN VẸN NHẬT KÝ:</strong>
         <% if (integrityResult.tampered > 0) { %> <strong><%= integrityResult.tampered %></strong> bản ghi bị sửa nội dung (sai chữ ký HMAC). <% } %>
@@ -464,111 +559,79 @@
     </div>
   <% } %>
 
-  <div class="grid grid-cols-1 gap-2 text-[11.5px] sm:grid-cols-2 lg:grid-cols-4">
-    <% [
-      ['A01 · Kiểm soát truy cập', 'RBAC 4 vai trò, chống IDOR (token HMAC có hạn), xác minh chủ đơn theo email đã xác thực'],
-      ['A02 · Mã hóa', 'HTTPS/HSTS preload, bcrypt, AES-256-GCM cho khóa 2FA, HKDF tách khóa theo mục đích'],
-      ['A03 · Injection', 'NoSQL sanitizer, WAF SQLi/XSS/CMDi, CSP nonce + script-src-attr none, sanitize HTML'],
-      ['A04 · Thiết kế an toàn', 'Xác minh số tiền thanh toán phía server, OTP 1 lần, idempotent IPN, khóa theo (TK+IP)'],
-      ['A05 · Cấu hình', 'Helmet, Permissions-Policy, CORP/COOP, giới hạn body 100kb, no-store trang nhạy cảm'],
-      ['A06 · Thành phần lỗi thời', 'npm audit CI (0 lỗ hổng prod), SRI cho CDN, Tailwind build tĩnh, ESLint security'],
-      ['A07 · Xác thực', 'MK mạnh + HIBP, 2FA TOTP + mã dự phòng, chống dò TK, cảnh báo thiết bị mới, OTP email'],
-      ['A08 · Toàn vẹn dữ liệu', 'Chữ ký HMAC VNPAY/MoMo/ZaloPay, nhật ký ký HMAC, backup SHA-256, VietQR CRC-16'],
-      ['A09 · Giám sát', 'AuditLogs có User-Agent, CSP report, SIEM CEF/NDJSON, cảnh báo email/webhook'],
-      ['A10 · SSRF', 'Allow-list host cổng thanh toán & webhook, chặn IP nội bộ/metadata'],
-      ['Chống bot & cào dữ liệu', 'reCAPTCHA, honeypot form + link bẫy, token API theo IP, rate limit tìm kiếm, chặn UA'],
-      ['Quyền riêng tư (NĐ 13/2023)', 'Tải dữ liệu cá nhân JSON, yêu cầu xóa TK 30 ngày, che IP/email, chặn email tạm']
-    ].forEach(([code, desc]) => { %>
-      <div class="rounded border border-hairline bg-surface-rail px-3 py-2">
-        <p class="font-bold text-[#0052CC]"><%= code %></p>
-        <p class="mt-0.5 text-ink-secondary"><%= desc %></p>
+  <div class="overflow-x-auto rounded border border-hairline bg-white">
+    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline px-4 py-3.5">
+      <div>
+        <h2 class="text-[15px] font-semibold text-ink">Nhật ký Kiểm toán &amp; Xuất dữ liệu SIEM (AuditLogs)</h2>
+        <p class="mt-0.5 text-[11.5px] text-ink-muted">
+          Hiển thị <strong class="text-ink tabular-nums"><%= totalItems %></strong> bản ghi khớp bộ lọc · Cảnh báo 24h: <strong class="tabular-nums <%= failedLogins24h > 0 ? 'text-amber-700' : 'text-emerald-700' %>"><%= failedLogins24h %></strong> (<%= wafBlocked24h %> WAF/DDoS/Whitelist).
+        </p>
       </div>
-    <% }) %>
-  </div>
-</section>
-
-<!-- AuditLogs Table with Filters, SIEM Export & Pagination -->
-<div class="overflow-x-auto rounded border border-hairline bg-white">
-  <div class="flex flex-wrap items-center justify-between gap-3 border-b border-hairline px-4 py-3">
-    <div>
-      <h2 class="text-[14px] font-semibold text-ink">Nhật ký Kiểm toán &amp; Xuất dữ liệu SIEM (AuditLogs)</h2>
-      <p class="text-[11.5px] text-ink-muted">Hiển thị <strong class="text-ink tabular-nums"><%= totalItems %></strong> bản ghi khớp bộ lọc.</p>
-    </div>
-    <div class="flex flex-wrap items-center gap-2">
-      <div class="inline-flex items-center gap-1 border-r border-hairline pr-2">
-        <a href="/admin/security/logs/export?format=ndjson" class="rounded border border-hairline bg-surface-rail px-2.5 py-1.5 text-[11.5px] font-semibold text-ink hover:border-[#0052CC] hover:text-[#0052CC]">SIEM NDJSON</a>
-        <a href="/admin/security/logs/export?format=cef" class="rounded border border-hairline bg-surface-rail px-2.5 py-1.5 text-[11.5px] font-semibold text-ink hover:border-[#0052CC] hover:text-[#0052CC]">SIEM CEF</a>
-        <a href="/admin/security/logs/export?format=json" class="rounded border border-hairline bg-surface-rail px-2.5 py-1.5 text-[11.5px] font-semibold text-ink hover:border-[#0052CC] hover:text-[#0052CC]">JSON</a>
+      <div class="flex flex-wrap items-center gap-2">
+        <form method="post" action="/admin/security/logs/verify-integrity" class="inline">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+          <button type="submit" class="rounded bg-[#0052CC] px-3 py-1.5 text-[11.5px] font-semibold text-white hover:bg-[#0747A6]">Kiểm tra toàn vẹn (HMAC + Hash Chain)</button>
+        </form>
+        <div class="inline-flex items-center gap-1 border-r border-hairline pr-2">
+          <a href="/admin/security/logs/export?format=ndjson" class="rounded border border-hairline bg-surface-rail px-2.5 py-1.5 text-[11.5px] font-semibold text-ink hover:border-[#0052CC] hover:text-[#0052CC]">SIEM NDJSON</a>
+          <a href="/admin/security/logs/export?format=cef" class="rounded border border-hairline bg-surface-rail px-2.5 py-1.5 text-[11.5px] font-semibold text-ink hover:border-[#0052CC] hover:text-[#0052CC]">SIEM CEF</a>
+          <a href="/admin/security/logs/export?format=json" class="rounded border border-hairline bg-surface-rail px-2.5 py-1.5 text-[11.5px] font-semibold text-ink hover:border-[#0052CC] hover:text-[#0052CC]">JSON</a>
+        </div>
+        <form method="get" action="/admin/security" class="flex flex-wrap items-center gap-2">
+          <input type="hidden" name="tab" value="logs" />
+          <select name="filter" class="rounded border border-[#D5DCE4] bg-white px-2.5 py-1.5 text-[12px]">
+            <option value="all" <%= filter === 'all' ? 'selected' : '' %>>Tất cả sự kiện</option>
+            <option value="warnings" <%= filter === 'warnings' ? 'selected' : '' %>>Cảnh báo / Thất bại</option>
+            <option value="waf" <%= filter === 'waf' ? 'selected' : '' %>>WAF / DDoS / Whitelist / RBAC</option>
+            <option value="auth" <%= filter === 'auth' ? 'selected' : '' %>>Đăng nhập &amp; Mật khẩu</option>
+            <option value="backup" <%= filter === 'backup' ? 'selected' : '' %>>Sao lưu &amp; Phục hồi</option>
+          </select>
+          <input type="text" name="search" value="<%= search %>" placeholder="Tìm hành động, email, IP..." class="w-[200px] rounded border border-[#D5DCE4] px-2.5 py-1.5 text-[12px]" />
+          <button type="submit" class="rounded border border-hairline bg-surface-rail px-3 py-1.5 text-[12px] font-semibold text-ink hover:border-[#0052CC] hover:text-[#0052CC]">Lọc</button>
+        </form>
       </div>
-      <form method="get" action="/admin/security" class="flex flex-wrap items-center gap-2">
-        <select name="filter" class="rounded border border-[#D5DCE4] bg-white px-2.5 py-1.5 text-[12px]">
-          <option value="all" <%= filter === 'all' ? 'selected' : '' %>>Tất cả sự kiện</option>
-          <option value="warnings" <%= filter === 'warnings' ? 'selected' : '' %>>Cảnh báo / Thất bại</option>
-          <option value="waf" <%= filter === 'waf' ? 'selected' : '' %>>WAF / DDoS / RBAC</option>
-          <option value="auth" <%= filter === 'auth' ? 'selected' : '' %>>Đăng nhập &amp; Mật khẩu</option>
-          <option value="backup" <%= filter === 'backup' ? 'selected' : '' %>>Sao lưu &amp; Phục hồi</option>
-        </select>
-        <input type="text" name="search" value="<%= search %>" placeholder="Tìm hành động, email, IP..." class="w-[200px] rounded border border-[#D5DCE4] px-2.5 py-1.5 text-[12px]" />
-        <button type="submit" class="rounded border border-hairline bg-surface-rail px-3 py-1.5 text-[12px] font-semibold text-ink hover:border-[#0052CC] hover:text-[#0052CC]">Lọc</button>
-      </form>
     </div>
-  </div>
-  <table class="w-full border-collapse text-left text-[12.5px]">
-    <thead>
-      <tr class="border-b border-hairline bg-surface-rail text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
-        <th class="py-2.5 px-4">Thời gian</th>
-        <th class="py-2.5 px-4">Hành động</th>
-        <th class="py-2.5 px-4">Phân hệ</th>
-        <th class="py-2.5 px-4">Tác nhân / IP</th>
-        <th class="py-2.5 px-4">Chi tiết</th>
-        <th class="py-2.5 px-4">Nguồn</th>
-      </tr>
-    </thead>
-    <tbody class="divide-y divide-hairline">
-      <% logs.forEach((log) => {
-        const sev = String(log.severity || '').toLowerCase();
-        const isCrit = sev === 'critical';
-        const isWarn = isCrit || sev === 'warning' || log.success === false;
-      %>
-        <tr class="hover:bg-surface-rail">
-          <td class="py-2.5 px-4 text-ink-muted tabular-nums whitespace-nowrap"><%= h.formatDate(log.timestamp || log.createdAt, true) %></td>
-          <td class="py-2.5 px-4 whitespace-nowrap">
-            <span class="inline-block rounded border px-2 py-0.5 font-mono text-[11px] font-semibold whitespace-nowrap <%= isCrit ? 'border-red-200 bg-red-50 text-red-700' : (isWarn ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-blue-200 bg-blue-50 text-blue-700') %>"><%= log.action || log.eventType || 'EVENT' %></span>
-          </td>
-          <td class="py-2.5 px-4 text-ink-secondary whitespace-nowrap"><%= log.category || 'Security' %></td>
-          <td class="py-2.5 px-4 whitespace-nowrap">
-            <span class="block font-medium text-ink"><%= log.actorEmail || log.userEmail || log.actor || 'system' %></span>
-            <% if (log.ipAddress) { %><span class="font-mono text-[10.5px] text-ink-muted"><%= log.ipAddress %></span><% } %>
-          </td>
-          <td class="max-w-[340px] truncate py-2.5 px-4 text-ink-secondary"><%= log.details || log.message || '—' %></td>
-          <td class="py-2.5 px-4 text-[11.5px] text-ink-muted whitespace-nowrap">
-            <%= log.source || 'HV-Travel' %>
-            <% if (Number.isInteger(log.chainSeq) && log.chainHash) { %>
-              <span title="Hash Chain: <%= String(log.chainHash).slice(0, 16) %>…" class="ml-1 inline-block rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-700">#<%= log.chainSeq %></span>
-            <% } %>
-          </td>
+    <table class="w-full border-collapse text-left text-[12.5px]">
+      <thead>
+        <tr class="border-b border-hairline bg-surface-rail text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+          <th class="py-2.5 px-4">Thời gian</th>
+          <th class="py-2.5 px-4">Hành động</th>
+          <th class="py-2.5 px-4">Phân hệ</th>
+          <th class="py-2.5 px-4">Tác nhân / IP</th>
+          <th class="py-2.5 px-4">Chi tiết</th>
+          <th class="py-2.5 px-4">Nguồn</th>
         </tr>
-      <% }) %>
-    </tbody>
-  </table>
-</div>
+      </thead>
+      <tbody class="divide-y divide-hairline">
+        <% logs.forEach((log) => {
+          const sev = String(log.severity || '').toLowerCase();
+          const isCrit = sev === 'critical';
+          const isWarn = isCrit || sev === 'warning' || log.success === false;
+        %>
+          <tr class="hover:bg-surface-rail">
+            <td class="py-2.5 px-4 text-ink-muted tabular-nums whitespace-nowrap"><%= h.formatDate(log.timestamp || log.createdAt, true) %></td>
+            <td class="py-2.5 px-4 whitespace-nowrap">
+              <span class="inline-block rounded border px-2 py-0.5 font-mono text-[11px] font-semibold whitespace-nowrap <%= isCrit ? 'border-red-200 bg-red-50 text-red-700' : (isWarn ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-blue-200 bg-blue-50 text-blue-700') %>"><%= log.action || log.eventType || 'EVENT' %></span>
+            </td>
+            <td class="py-2.5 px-4 text-ink-secondary whitespace-nowrap"><%= log.category || 'Security' %></td>
+            <td class="py-2.5 px-4 whitespace-nowrap">
+              <span class="block font-medium text-ink"><%= log.actorEmail || log.userEmail || log.actor || 'system' %></span>
+              <% if (log.ipAddress) { %><span class="font-mono text-[10.5px] text-ink-muted"><%= log.ipAddress %></span><% } %>
+            </td>
+            <td class="max-w-[340px] truncate py-2.5 px-4 text-ink-secondary"><%= log.details || log.message || '—' %></td>
+            <td class="py-2.5 px-4 text-[11.5px] text-ink-muted whitespace-nowrap">
+              <%= log.source || 'HV-Travel' %>
+              <% if (Number.isInteger(log.chainSeq) && log.chainHash) { %>
+                <span title="Hash Chain: <%= String(log.chainHash).slice(0, 16) %>…" class="ml-1 inline-block rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-700">#<%= log.chainSeq %></span>
+              <% } %>
+            </td>
+          </tr>
+        <% }) %>
+      </tbody>
+    </table>
+  </div>
 
-<script nonce="<%= cspNonce %>">
-  (function () {
-    const picker = document.getElementById('backup-file-picker');
-    const textarea = document.getElementById('backup-json-input');
-    if (!picker || !textarea) return;
-    picker.addEventListener('change', (e) => {
-      const file = e.target.files && e.target.files[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => {
-        textarea.value = String(reader.result || '');
-      };
-      reader.readAsText(file, 'utf-8');
-    });
-  })();
-</script>
+  <%- include('../partials/admin-pagination', { basePath: '/admin/security', page, pageSize, totalItems, totalPages, queryString }) %>
+<% } %>
 
-<%- include('../partials/admin-pagination', { basePath: '/admin/security', page, pageSize, totalItems, totalPages, queryString }) %>
 <%- include('../partials/admin-footer') %>

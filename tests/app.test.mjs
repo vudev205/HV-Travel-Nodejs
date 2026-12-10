@@ -4,8 +4,10 @@ import http from 'node:http';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-// Deterministic tests: the HIBP breach screen has its own mocked test in security-demo.test.mjs
+// Deterministic tests: the HIBP breach screen has its own mocked test in security-demo.test.mjs,
+// and this monolithic suite fires ~95 sequential requests from loopback (globalDdosLimiter 60/min is tested in security-p0.test.mjs)
 process.env.PASSWORD_BREACH_CHECK = 'false';
+process.env.GLOBAL_DDOS_LIMIT_PER_MIN = process.env.GLOBAL_DDOS_LIMIT_PER_MIN || '300';
 const app = require('../src/app');
 const { closeDb } = require('../src/config/db');
 

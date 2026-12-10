@@ -3,10 +3,13 @@
 // requires an authenticated back-office role and passes mandatory 2FA / password-rotation compliance.
 const express = require('express');
 const { requireAdmin, enforceAdminCompliance } = require('../middlewares/auth');
-const { noStoreHeaders } = require('../middlewares/security');
+const { noStoreHeaders, adminIpWhitelistGuard } = require('../middlewares/security');
 const { adminPreAuthPasskeyRouter, adminAccountPasskeyRouter } = require('./passkey.routes');
 
 const router = express.Router();
+
+// Enforce optional Admin IP Whitelist before ANY pre-auth or authenticated /admin route
+router.use(adminIpWhitelistGuard);
 
 router.use(require('./admin/auth.routes'));
 router.use(adminPreAuthPasskeyRouter);

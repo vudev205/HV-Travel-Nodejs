@@ -354,7 +354,9 @@ if (!global._hvWafState) {
     blockedLoadedAt: 0,
     blockedIndexEnsured: false,
     rateLimitIndexEnsured: false,
-    strikesByIp: new Map()
+    strikesByIp: new Map(),
+    adminWhitelistDoc: null,
+    adminWhitelistLoadedAt: 0
   };
 }
 
@@ -457,6 +459,204 @@ async function ipBlocklistGuard(req, res, next) {
     return res.status(403).type('text/plain; charset=utf-8').send('403 Forbidden — Địa chỉ IP của bạn đang bị tường lửa ứng dụng (WAF) tạm chặn.');
   }
   return next();
+}
+
+// =============================================================================
+// Admin IP Whitelist (Zero-Trust /admin & /api/dashboard/* access control)
+// =============================================================================
+function parseWhitelistEntry(raw) {
+  const cleaned = String(raw || '').trim();
+  if (!cleaned || cleaned.length > 64) return null;
+  if (cleaned.includes('/')) {
+    const parts = cleaned.split('/');
+    if (parts.length !== 2) return null;
+    const addr = normalizeClientIp(parts[0]);
+    const family = net.isIP(addr);
+    if (!family || !/^\d{1,3}$/.test(parts[1])) return null;
+    const prefix = Number(parts[1]);
+    const maxPrefix = family === 6 ? 128 : 32;
+    if (prefix < 0 || prefix > maxPrefix) return null;
+    return { cidr: `${addr}/${prefix}`, addr, prefix, family: family === 6 ? 'ipv6' : 'ipv4' };
+  }
+  const addr = normalizeClientIp(cleaned);
+  const family = net.isIP(addr);
+  if (!family) return null;
+  return { cidr: addr, addr, prefix: null, family: family === 6 ? 'ipv6' : 'ipv4' };
+}
+
+function buildWhitelistBlockList(entries) {
+  const bl = new net.BlockList();
+  for (const item of entries || []) {
+    const raw = typeof item === 'string' ? item : item?.cidr;
+    const parsed = parseWhitelistEntry(raw);
+    if (!parsed) continue;
+    try {
+      if (parsed.prefix !== null) {
+        bl.addSubnet(parsed.addr, parsed.prefix, parsed.family);
+      } else {
+        bl.addAddress(parsed.addr, parsed.family);
+      }
+    } catch {
+      // Skip malformed entry defensively
+    }
+  }
+  return bl;
+}
+
+function getEnvAdminWhitelistEntries() {
+  const raw = String(process.env.ADMIN_IP_WHITELIST || '').trim();
+  if (!raw) return [];
+  const seen = new Set();
+  const list = [];
+  for (const token of raw.split(/[,;\r\n]+/)) {
+    const parsed = parseWhitelistEntry(token);
+    if (!parsed || seen.has(parsed.cidr)) continue;
+    seen.add(parsed.cidr);
+    list.push({ cidr: parsed.cidr, label: 'Biến môi trường (.env)', source: 'env' });
+  }
+  return list;
+}
+
+function invalidateAdminIpWhitelistCache() {
+  if (global._hvWafState) {
+    global._hvWafState.adminWhitelistLoadedAt = 0;
+  }
+}
+
+async function getAdminIpWhitelistConfig(force = false) {
+  const now = Date.now();
+  const envDisabled = process.env.ADMIN_IP_WHITELIST_DISABLE === 'true';
+  const envEntries = getEnvAdminWhitelistEntries();
+  if (force || !global._hvWafState.adminWhitelistLoadedAt || now - global._hvWafState.adminWhitelistLoadedAt >= 10000) {
+    try {
+      const db = await getDb();
+      const doc = await db.collection('siteSettings').findOne({ settingsKey: 'hv_admin_ip_whitelist' });
+      global._hvWafState.adminWhitelistDoc = doc || null;
+      global._hvWafState.adminWhitelistLoadedAt = now;
+    } catch {
+      // Keep last known cached config if DB is temporarily unreachable
+    }
+  }
+
+  const doc = global._hvWafState.adminWhitelistDoc;
+  const dbEnabled = Boolean(doc && doc.enabled === true);
+  const allowLoopback = doc && typeof doc.allowLoopback === 'boolean' ? doc.allowLoopback : true;
+  const dbEntries = Array.isArray(doc?.entries)
+    ? doc.entries
+      .map((e) => {
+        const parsed = parseWhitelistEntry(typeof e === 'string' ? e : e?.cidr);
+        if (!parsed) return null;
+        return {
+          cidr: parsed.cidr,
+          label: String(e?.label || '').trim().slice(0, 80),
+          addedBy: String(e?.addedBy || '').trim().slice(0, 120),
+          addedAt: e?.addedAt || null,
+          source: 'db'
+        };
+      })
+      .filter(Boolean)
+    : [];
+
+  const seen = new Set();
+  const effectiveEntries = [];
+  for (const item of [...envEntries, ...dbEntries]) {
+    if (seen.has(item.cidr)) continue;
+    seen.add(item.cidr);
+    effectiveEntries.push(item);
+  }
+
+  const effectiveEnabled = !envDisabled && (dbEnabled || envEntries.length > 0);
+  return {
+    dbEnabled,
+    envDisabled,
+    envEnforced: !envDisabled && envEntries.length > 0,
+    effectiveEnabled,
+    allowLoopback,
+    envEntries,
+    dbEntries,
+    effectiveEntries,
+    updatedBy: doc?.updatedBy || null,
+    updatedAt: doc?.updatedAt || null,
+    _blockList: buildWhitelistBlockList(effectiveEntries)
+  };
+}
+
+function isIpAllowedByWhitelist(rawIp, cfg) {
+  const ip = normalizeClientIp(rawIp);
+  if (!ip || ip === 'unknown') return false;
+  if (cfg?.allowLoopback !== false && isLoopbackIp(ip)) return true;
+  const family = net.isIP(ip);
+  if (!family) return false;
+  const bl = cfg?._blockList || buildWhitelistBlockList(cfg?.effectiveEntries || []);
+  return bl.check(ip, family === 6 ? 'ipv6' : 'ipv4');
+}
+
+async function saveAdminIpWhitelistConfig({ enabled, allowLoopback, entries, updatedBy }) {
+  const db = await getDb();
+  const now = new Date();
+  const seen = new Set();
+  const cleanEntries = [];
+  for (const item of Array.isArray(entries) ? entries : []) {
+    const parsed = parseWhitelistEntry(typeof item === 'string' ? item : item?.cidr);
+    if (!parsed || seen.has(parsed.cidr)) continue;
+    seen.add(parsed.cidr);
+    cleanEntries.push({
+      cidr: parsed.cidr,
+      label: String(item?.label || '').trim().slice(0, 80),
+      addedBy: String(item?.addedBy || updatedBy || 'admin').trim().slice(0, 120),
+      addedAt: item?.addedAt ? new Date(item.addedAt) : now
+    });
+    if (cleanEntries.length >= 100) break;
+  }
+
+  await db.collection('siteSettings').updateOne(
+    { settingsKey: 'hv_admin_ip_whitelist' },
+    {
+      $set: {
+        settingsKey: 'hv_admin_ip_whitelist',
+        enabled: Boolean(enabled),
+        allowLoopback: allowLoopback !== false,
+        entries: cleanEntries,
+        updatedBy: String(updatedBy || 'admin').slice(0, 120),
+        updatedAt: now
+      },
+      $setOnInsert: { createdAt: now }
+    },
+    { upsert: true }
+  );
+  invalidateAdminIpWhitelistCache();
+  return getAdminIpWhitelistConfig(true);
+}
+
+async function adminIpWhitelistGuard(req, res, next) {
+  const cfg = await getAdminIpWhitelistConfig(false);
+  if (!cfg.effectiveEnabled) return next();
+
+  const ip = getClientIp(req);
+  if (isIpAllowedByWhitelist(ip, cfg)) return next();
+
+  const rawPath = String(req.originalUrl || req.path || '/admin').slice(0, 180);
+  await writeAuditLog({
+    action: 'ADMIN_IP_WHITELIST_BLOCKED',
+    category: 'Security',
+    severity: 'Warning',
+    actor: req.adminUser?.email || 'anonymous',
+    ip,
+    userAgent: req.get('user-agent'),
+    details: `Blocked ${req.method} ${rawPath} — IP ${ip} not in Admin IP Whitelist`,
+    success: false
+  });
+
+  if (rawPath.startsWith('/api') || (req.get('accept') || '').includes('application/json')) {
+    return res.status(403).json({
+      error: 'Địa chỉ IP của bạn không nằm trong danh sách trắng (Admin IP Whitelist) được phép truy cập khu vực quản trị.',
+      code: 'ADMIN_IP_NOT_WHITELISTED',
+      clientIp: ip
+    });
+  }
+  return res.status(403).type('text/plain; charset=utf-8').send(
+    `403 Forbidden — Địa chỉ IP của bạn (${ip}) không nằm trong danh sách trắng (Admin IP Whitelist) được phép truy cập khu vực quản trị HV Travel.`
+  );
 }
 
 const WAF_PROBE_PATH_REGEX = /(?:^|\/)(?:\.env(?:\.|$)|\.git(?:\/|$)|\.htaccess|\.aws(?:\/|$)|wp-admin(?:\/|$)|wp-login\.php|xmlrpc\.php|phpmyadmin(?:\/|$)|pma(?:\/|$)|adminer(?:\.php|$)|config\.php|backup\.sql|cgi-bin(?:\/|$)|actuator\/env)/i;
@@ -684,14 +884,15 @@ const authRateLimiter = rateLimit({
 });
 
 // Global site-wide anti-DDoS rate limiter (hybrid RAM + Serverless MongoDB sync on high burst)
+const GLOBAL_DDOS_LIMIT_PER_MIN = parseInt(process.env.GLOBAL_DDOS_LIMIT_PER_MIN, 10) || 60;
 const globalDdosLimiter = rateLimit({
   windowMs: 60 * 1000,
-  max: 180,
+  max: GLOBAL_DDOS_LIMIT_PER_MIN,
   standardHeaders: true,
   legacyHeaders: false,
   validate: false,
   keyGenerator: (req) => getRateLimitKey(req),
-  store: new MongoRateLimitStore({ prefix: 'global', windowMs: 60 * 1000, persistThreshold: 40 }),
+  store: new MongoRateLimitStore({ prefix: 'global', windowMs: 60 * 1000, persistThreshold: 20 }),
   skip: (req) => req.path === '/api/health' || req.path === '/api/ping',
   handler: (req, res) => {
     writeAuditLog({
@@ -700,7 +901,7 @@ const globalDdosLimiter = rateLimit({
       severity: 'Warning',
       actor: req.adminUser?.email || req.customerUser?.email || 'anonymous',
       ip: getClientIp(req),
-      details: `Exceeded global 180 req/min limit on ${req.originalUrl}`,
+      details: `Exceeded global ${GLOBAL_DDOS_LIMIT_PER_MIN} req/min limit on ${req.originalUrl}`,
       success: false
     });
     if ((req.originalUrl || '').startsWith('/api')) {
@@ -1260,6 +1461,12 @@ module.exports = {
   unblockIpAddress,
   listBlockedIps,
   refreshBlockedIpsCache,
+  parseWhitelistEntry,
+  isIpAllowedByWhitelist,
+  getAdminIpWhitelistConfig,
+  saveAdminIpWhitelistConfig,
+  invalidateAdminIpWhitelistCache,
+  adminIpWhitelistGuard,
   wafGuard,
   getClientIp,
   getRateLimitKey,

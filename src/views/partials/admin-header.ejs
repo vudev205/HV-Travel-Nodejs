@@ -131,23 +131,65 @@
           </div>
         </div>
 
+        <%
+          const curAccTab = typeof accountTab === 'string' ? accountTab : '';
+          const curSecTab = typeof securityTab === 'string' ? securityTab : '';
+        %>
+        <div>
+          <p class="px-3 pb-1 text-[10.5px] font-semibold uppercase tracking-wider text-ink-muted">Tài khoản &amp; Đăng nhập</p>
+          <div class="space-y-0.5">
+            <a href="/admin/account/security?tab=password" class="nav-item <%= adminSection === 'account-security' && curAccTab === 'password' ? 'active' : '' %>">
+              <svg class="size-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.75 5.25a3 3 0 013 3m3 0a6 6 0 01-7.029 5.912c-.563-.097-1.159.026-1.563.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.818c0-.597.237-1.17.659-1.591l6.499-6.499c.404-.404.527-1 .43-1.563A6 6 0 1121.75 8.25z"/></svg>
+              <span>Đổi mật khẩu</span>
+            </a>
+            <a href="/admin/account/security?tab=2fa" class="nav-item <%= adminSection === 'account-security' && curAccTab === '2fa' ? 'active' : '' %>">
+              <svg class="size-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10.5 1.5H8.25A2.25 2.25 0 006 3.75v16.5a2.25 2.25 0 002.25 2.25h7.5A2.25 2.25 0 0018 20.25V3.75a2.25 2.25 0 00-2.25-2.25H13.5m-3 0V3h3V1.5m-3 0h3m-3 18.75h3"/></svg>
+              <span>Xác thực 2FA</span>
+            </a>
+            <a href="/admin/account/security?tab=passkey" class="nav-item <%= adminSection === 'account-security' && curAccTab === 'passkey' ? 'active' : '' %>">
+              <svg class="size-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M7.864 4.243A7.5 7.5 0 0119.5 10.5c0 2.92-.556 5.709-1.568 8.268M5.742 6.364A7.465 7.465 0 004.5 10.5a7.464 7.464 0 01-1.15 3.993m1.989 3.559A11.209 11.209 0 008.25 10.5a3.75 3.75 0 117.5 0c0 .527-.021 1.049-.064 1.565M12 10.5a14.94 14.94 0 01-3.6 9.75m6.633-4.596a18.666 18.666 0 01-2.485 5.33"/></svg>
+              <span>Passkey (FIDO2)</span>
+            </a>
+            <a href="/admin/account/security?tab=sessions" class="nav-item <%= adminSection === 'account-security' && curAccTab === 'sessions' ? 'active' : '' %>">
+              <svg class="size-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 17.25v1.007a3 3 0 01-.879 2.122L7.5 21h9l-.621-.621A3 3 0 0115 18.257V17.25m6-12V15a2.25 2.25 0 01-2.25 2.25H5.25A2.25 2.25 0 013 15V5.25m18 0A2.25 2.25 0 0018.75 3H5.25A2.25 2.25 0 003 5.25m18 0V12a2.25 2.25 0 01-2.25 2.25H5.25A2.25 2.25 0 013 12V5.25"/></svg>
+              <span>Phiên đăng nhập</span>
+            </a>
+          </div>
+        </div>
+
         <div>
           <p class="px-3 pb-1 text-[10.5px] font-semibold uppercase tracking-wider text-ink-muted">Hệ thống &amp; Bảo mật</p>
           <div class="space-y-0.5">
-            <a href="/admin/account/security" class="nav-item <%= adminSection === 'account-security' ? 'active' : '' %>">
-              <svg class="size-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 10-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H6.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z"/></svg>
-              <span>Bảo mật tài khoản</span>
-            </a>
+            <% if (navRole === 'admin') { %>
+              <a href="/admin/security?tab=whitelist" class="nav-item <%= adminSection === 'security' && curSecTab === 'whitelist' ? 'active' : '' %>">
+                <svg class="size-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75m-3-7.036A11.959 11.959 0 013.598 6 11.99 11.99 0 003 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285z"/></svg>
+                <span>IP Whitelist</span>
+              </a>
+              <a href="/admin/security?tab=waf" class="nav-item <%= adminSection === 'security' && curSecTab === 'waf' ? 'active' : '' %>">
+                <svg class="size-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m0-10.036A11.959 11.959 0 013.598 6 11.99 11.99 0 003 9.75c0 5.592 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.57-.598-3.75h-.152c-3.196 0-6.1-1.249-8.25-3.286zm0 13.036h.008v.008H12v-.008z"/></svg>
+                <span>Tường lửa WAF</span>
+              </a>
+              <a href="/admin/security?tab=users" class="nav-item <%= adminSection === 'security' && curSecTab === 'users' ? 'active' : '' %>">
+                <svg class="size-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M18 18.72a9.094 9.094 0 003.741-.479 3 3 0 00-4.682-2.72m.94 3.198l.001.031c0 .225-.012.447-.037.666A11.944 11.944 0 0112 21c-2.17 0-4.207-.576-5.963-1.584A6.062 6.062 0 016 18.719m12 0a5.971 5.971 0 00-.941-3.197m0 0A5.995 5.995 0 0012 12.75a5.995 5.995 0 00-5.058 2.772m0 0a3 3 0 00-4.681 2.72 8.986 8.986 0 003.74.477m.94-3.197a5.971 5.971 0 00-.94 3.197M15 6.75a3 3 0 11-6 0 3 3 0 016 0zm6 3a2.25 2.25 0 11-4.5 0 2.25 2.25 0 014.5 0zm-13.5 0a2.25 2.25 0 11-4.5 0 2.25 2.25 0 014.5 0z"/></svg>
+                <span>Tài khoản &amp; RBAC</span>
+              </a>
+              <a href="/admin/security?tab=policy" class="nav-item <%= adminSection === 'security' && curSecTab === 'policy' ? 'active' : '' %>">
+                <svg class="size-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                <span>Chính sách &amp; OWASP</span>
+              </a>
+              <a href="/admin/security?tab=backup" class="nav-item <%= adminSection === 'security' && curSecTab === 'backup' ? 'active' : '' %>">
+                <svg class="size-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M20.25 6.375c0 2.278-3.694 4.125-8.25 4.125S3.75 8.653 3.75 6.375m16.5 0c0-2.278-3.694-4.125-8.25-4.125S3.75 4.097 3.75 6.375m16.5 0v11.25c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125V6.375m16.5 0v3.75m-16.5-3.75v3.75m16.5 0v3.75C20.25 16.153 16.556 18 12 18s-8.25-1.847-8.25-4.125v-3.75m16.5 0c0 2.278-3.694 4.125-8.25 4.125s-8.25-1.847-8.25-4.125"/></svg>
+                <span>Sao lưu &amp; Phục hồi</span>
+              </a>
+              <a href="/admin/security?tab=logs" class="nav-item <%= adminSection === 'security' && curSecTab === 'logs' ? 'active' : '' %>">
+                <svg class="size-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 12h16.5m-16.5 3.75h16.5M3.75 19.5h16.5M5.625 4.5h12.75a1.875 1.875 0 010 3.75H5.625a1.875 1.875 0 010-3.75z"/></svg>
+                <span>Nhật ký &amp; SIEM</span>
+              </a>
+            <% } %>
             <% if (['admin', 'manager'].includes(navRole)) { %>
               <a href="/admin/ml" class="nav-item <%= adminSection === 'ml' ? 'active' : '' %>">
                 <svg class="size-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8.25 3v1.5M4.5 8.25H3m18 0h-1.5M4.5 12H3m18 0h-1.5m-15 3.75H3m18 0h-1.5M8.25 19.5V21M12 3v1.5m0 15V21m3.75-18v1.5m0 15V21m-9-1.5h10.5a2.25 2.25 0 002.25-2.25V6.75a2.25 2.25 0 00-2.25-2.25H6.75A2.25 2.25 0 004.5 6.75v10.5a2.25 2.25 0 002.25 2.25zm.75-12h9v9h-9v-9z"/></svg>
                 <span>Mô hình gợi ý (ML)</span>
-              </a>
-            <% } %>
-            <% if (navRole === 'admin') { %>
-              <a href="/admin/security" class="nav-item <%= adminSection === 'security' ? 'active' : '' %>">
-                <svg class="size-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75m-3-7.036A11.959 11.959 0 013.598 6 11.99 11.99 0 003 9.749c0 5.592 3.824 10.29 9 11.623 5.176-1.332 9-6.03 9-11.622 0-1.31-.21-2.571-.598-3.751h-.152c-3.196 0-6.1-1.248-8.25-3.285z"/></svg>
-                <span>Trung tâm Bảo mật</span>
               </a>
             <% } %>
             <a href="/" target="_blank" class="nav-item">
@@ -214,7 +256,18 @@
           <a href="/admin/reviews" class="rounded px-2.5 py-1.5 hover:bg-white">Đánh giá</a>
           <a href="/admin/cms" class="rounded px-2.5 py-1.5 hover:bg-white">Nội dung CMS</a>
           <a href="/admin/ml" class="rounded px-2.5 py-1.5 hover:bg-white">Mô hình ML</a>
-          <a href="/admin/security" class="rounded px-2.5 py-1.5 hover:bg-white">Bảo mật</a>
+          <a href="/admin/account/security?tab=password" class="rounded px-2.5 py-1.5 hover:bg-white">Đổi mật khẩu</a>
+          <a href="/admin/account/security?tab=2fa" class="rounded px-2.5 py-1.5 hover:bg-white">Xác thực 2FA</a>
+          <a href="/admin/account/security?tab=passkey" class="rounded px-2.5 py-1.5 hover:bg-white">Passkey</a>
+          <a href="/admin/account/security?tab=sessions" class="rounded px-2.5 py-1.5 hover:bg-white">Phiên đăng nhập</a>
+          <% if (navRole === 'admin') { %>
+            <a href="/admin/security?tab=whitelist" class="rounded px-2.5 py-1.5 hover:bg-white">IP Whitelist</a>
+            <a href="/admin/security?tab=waf" class="rounded px-2.5 py-1.5 hover:bg-white">Tường lửa WAF</a>
+            <a href="/admin/security?tab=users" class="rounded px-2.5 py-1.5 hover:bg-white">Tài khoản &amp; RBAC</a>
+            <a href="/admin/security?tab=policy" class="rounded px-2.5 py-1.5 hover:bg-white">Chính sách &amp; OWASP</a>
+            <a href="/admin/security?tab=backup" class="rounded px-2.5 py-1.5 hover:bg-white">Sao lưu &amp; DR</a>
+            <a href="/admin/security?tab=logs" class="rounded px-2.5 py-1.5 hover:bg-white">Nhật ký &amp; SIEM</a>
+          <% } %>
         </div>
       </div>
 

@@ -25,7 +25,10 @@ const {
   getRateLimitKey,
   isCloudflareIp,
   pruneMap,
-  hashIpKey
+  hashIpKey,
+  parseWhitelistEntry,
+  isIpAllowedByWhitelist,
+  invalidateAdminIpWhitelistCache
 } = require('../src/middlewares/security');
 
 let server;
@@ -452,4 +455,202 @@ test('Search & tour API are rate-limited per client (shared quota, 429 after the
   // A different client is unaffected
   const other = await fetch(`${baseUrl}/tours?search=sapa`, { headers: { 'cf-connecting-ip': freshTestIp() } });
   assert.equal(other.status, 200);
+});
+
+test('Global anti-DDoS rate limiter throttles a client at 60 req/min with 429', async () => {
+  const ip = freshTestIp();
+  const limit = parseInt(process.env.GLOBAL_DDOS_LIMIT_PER_MIN, 10) || 60;
+  assert.equal(limit, 60, 'Default globalDdosLimiter should be 60 req/min');
+  let firstLimitedAt = -1;
+  let lastStatus = 0;
+  for (let i = 0; i < limit + 2; i++) {
+    const res = await fetch(`${baseUrl}/robots.txt`, { headers: { 'cf-connecting-ip': ip } });
+    await res.arrayBuffer();
+    lastStatus = res.status;
+    if (res.status === 429 && firstLimitedAt < 0) firstLimitedAt = i;
+  }
+  assert.equal(lastStatus, 429);
+  assert.equal(firstLimitedAt, limit, `Expected request #${limit + 1} to be blocked with 429`);
+
+  // Another client IP remains unaffected
+  const other = await fetch(`${baseUrl}/robots.txt`, { headers: { 'cf-connecting-ip': freshTestIp() } });
+  assert.equal(other.status, 200);
+});
+
+// ---------------------------------------------------------------------------
+// Unit & Integration: Admin IP Whitelist (IPv4/IPv6/CIDR, anti-lockout, escape hatch)
+// ---------------------------------------------------------------------------
+test('Admin IP Whitelist parser and matcher handle IPv4, IPv6, CIDR and reject invalid inputs', () => {
+  assert.equal(parseWhitelistEntry('203.0.113.10')?.cidr, '203.0.113.10');
+  assert.equal(parseWhitelistEntry('::ffff:203.0.113.10')?.cidr, '203.0.113.10');
+  assert.equal(parseWhitelistEntry('113.161.10.0/24')?.cidr, '113.161.10.0/24');
+  assert.equal(parseWhitelistEntry('2001:db8::/32')?.cidr, '2001:db8::/32');
+  assert.equal(parseWhitelistEntry('999.1.1.1'), null);
+  assert.equal(parseWhitelistEntry('113.161.10.0/33'), null);
+  assert.equal(parseWhitelistEntry('not-an-ip'), null);
+
+  const cfg = { allowLoopback: true, effectiveEntries: [{ cidr: '113.161.10.0/24' }, { cidr: '2001:db8::/64' }] };
+  assert.equal(isIpAllowedByWhitelist('113.161.10.42', cfg), true);
+  assert.equal(isIpAllowedByWhitelist('113.161.11.42', cfg), false);
+  assert.equal(isIpAllowedByWhitelist('2001:db8::abcd', cfg), true);
+  assert.equal(isIpAllowedByWhitelist('2001:db9::1', cfg), false);
+  assert.equal(isIpAllowedByWhitelist('127.0.0.1', cfg), true);
+  assert.equal(isIpAllowedByWhitelist('127.0.0.1', { ...cfg, allowLoopback: false }), false);
+});
+
+test('Admin IP Whitelist protects /admin & /api/dashboard/*, enforces anti-lockout, and respects .env escape hatch', async () => {
+  const db = await getDb();
+  const { signAdminSession } = require('../src/middlewares/auth');
+  const prevDoc = await db.collection('siteSettings').findOne({ settingsKey: 'hv_admin_ip_whitelist' });
+  const prevEnvList = process.env.ADMIN_IP_WHITELIST;
+  const prevEnvDisable = process.env.ADMIN_IP_WHITELIST_DISABLE;
+
+  const adminId = new ObjectId();
+  const adminEmail = `qa-wl-${Date.now()}@hvtravel.vn`;
+  await db.collection('Users').insertOne({
+    _id: adminId,
+    email: adminEmail,
+    fullName: 'QA Whitelist Admin',
+    role: 'Admin',
+    status: 'Active',
+    tokenVersion: 0,
+    twoFactorEnabled: true,
+    passwordChangedAt: new Date(),
+    createdAt: new Date()
+  });
+
+  const adminIp = freshTestIp();
+  const outsiderIp = freshTestIp();
+  const envAllowedIp = freshTestIp();
+
+  let adminCookie = '';
+  signAdminSession({ cookie: (name, value) => { adminCookie = `${name}=${value}`; } }, { _id: adminId, email: adminEmail, fullName: 'QA', role: 'Admin', tokenVersion: 0 });
+
+  async function getAdminCsrf(ip) {
+    const res = await fetch(`${baseUrl}/admin/security`, { headers: { 'cf-connecting-ip': ip, cookie: adminCookie } });
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    const csrf = html.match(/name="_csrf"\s+value="([^"]+)"/)?.[1];
+    const setCookies = res.headers.getSetCookie().map((c) => c.split(';')[0]);
+    return { csrf, cookie: [adminCookie, ...setCookies].filter(Boolean).join('; ') };
+  }
+
+  try {
+    delete process.env.ADMIN_IP_WHITELIST;
+    delete process.env.ADMIN_IP_WHITELIST_DISABLE;
+    await db.collection('siteSettings').deleteOne({ settingsKey: 'hv_admin_ip_whitelist' });
+    invalidateAdminIpWhitelistCache();
+
+    // 1. Disabled by default: outsider can load /admin/login
+    const openLogin = await fetch(`${baseUrl}/admin/login`, { headers: { 'cf-connecting-ip': outsiderIp } });
+    assert.equal(openLogin.status, 200);
+
+    // 1b. Every single-purpose tab renders cleanly (1 tab = 1 feature)
+    const secTabChecks = [
+      ['whitelist', 'Danh sách trắng IP Quản trị'],
+      ['waf', 'Danh sách chặn IP (Blocklist)'],
+      ['users', 'Phân quyền Tối thiểu (RBAC)'],
+      ['policy', 'Chính sách Bắt buộc toàn tổ chức'],
+      ['backup', 'Sao lưu Tự động, Xác minh SHA-256'],
+      ['logs', 'Nhật ký Kiểm toán &amp; Xuất dữ liệu SIEM']
+    ];
+    for (const [tabName, expectedHeading] of secTabChecks) {
+      const r = await fetch(`${baseUrl}/admin/security?tab=${tabName}`, { headers: { 'cf-connecting-ip': adminIp, cookie: adminCookie } });
+      assert.equal(r.status, 200, `Expected 200 on /admin/security?tab=${tabName}`);
+      const h = await r.text();
+      assert.ok(h.includes(expectedHeading), `Tab ${tabName} should display "${expectedHeading}"`);
+    }
+    const accTabChecks = [
+      ['password', 'Đổi mật khẩu tài khoản quản trị'],
+      ['2fa', 'Xác thực 2 lớp (2FA'],
+      ['passkey', 'Passkey / Windows Hello Quản trị'],
+      ['sessions', 'Phiên đăng nhập quản trị đang hoạt động']
+    ];
+    for (const [tabName, expectedHeading] of accTabChecks) {
+      const r = await fetch(`${baseUrl}/admin/account/security?tab=${tabName}`, { headers: { 'cf-connecting-ip': adminIp, cookie: adminCookie } });
+      assert.equal(r.status, 200, `Expected 200 on /admin/account/security?tab=${tabName}`);
+      const h = await r.text();
+      assert.ok(h.includes(expectedHeading), `Account tab ${tabName} should display "${expectedHeading}"`);
+    }
+
+    // 2. Anti-lockout: trying to enable without whitelisting current adminIp must fail
+    const s1 = await getAdminCsrf(adminIp);
+    const lockoutAttempt = await fetch(`${baseUrl}/admin/security/ip-whitelist/toggle`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'cf-connecting-ip': adminIp, cookie: s1.cookie, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ _csrf: s1.csrf, enabled: 'on', allowLoopback: 'on' }).toString()
+    });
+    assert.equal(lockoutAttempt.status, 302);
+    assert.match(lockoutAttempt.headers.get('location') || '', /err=whitelist_lockout/);
+
+    // 3. Add current IP + enable whitelist
+    const addRes = await fetch(`${baseUrl}/admin/security/ip-whitelist/add`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'cf-connecting-ip': adminIp, cookie: s1.cookie, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ _csrf: s1.csrf, useCurrentIp: '1' }).toString()
+    });
+    assert.equal(addRes.status, 302);
+    assert.match(addRes.headers.get('location') || '', /msg=whitelist_added/);
+
+    const enableRes = await fetch(`${baseUrl}/admin/security/ip-whitelist/toggle`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'cf-connecting-ip': adminIp, cookie: s1.cookie, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ _csrf: s1.csrf, enabled: 'on', allowLoopback: 'on' }).toString()
+    });
+    assert.equal(enableRes.status, 302);
+    assert.match(enableRes.headers.get('location') || '', /msg=whitelist_saved/);
+
+    // 4. Allowed adminIp still passes; outsiderIp is blocked on /admin/login and /api/dashboard/revenue
+    const allowedSec = await fetch(`${baseUrl}/admin/security`, { headers: { 'cf-connecting-ip': adminIp, cookie: adminCookie } });
+    assert.equal(allowedSec.status, 200);
+
+    const blockedLogin = await fetch(`${baseUrl}/admin/login`, { headers: { 'cf-connecting-ip': outsiderIp } });
+    assert.equal(blockedLogin.status, 403);
+
+    const blockedApi = await fetch(`${baseUrl}/api/dashboard/revenue`, { headers: { 'cf-connecting-ip': outsiderIp, cookie: adminCookie } });
+    assert.equal(blockedApi.status, 403);
+    const blockedJson = await blockedApi.json();
+    assert.equal(blockedJson.code, 'ADMIN_IP_NOT_WHITELISTED');
+
+    const auditHit = await db.collection('AuditLogs').findOne({ action: 'ADMIN_IP_WHITELIST_BLOCKED', ipAddress: outsiderIp });
+    assert.ok(auditHit, 'Blocked non-whitelisted admin request must be audited');
+
+    // 5. Anti-lockout on remove: cannot remove the IP keeping the current admin allowed
+    const rmRes = await fetch(`${baseUrl}/admin/security/ip-whitelist/remove`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'cf-connecting-ip': adminIp, cookie: s1.cookie, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ _csrf: s1.csrf, cidr: adminIp }).toString()
+    });
+    assert.equal(rmRes.status, 302);
+    assert.match(rmRes.headers.get('location') || '', /err=whitelist_lockout/);
+
+    // 6. .env ADMIN_IP_WHITELIST adds an always-allowed IP
+    process.env.ADMIN_IP_WHITELIST = `${envAllowedIp}/32`;
+    const envAllowed = await fetch(`${baseUrl}/admin/login`, { headers: { 'cf-connecting-ip': envAllowedIp } });
+    assert.equal(envAllowed.status, 200);
+
+    // 7. Emergency escape hatch disables enforcement immediately
+    process.env.ADMIN_IP_WHITELIST_DISABLE = 'true';
+    const escaped = await fetch(`${baseUrl}/admin/login`, { headers: { 'cf-connecting-ip': outsiderIp } });
+    assert.equal(escaped.status, 200);
+  } finally {
+    if (prevEnvList === undefined) delete process.env.ADMIN_IP_WHITELIST;
+    else process.env.ADMIN_IP_WHITELIST = prevEnvList;
+    if (prevEnvDisable === undefined) delete process.env.ADMIN_IP_WHITELIST_DISABLE;
+    else process.env.ADMIN_IP_WHITELIST_DISABLE = prevEnvDisable;
+
+    if (prevDoc) {
+      await db.collection('siteSettings').replaceOne({ settingsKey: 'hv_admin_ip_whitelist' }, prevDoc, { upsert: true });
+    } else {
+      await db.collection('siteSettings').deleteOne({ settingsKey: 'hv_admin_ip_whitelist' });
+    }
+    invalidateAdminIpWhitelistCache();
+    await db.collection('Users').deleteOne({ _id: adminId });
+    await db.collection('AuditLogs').deleteMany({ actorEmail: adminEmail });
+    await db.collection('AuditLogs').deleteMany({ action: 'ADMIN_IP_WHITELIST_BLOCKED', ipAddress: outsiderIp });
+  }
 });

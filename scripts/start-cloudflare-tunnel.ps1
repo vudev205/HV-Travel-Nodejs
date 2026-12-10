@@ -58,7 +58,7 @@ if ($Watch) {
 if ($Watch) {
     Write-Host "[1/2] Starting HV-Travel Node.js in WATCH AUTO-RELOAD mode on http://127.0.0.1:$Port (Tunnel stays alive on code edits)..." -ForegroundColor Green
     Write-Host "      Tip: Chỉnh sửa .js/.ejs trong src/ sẽ tự reload sau ~0.5s. Nếu sửa class Tailwind mới, chạy thêm: npm.cmd run build:css" -ForegroundColor Yellow
-    $nodeProc = Start-Process -FilePath "node" -ArgumentList @("--watch", "--watch-path=src", "src/server.js") -WorkingDirectory $projectDir -PassThru -NoNewWindow
+    $nodeProc = Start-Process -FilePath "node" -ArgumentList @("--watch", "--watch-path=src", "--watch-path=public", "src/server.js") -WorkingDirectory $projectDir -PassThru -NoNewWindow
 } else {
     Write-Host "[1/2] Starting HV-Travel Node.js on http://127.0.0.1:$Port (NODE_ENV=production, TRUST_CLOUDFLARE=true)..." -ForegroundColor Green
     $nodeProc = Start-Process -FilePath "node" -ArgumentList "src/server.js" -WorkingDirectory $projectDir -PassThru -NoNewWindow

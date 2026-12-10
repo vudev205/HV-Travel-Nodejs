@@ -5,7 +5,7 @@
   "main": "api/index.js",
   "scripts": {
     "start": "node src/server.js",
-    "dev": "node --watch src/server.js",
+    "dev": "node --watch --watch-path=src --watch-path=public src/server.js",
     "tunnel:start": "powershell -ExecutionPolicy Bypass -File scripts/start-cloudflare-tunnel.ps1",
     "tunnel:dev": "powershell -ExecutionPolicy Bypass -File scripts/start-cloudflare-tunnel.ps1 -Watch",
     "demo:security": "powershell -ExecutionPolicy Bypass -File scripts/demo-security-live.ps1",

@@ -286,7 +286,41 @@ async function recordBackupRunMetadata({ snapshot, dryRunResult = null, tier = '
 async function listRecentBackupRuns(limit = 10) {
   try {
     const db = await getDb();
-    return db.collection('BackupSnapshots').find({}).sort({ createdAt: -1 }).limit(limit).toArray();
+    const snapshots = await db.collection('BackupSnapshots').find({}).sort({ createdAt: -1 }).limit(limit).toArray();
+    if (snapshots.length >= limit) return snapshots;
+
+    // Also surface legacy / cross-platform (ASP.NET Core) backup creation events from AuditLogs
+    const auditBackups = await db.collection('AuditLogs')
+      .find({ action: { $in: ['DatabaseBackupCreated', 'DATABASE_BACKUP_EXPORTED', 'AUTOMATED_BACKUP_COMPLETED'] } })
+      .sort({ timestamp: -1, createdAt: -1 })
+      .limit(limit)
+      .toArray();
+
+    const seenChecksums = new Set(snapshots.map((s) => String(s.checksum || '').slice(0, 12)).filter(Boolean));
+    const merged = [...snapshots];
+    for (const log of auditBackups) {
+      if (merged.length >= limit) break;
+      const details = String(log.details || '');
+      const shaMatch = details.match(/SHA-256:\s*([a-f0-9]{8,64})/i);
+      const checksum = shaMatch ? shaMatch[1] : 'n/a';
+      const prefix = checksum !== 'n/a' ? checksum.slice(0, 12) : '';
+      if (prefix && seenChecksums.has(prefix)) continue;
+      if (prefix) seenChecksums.add(prefix);
+
+      const docsMatch = details.match(/(\d+)\s*(?:docs|bản ghi)/i);
+      const tierMatch = details.match(/\((Scheduled|Manual|Daily|Weekly|Monthly)\)/i);
+      const ts = log.timestamp || log.createdAt || new Date();
+      merged.push({
+        tier: tierMatch ? tierMatch[1].toLowerCase() : (log.action === 'DatabaseBackupCreated' ? 'scheduled' : 'manual'),
+        totalDocuments: docsMatch ? Number(docsMatch[1]) : 0,
+        checksum,
+        exportedBy: log.actorEmail || log.actor || log.source || 'system',
+        exportedAt: ts,
+        createdAt: ts,
+        dryRunVerified: false
+      });
+    }
+    return merged.sort((a, b) => new Date(b.exportedAt || b.createdAt || 0) - new Date(a.exportedAt || a.createdAt || 0)).slice(0, limit);
   } catch {
     return [];
   }

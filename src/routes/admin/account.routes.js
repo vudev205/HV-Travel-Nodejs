@@ -38,11 +38,25 @@ const QRCode = require('qrcode');
 
 const router = express.Router();
 
+const ACCOUNT_TABS = ['password', '2fa', 'passkey', 'sessions'];
+
+function resolveAccountTab(req) {
+  const raw = String(req.query.tab || '').toLowerCase();
+  if (ACCOUNT_TABS.includes(raw)) return raw;
+  const reason = String(req.query.reason || '').toLowerCase();
+  const msg = String(req.query.msg || '').toLowerCase();
+  if (reason === '2fa_required' || msg.startsWith('2fa_')) return '2fa';
+  if (msg === 'passkey_deleted') return 'passkey';
+  if (msg === 'session_revoked') return 'sessions';
+  return 'password';
+}
+
 // =============================================================================
 // Self-Service Account Security (ALL Backoffice Roles: Admin, Manager, Editor, Staff)
 // =============================================================================
 router.get('/account/security', async (req, res, next) => {
   try {
+    const tab = resolveAccountTab(req);
     const db = await getDb();
     const oid = tryObjectId(req.adminUser.sub);
     const [userDoc, policy, activeSessions, passkeys] = await Promise.all([
@@ -64,10 +78,17 @@ router.get('/account/security', async (req, res, next) => {
     const roleKey = String(req.adminUser.role || 'staff').toLowerCase();
     const roleInfo = ROLE_PERMISSIONS[roleKey] || ROLE_PERMISSIONS.staff;
     const rotation = getPasswordRotationStatus(userDoc || req.adminUser);
+    const tabTitles = {
+      password: 'Đổi mật khẩu quản trị',
+      '2fa': 'Xác thực 2 lớp (2FA)',
+      passkey: 'Passkey / Windows Hello (FIDO2)',
+      sessions: 'Phiên đăng nhập đang hoạt động'
+    };
 
     return res.render('admin/account-security', {
-      title: 'Bảo mật tài khoản',
+      title: tabTitles[tab] || 'Tài khoản & Đăng nhập',
       adminSection: 'account-security',
+      accountTab: tab,
       roleInfo,
       policy,
       rotation,
@@ -101,19 +122,19 @@ router.post('/account/password', authRateLimiter, async (req, res, next) => {
     const confirmPassword = String(req.body.confirmPassword || '');
 
     if (!user.passwordHash || !(await bcrypt.compare(currentPassword, String(user.passwordHash)))) {
-      return res.redirect(`/admin/account/security?err=${encodeURIComponent('Mật khẩu hiện tại không chính xác.')}`);
+      return res.redirect(`/admin/account/security?tab=password&err=${encodeURIComponent('Mật khẩu hiện tại không chính xác.')}`);
     }
     if (newPassword !== confirmPassword) {
-      return res.redirect(`/admin/account/security?err=${encodeURIComponent('Mật khẩu xác nhận không khớp.')}`);
+      return res.redirect(`/admin/account/security?tab=password&err=${encodeURIComponent('Mật khẩu xác nhận không khớp.')}`);
     }
 
     const strength = validateAdminPasswordStrength(newPassword, { email: user.email, fullName: user.fullName });
     if (!strength.valid) {
-      return res.redirect(`/admin/account/security?err=${encodeURIComponent(strength.errors[0])}`);
+      return res.redirect(`/admin/account/security?tab=password&err=${encodeURIComponent(strength.errors[0])}`);
     }
     const breach = await checkPasswordBreach(newPassword);
     if (breach.breached) {
-      return res.redirect(`/admin/account/security?err=${encodeURIComponent(breachMessage(breach.count))}`);
+      return res.redirect(`/admin/account/security?tab=password&err=${encodeURIComponent(breachMessage(breach.count))}`);
     }
 
     if (await isPasswordReusedAsync(newPassword, user.passwordHash, user.passwordHistory)) {
@@ -126,7 +147,7 @@ router.post('/account/password', authRateLimiter, async (req, res, next) => {
         details: 'Attempted to reuse current or one of last 5 passwords',
         success: false
       });
-      return res.redirect(`/admin/account/security?err=${encodeURIComponent('Không được tái sử dụng mật khẩu hiện tại hoặc 5 mật khẩu đã dùng gần đây.')}`);
+      return res.redirect(`/admin/account/security?tab=password&err=${encodeURIComponent('Không được tái sử dụng mật khẩu hiện tại hoặc 5 mật khẩu đã dùng gần đây.')}`);
     }
 
     const now = new Date();
@@ -158,7 +179,7 @@ router.post('/account/password', authRateLimiter, async (req, res, next) => {
       ip: getClientIp(req),
       details: 'Updated strong admin password (>12 chars), rotated 90-day cycle & revoked older sessions'
     });
-    return res.redirect('/admin/account/security?msg=password_updated');
+    return res.redirect('/admin/account/security?tab=password&msg=password_updated');
   } catch (err) {
     next(err);
   }
@@ -184,7 +205,7 @@ router.post('/account/sessions/:sid/revoke', async (req, res, next) => {
       clearAdminSession(res);
       return res.redirect('/admin/login');
     }
-    return res.redirect('/admin/account/security?msg=session_revoked');
+    return res.redirect('/admin/account/security?tab=sessions&msg=session_revoked');
   } catch (err) {
     next(err);
   }
@@ -228,7 +249,7 @@ router.post('/account/2fa/start', async (req, res, next) => {
       { _id: oid },
       { $set: { twoFactorPendingSecret: secret, updatedAt: new Date() } }
     );
-    return res.redirect('/admin/account/security?msg=2fa_started');
+    return res.redirect('/admin/account/security?tab=2fa&msg=2fa_started');
   } catch (err) {
     next(err);
   }
@@ -241,7 +262,7 @@ router.post('/account/2fa/cancel', async (req, res, next) => {
     if (oid) {
       await db.collection('Users').updateOne({ _id: oid }, { $set: { twoFactorPendingSecret: null } });
     }
-    return res.redirect('/admin/account/security');
+    return res.redirect('/admin/account/security?tab=2fa');
   } catch (err) {
     next(err);
   }
@@ -257,10 +278,10 @@ router.post('/account/2fa/enable', async (req, res, next) => {
       getSecurityPolicy()
     ]);
     if (!user || !user.twoFactorPendingSecret) {
-      return res.redirect(`/admin/account/security?err=${encodeURIComponent('Vui lòng bấm Thiết lập 2FA trước khi xác nhận mã.')}`);
+      return res.redirect(`/admin/account/security?tab=2fa&err=${encodeURIComponent('Vui lòng bấm Thiết lập 2FA trước khi xác nhận mã.')}`);
     }
     if (!verifyTotpCode(user.twoFactorPendingSecret, code, 1)) {
-      return res.redirect(`/admin/account/security?err=${encodeURIComponent('Mã xác thực 6 chữ số không đúng. Vui lòng kiểm tra đồng hồ thiết bị và thử lại.')}`);
+      return res.redirect(`/admin/account/security?tab=2fa&err=${encodeURIComponent('Mã xác thực 6 chữ số không đúng. Vui lòng kiểm tra đồng hồ thiết bị và thử lại.')}`);
     }
 
     const recoveryCodes = generateRecoveryCodes(6);
@@ -283,8 +304,9 @@ router.post('/account/2fa/enable', async (req, res, next) => {
 
     const roleKey = String(req.adminUser.role || 'staff').toLowerCase();
     return res.render('admin/account-security', {
-      title: 'Bảo mật tài khoản',
+      title: 'Xác thực 2 lớp (2FA)',
       adminSection: 'account-security',
+      accountTab: '2fa',
       roleInfo: ROLE_PERMISSIONS[roleKey] || ROLE_PERMISSIONS.staff,
       policy,
       rotation: getPasswordRotationStatus(user),
@@ -304,14 +326,14 @@ router.post('/account/2fa/disable', async (req, res, next) => {
   try {
     const policy = await getSecurityPolicy();
     if (policy.enforceAdmin2FA || process.env.ENFORCE_ADMIN_2FA === 'true') {
-      return res.redirect(`/admin/account/security?err=${encodeURIComponent('Không thể tắt 2FA khi chính sách Bắt buộc MFA/2FA đang được kích hoạt.')}`);
+      return res.redirect(`/admin/account/security?tab=2fa&err=${encodeURIComponent('Không thể tắt 2FA khi chính sách Bắt buộc MFA/2FA đang được kích hoạt.')}`);
     }
     const db = await getDb();
     const oid = tryObjectId(req.adminUser.sub);
     const adminPassword = String(req.body.adminPassword || '');
     const user = oid ? await db.collection('Users').findOne({ _id: oid }) : null;
     if (!user || !user.passwordHash || !(await bcrypt.compare(adminPassword, String(user.passwordHash)))) {
-      return res.redirect(`/admin/account/security?err=${encodeURIComponent('Mật khẩu xác nhận không chính xác — không thể tắt 2FA.')}`);
+      return res.redirect(`/admin/account/security?tab=2fa&err=${encodeURIComponent('Mật khẩu xác nhận không chính xác — không thể tắt 2FA.')}`);
     }
 
     await db.collection('Users').updateOne(
@@ -328,7 +350,7 @@ router.post('/account/2fa/disable', async (req, res, next) => {
     );
     invalidateAuthTokenCache('Users', String(oid));
     await writeAuditLog({ action: 'ADMIN_2FA_DISABLED', category: 'Auth', severity: 'Warning', actor: req.adminUser.email, ip: req.ip });
-    return res.redirect('/admin/account/security?msg=2fa_disabled');
+    return res.redirect('/admin/account/security?tab=2fa&msg=2fa_disabled');
   } catch (err) {
     next(err);
   }

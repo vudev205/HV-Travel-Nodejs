@@ -429,7 +429,7 @@ adminAccountPasskeyRouter.post('/account/passkeys/:credId/delete', async (req, r
         details: 'Removed an Admin FIDO2 Passkey'
       });
     }
-    return res.redirect('/admin/account/security?msg=passkey_deleted');
+    return res.redirect('/admin/account/security?tab=passkey&msg=passkey_deleted');
   } catch (err) {
     next(err);
   }

@@ -7,12 +7,14 @@
     Sau khi chay xong, mo /admin/security de xem toan bo log chan tan cong kem Hash Chain.
 .EXAMPLE
     npm.cmd run demo:security
+    npm.cmd run demo:security -- -IncludeDdos
     .\scripts\demo-security-live.ps1 -BaseUrl "http://127.0.0.1:3000"
-    .\scripts\demo-security-live.ps1 -BaseUrl "http://127.0.0.1:3000" -IncludeHoneypot
+    .\scripts\demo-security-live.ps1 -BaseUrl "http://127.0.0.1:3000" -IncludeDdos -IncludeHoneypot
 #>
 [CmdletBinding()]
 param(
     [string]$BaseUrl = "https://hvtravel.qv205.site",
+    [switch]$IncludeDdos,
     [switch]$IncludeHoneypot
 )
 
@@ -42,7 +44,7 @@ function Invoke-RawHttp {
             else { $req.Headers.Add($k, $Headers[$k]) }
         }
         if ($ContentType) { $req.ContentType = $ContentType }
-        if ($null -ne $Body) {
+        if ($Method -ne "GET" -and $Method -ne "HEAD" -and -not [string]::IsNullOrEmpty($Body)) {
             $bytes = [System.Text.Encoding]::UTF8.GetBytes($Body)
             $req.ContentLength = $bytes.Length
             $stream = $req.GetRequestStream()
@@ -114,7 +116,8 @@ Add-Result "05/10" "Anti-Bot — Chan AI Scraper & Scanner (GPTBot / sqlmap)" ($
 
 # 6. Anti-Scraping IP-bound API Token
 $r6 = Invoke-RawHttp -Url "$BaseUrl/api/tours"
-Add-Result "06/10" "Anti-Scraping API — Chan crawl /api/tours thieu X-HV-Client" ($r6.Status -eq 401) "HTTP $($r6.Status) | Body: $($r6.Body.Substring(0, [Math]::Min(90, $r6.Body.Length)))"
+$b6 = if ($r6.Body) { $r6.Body } else { "" }
+Add-Result "06/10" "Anti-Scraping API — Chan crawl /api/tours thieu X-HV-Client" ($r6.Status -eq 401) "HTTP $($r6.Status) | Body: $($b6.Substring(0, [Math]::Min(90, $b6.Length)))"
 
 # 7. Anti-CSRF on state-changing POST
 $r7 = Invoke-RawHttp -Method "POST" -Url "$BaseUrl/auth/login" -ContentType "application/x-www-form-urlencoded" -Body "email=victim@hvtravel.vn&password=123"
@@ -136,6 +139,69 @@ $r10a = Invoke-RawHttp -Url "$BaseUrl/booking/eticket/000000000000000000000001"
 $r10b = Invoke-RawHttp -Url "$BaseUrl/.well-known/security.txt"
 $p10 = ($r10a.Status -eq 403) -and ($r10b.Status -eq 200) -and ($r10b.Body -match "Contact:")
 Add-Result "10/10" "Chong IDOR Ve dien tu (403) & RFC 9116 security.txt (200)" $p10 "E-Ticket IDOR HTTP $($r10a.Status) | /.well-known/security.txt HTTP $($r10b.Status)"
+
+if ($IncludeDdos) {
+    Write-Host ""
+    Write-Host "  [DDOS] Dang mo phong HTTP Flood (ban song song 70 req trong vai giay vao /.well-known/security.txt)..." -ForegroundColor Magenta
+    Add-Type -AssemblyName System.Net.Http
+    $handler = New-Object System.Net.Http.HttpClientHandler
+    $handler.AllowAutoRedirect = $false
+    $client = New-Object System.Net.Http.HttpClient($handler)
+    $client.Timeout = [TimeSpan]::FromSeconds(10)
+    $client.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) HVTravelDemo/1.0")
+    $client.DefaultRequestHeaders.CacheControl = [System.Net.Http.Headers.CacheControlHeaderValue]::Parse("no-cache")
+
+    $okCount = 0
+    $blockedCount = 0
+    $first429At = 0
+    $seenLimit = ""
+    $seenCache = ""
+    $runNonce = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $totalToSend = 70
+    $batchSize = 15
+    $sent = 0
+
+    try {
+        while ($sent -lt $totalToSend -and $blockedCount -lt 10) {
+            $countThisBatch = [Math]::Min($batchSize, $totalToSend - $sent)
+            $tasks = New-Object System.Collections.Generic.List[object]
+            for ($j = 0; $j -lt $countThisBatch; $j++) {
+                $idx = $sent + $j + 1
+                # Unique query string on dynamic route bypasses Cloudflare static cache so every request hits globalDdosLimiter
+                $u = "$BaseUrl/.well-known/security.txt?ddos_probe=$runNonce-$idx"
+                $tasks.Add(@{ Index = $idx; Task = $client.GetAsync($u) })
+            }
+            $sent += $countThisBatch
+            foreach ($item in $tasks) {
+                try {
+                    $resp = $item.Task.GetAwaiter().GetResult()
+                    $code = [int]$resp.StatusCode
+                    if (-not $seenLimit -and $resp.Headers.Contains("RateLimit-Limit")) {
+                        $seenLimit = ($resp.Headers.GetValues("RateLimit-Limit") -join ",")
+                    }
+                    if (-not $seenCache -and $resp.Headers.Contains("CF-Cache-Status")) {
+                        $seenCache = ($resp.Headers.GetValues("CF-Cache-Status") -join ",")
+                    }
+                    $resp.Dispose()
+                    if ($code -eq 429) {
+                        $blockedCount++
+                        if ($first429At -eq 0) { $first429At = $item.Index }
+                    } elseif ($code -eq 200) {
+                        $okCount++
+                    }
+                } catch {
+                    # Ignore transient socket reset during flood burst
+                }
+            }
+        }
+    } finally {
+        $client.Dispose()
+        $handler.Dispose()
+    }
+    $diag = if ($seenLimit) { "Limit=$seenLimit/min" } else { "Limit=?" }
+    if ($seenCache) { $diag += " | CF=$seenCache" }
+    Add-Result "DDOS" "Chong HTTP Flood DDoS (globalDdosLimiter 60 req/phut -> HTTP 429)" ($blockedCount -gt 0) "200 OK: $okCount | 429 Blocked: $blockedCount (chan tu req #$first429At | $diag — ghi DDOS_RATE_LIMIT_TRIGGERED; cho <= 60s de mo lai /admin/security)"
+}
 
 if ($IncludeHoneypot) {
     Write-Host ""

@@ -1,9 +1,9 @@
-if (!process.env.VERCEL) {
-  require('dotenv').config();
-}
-
 const fs = require('fs');
 const path = require('path');
+if (!process.env.VERCEL) {
+  require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
+}
+
 const express = require('express');
 const ejs = require('ejs');
 const cookieParser = require('cookie-parser');
@@ -52,7 +52,9 @@ app.set('trust proxy', 1);
 app.engine('ejs', ejs.__express);
 app.set('view engine', 'ejs');
 app.set('views', viewsDir);
-if (process.env.HV_WATCH_RELOAD === 'true') {
+const isWatchMode = process.env.HV_WATCH_RELOAD === 'true'
+  || (Array.isArray(process.execArgv) && process.execArgv.some((a) => a === '--watch' || a.startsWith('--watch-path')));
+if (isWatchMode) {
   app.set('view cache', false);
 }
 
