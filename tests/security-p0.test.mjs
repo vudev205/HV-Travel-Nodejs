@@ -654,3 +654,81 @@ test('Admin IP Whitelist protects /admin & /api/dashboard/*, enforces anti-locko
     await db.collection('AuditLogs').deleteMany({ action: 'ADMIN_IP_WHITELIST_BLOCKED', ipAddress: outsiderIp });
   }
 });
+
+test('Auto-Backup Scheduler saves schedule and runs SHA-256 + Dry-Run backup on demand', async () => {
+  const db = await getDb();
+  const fs = require('fs');
+  const path = require('path');
+  const { signAdminSession } = require('../src/middlewares/auth');
+  const { SCHEDULED_BACKUP_DIR, getBackupScheduleConfig } = require('../src/services/backupScheduler');
+  const prevSched = await db.collection('siteSettings').findOne({ settingsKey: 'hv_backup_schedule' });
+  const prevFiles = new Set(fs.existsSync(SCHEDULED_BACKUP_DIR) ? fs.readdirSync(SCHEDULED_BACKUP_DIR) : []);
+
+  const adminId = new ObjectId();
+  const adminEmail = `qa-bk-${Date.now()}@hvtravel.vn`;
+  await db.collection('Users').insertOne({
+    _id: adminId,
+    email: adminEmail,
+    fullName: 'QA Backup Admin',
+    role: 'Admin',
+    status: 'Active',
+    tokenVersion: 0,
+    twoFactorEnabled: true,
+    passwordChangedAt: new Date(),
+    createdAt: new Date()
+  });
+
+  const ip = freshTestIp();
+  let adminCookie = '';
+  signAdminSession({ cookie: (name, value) => { adminCookie = `${name}=${value}`; } }, { _id: adminId, email: adminEmail, fullName: 'QA', role: 'Admin', tokenVersion: 0 });
+
+  try {
+    const pageRes = await fetch(`${baseUrl}/admin/security?tab=backup`, { headers: { 'cf-connecting-ip': ip, cookie: adminCookie } });
+    assert.equal(pageRes.status, 200);
+    const html = await pageRes.text();
+    assert.ok(html.includes('Lịch Sao lưu Tự động Định kỳ'));
+    const csrf = html.match(/name="_csrf"\s+value="([^"]+)"/)?.[1];
+    const cookie = [adminCookie, ...pageRes.headers.getSetCookie().map((c) => c.split(';')[0])].filter(Boolean).join('; ');
+
+    const schedRes = await fetch(`${baseUrl}/admin/security/backup/schedule`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'cf-connecting-ip': ip, cookie, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ _csrf: csrf, enabled: 'on', intervalHours: '12', retainCount: '7', runDryRunVerify: 'on' }).toString()
+    });
+    assert.equal(schedRes.status, 302);
+    assert.match(schedRes.headers.get('location') || '', /msg=backup_schedule_saved/);
+
+    const savedCfg = await getBackupScheduleConfig();
+    assert.equal(savedCfg.enabled, true);
+    assert.equal(savedCfg.intervalHours, 12);
+
+    const runRes = await fetch(`${baseUrl}/admin/security/backup/run-now`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'cf-connecting-ip': ip, cookie, 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ _csrf: csrf }).toString()
+    });
+    assert.equal(runRes.status, 302);
+    assert.match(runRes.headers.get('location') || '', /msg=backup_run_ok/);
+
+    const snap = await db.collection('BackupSnapshots').findOne({ exportedBy: adminEmail });
+    assert.ok(snap && snap.totalDocuments > 0 && snap.dryRunVerified === true);
+  } finally {
+    if (prevSched) {
+      await db.collection('siteSettings').replaceOne({ settingsKey: 'hv_backup_schedule' }, prevSched, { upsert: true });
+    } else {
+      await db.collection('siteSettings').deleteOne({ settingsKey: 'hv_backup_schedule' });
+    }
+    await db.collection('BackupSnapshots').deleteMany({ exportedBy: adminEmail });
+    await db.collection('AuditLogs').deleteMany({ actorEmail: adminEmail });
+    await db.collection('Users').deleteOne({ _id: adminId });
+    if (fs.existsSync(SCHEDULED_BACKUP_DIR)) {
+      for (const f of fs.readdirSync(SCHEDULED_BACKUP_DIR)) {
+        if (!prevFiles.has(f)) {
+          try { fs.unlinkSync(path.join(SCHEDULED_BACKUP_DIR, f)); } catch {}
+        }
+      }
+    }
+  }
+});

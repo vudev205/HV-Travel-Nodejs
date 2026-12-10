@@ -34,6 +34,11 @@ const {
   listRecentBackupRuns
 } = require('../../services/backupService');
 const {
+  getBackupScheduleConfig,
+  saveBackupScheduleConfig,
+  runScheduledBackupNow
+} = require('../../services/backupScheduler');
+const {
   formatAuditLogsForSiem,
   getAlertChannelStatus
 } = require('../../services/securityAlertService');
@@ -85,7 +90,8 @@ async function loadSecurityCenterViewData(req, { tab = 'whitelist', filter = 'al
     blockedIps,
     securityPolicy,
     adminIpWhitelist,
-    recentBackups
+    recentBackups,
+    backupSchedule
   ] = await Promise.all([
     db.collection('AuditLogs').find({}).sort({ timestamp: -1, createdAt: -1 }).limit(300).toArray(),
     db.collection('Users').find({}, { projection: { passwordHash: 0, password: 0, passwordHistory: 0, twoFactorSecret: 0, twoFactorPendingSecret: 0, twoFactorRecoveryHashes: 0 } }).sort({ role: 1, email: 1 }).toArray(),
@@ -97,7 +103,8 @@ async function loadSecurityCenterViewData(req, { tab = 'whitelist', filter = 'al
     listBlockedIps(),
     getSecurityPolicy(),
     getAdminIpWhitelistConfig(true),
-    listRecentBackupRuns(8)
+    listRecentBackupRuns(8),
+    getBackupScheduleConfig()
   ]);
 
   let twoFaQrSvg = null;
@@ -169,6 +176,7 @@ async function loadSecurityCenterViewData(req, { tab = 'whitelist', filter = 'al
     currentClientIp,
     currentIpWhitelisted,
     recentBackups,
+    backupSchedule,
     alertStatus: getAlertChannelStatus(),
     twoFa: {
       enabled: Boolean(currentAdminDoc?.twoFactorEnabled),
@@ -271,6 +279,52 @@ router.get('/security/logs/export', requireRole('admin'), async (req, res, next)
     res.set('Content-Type', exported.contentType);
     res.set('Content-Disposition', `attachment; filename="hv-travel-siem-${stamp}.${exported.extension}"`);
     return res.send(exported.body);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/security/backup/schedule', requireRole('admin'), async (req, res, next) => {
+  try {
+    const enabled = req.body.enabled === 'on' || req.body.enabled === 'true';
+    const intervalHours = parseInt(req.body.intervalHours, 10) || 24;
+    const retainCount = parseInt(req.body.retainCount, 10) || 7;
+    const runDryRunVerify = req.body.runDryRunVerify === 'on' || req.body.runDryRunVerify === 'true';
+
+    const saved = await saveBackupScheduleConfig({
+      enabled,
+      intervalHours,
+      retainCount,
+      runDryRunVerify,
+      updatedBy: req.adminUser.email
+    });
+    await writeAuditLog({
+      action: 'BACKUP_SCHEDULE_UPDATED',
+      category: 'Backup',
+      actor: req.adminUser.email,
+      ip: getClientIp(req),
+      details: `enabled=${saved.enabled}, intervalHours=${saved.intervalHours}, retainCount=${saved.retainCount}, dryRun=${saved.runDryRunVerify}`
+    });
+    return res.redirect('/admin/security?tab=backup&msg=backup_schedule_saved');
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/security/backup/run-now', requireRole('admin'), async (req, res, next) => {
+  try {
+    const cfg = await getBackupScheduleConfig();
+    const result = await runScheduledBackupNow({
+      actorEmail: req.adminUser.email,
+      tier: 'scheduled',
+      saveToDisk: !process.env.VERCEL,
+      runDryRunVerify: cfg.runDryRunVerify,
+      retainCount: cfg.retainCount
+    });
+    if (!result.ok) {
+      return res.redirect('/admin/security?tab=backup&err=backup_run_failed');
+    }
+    return res.redirect('/admin/security?tab=backup&msg=backup_run_ok');
   } catch (err) {
     next(err);
   }
