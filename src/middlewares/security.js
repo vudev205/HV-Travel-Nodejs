@@ -1190,17 +1190,17 @@ const contactRateLimiter = rateLimit({
 // Two-tier AI bot anti-token-drain protection (burst + hourly)
 const aiBurstLimiter = rateLimit({
   windowMs: 60 * 1000,
-  max: 6,
+  max: parseInt(process.env.AI_BURST_PER_MIN, 10) || 15,
   standardHeaders: true,
   legacyHeaders: false,
   validate: false,
   keyGenerator: (req) => getRateLimitKey(req),
-  message: { error: 'Bạn đang gửi tin nhắn hơi nhanh (tối đa 6 câu/phút). Vui lòng đợi vài giây.' }
+  message: { error: 'Bạn đang gửi tin nhắn hơi nhanh (tối đa 15 câu/phút). Vui lòng đợi vài giây.' }
 });
 
 const aiRateLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
-  max: 35,
+  max: parseInt(process.env.AI_RATE_PER_HOUR, 10) || 120,
   standardHeaders: true,
   legacyHeaders: false,
   validate: false,
@@ -1280,9 +1280,9 @@ async function checkAiTokenGuard(req, res, next) {
   }
 
   // 3. Persistent MongoDB Per-IP Daily Request & Token Quota (survives tab resets, incognito & Serverless cold starts)
-  const ipDailyReqCap = parseInt(process.env.AI_IP_DAILY_REQ_CAP, 10) || 45;
-  const ipDailyTokenCap = parseInt(process.env.AI_IP_DAILY_TOKEN_CAP, 10) || 18000;
-  const globalDailyTokenCap = parseInt(process.env.AI_DAILY_TOKEN_CAP, 10) || 120000;
+  const ipDailyReqCap = parseInt(process.env.AI_IP_DAILY_REQ_CAP, 10) || 150;
+  const ipDailyTokenCap = parseInt(process.env.AI_IP_DAILY_TOKEN_CAP, 10) || 120000;
+  const globalDailyTokenCap = parseInt(process.env.AI_DAILY_TOKEN_CAP, 10) || 500000;
 
   let ipRequestsToday = (global._hvAiQuota.ipRequests.get(ipHash) || 0) + 1;
   let ipTokensToday = global._hvAiQuota.ipTokens.get(ipHash) || 0;

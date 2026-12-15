@@ -681,7 +681,7 @@ test('Anti-multi-conversation IP token burn: history-bomb 400, concurrency lock 
     firstInFlight.finish();
 
     // 3. Exhaust this single IP's persistent MongoDB daily token quota -> fresh reset conversation must be blocked with 429
-    await recordAiTokens(20000, attackerIp);
+    await recordAiTokens(125000, attackerIp);
     const freshAfterBurn = await invokeGuard({ message: `Hội thoại mới sau khi bấm Reset ${Date.now()}`, history: [] });
     assert.equal(freshAfterBurn.statusCode, 429, 'IP exceeding daily token quota must be blocked even on fresh reset conversation');
 
@@ -695,7 +695,7 @@ test('Anti-multi-conversation IP token burn: history-bomb 400, concurrency lock 
   } finally {
     await Promise.all([
       db.collection('AiQuotaUsage').deleteOne({ _id: attackerDocId }),
-      db.collection('AiQuotaUsage').updateOne({ _id: `global:${today}` }, { $inc: { tokens: -20000, requests: -1 } })
+      db.collection('AiQuotaUsage').updateOne({ _id: `global:${today}` }, { $inc: { tokens: -125000, requests: -1 } })
     ]);
   }
 });
