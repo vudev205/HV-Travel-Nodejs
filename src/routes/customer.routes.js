@@ -60,6 +60,8 @@ const {
 } = require('../services/emailService');
 const { normalizeEmail, canonicalizeEmail, validateSignupEmail } = require('../services/emailValidator');
 const { buildTwoFaViewModel } = require('./customer-2fa.routes');
+const { toNumber } = require('../services/dataHelpers');
+const { parsePassengersFromBody } = require('../services/bookingLifecycle');
 
 const router = express.Router();
 
@@ -751,14 +753,16 @@ router.get('/portal', requireCustomer, async (req, res, next) => {
     if (emailVerified && customer.email) {
       ownershipFilters.push({ 'contactInfo.email': { $in: Array.from(new Set([customer.email, normalizeEmail(customer.email)])) } });
     }
-    const [bookings, tours] = await Promise.all([
+    const [bookings, tours, myReviews] = await Promise.all([
       db.collection('Bookings').find({
         $or: ownershipFilters,
         isDeleted: { $ne: true }
       }).sort({ createdAt: -1 }).limit(30).toArray(),
-      db.collection('Tours').find({ status: { $ne: 'Deleted' } }, { projection: { _id: 1, slug: 1, code: 1 } }).toArray()
+      db.collection('Tours').find({ status: { $ne: 'Deleted' } }, { projection: { _id: 1, slug: 1, code: 1 } }).toArray(),
+      db.collection('Reviews').find({ customerId: String(req.customerUser.sub) }).sort({ createdAt: -1 }).limit(30).toArray()
     ]);
 
+    const reviewedBookingIds = new Set(myReviews.map((r) => String(r.bookingId || '')));
     const tourLinkMap = {};
     for (const t of tours) {
       tourLinkMap[String(t._id)] = `/tours/${encodeURIComponent(t.slug || String(t._id))}`;
@@ -768,10 +772,15 @@ router.get('/portal', requireCustomer, async (req, res, next) => {
     const enrichedBookings = bookings.map((b) => {
       const st = String(b.status || '').toLowerCase();
       const pay = String(b.paymentStatus || '').toLowerCase();
+      const totalAmt = toNumber(b.totalAmount, 0);
+      const paidAmt = Math.max(0, toNumber(b.paidAmount, (pay === 'full' || pay === 'paid') ? totalAmt : 0));
+      const balanceDue = Math.max(0, totalAmt - paidAmt);
       const isCancelled = st === 'cancelled' || st === 'refunded';
       const isCompleted = st === 'completed';
       const isPaid = pay === 'full' || pay === 'paid' || st === 'paid' || st === 'completed';
+      const isPartial = !isCancelled && !isPaid && pay === 'partial' && paidAmt > 0 && balanceDue > 0;
       const isConfirmed = st === 'confirmed' || st === 'paid' || st === 'completed';
+      const canReview = !isCancelled && (isPaid || isPartial || isConfirmed) && !reviewedBookingIds.has(String(b._id));
       const step = isCancelled ? 0 : (isCompleted ? 4 : (isConfirmed ? 3 : (isPaid ? 2 : 1)));
 
       const startDt = b.tourSnapshot?.startDate ? new Date(b.tourSnapshot.startDate) : null;
@@ -786,6 +795,8 @@ router.get('/portal', requireCustomer, async (req, res, next) => {
         nextStepNote = 'Chuyến đi đã hoàn tất. Cảm ơn bạn đã đồng hành cùng HV Travel — hãy chia sẻ đánh giá cho hành trình này.';
       } else if (isConfirmed && isPaid) {
         nextStepNote = 'Chỗ của bạn đã được xác nhận chắc chắn. Hướng dẫn viên sẽ liên hệ trước giờ khởi hành 24 giờ để thông báo điểm đón và biển số xe.';
+      } else if (isPartial) {
+        nextStepNote = `Bạn đã đặt cọc ${new Intl.NumberFormat('vi-VN').format(paidAmt)} ₫. Vui lòng thanh toán phần còn lại ${new Intl.NumberFormat('vi-VN').format(balanceDue)} ₫ trước ngày khởi hành 3 ngày.`;
       } else if (isPaid) {
         nextStepNote = 'Đã nhận thanh toán đầy đủ. Bộ phận điều hành đang chốt danh sách đoàn và sẽ gửi thông tin trưởng đoàn trước ngày khởi hành 24 giờ.';
       } else if (isConfirmed) {
@@ -798,7 +809,7 @@ router.get('/portal', requireCustomer, async (req, res, next) => {
 
       return {
         ...b,
-        _ui: { step, isCancelled, isCompleted, isPaid, isConfirmed, daysUntil, nextStepNote, tourUrl }
+        _ui: { step, isCancelled, isCompleted, isPaid, isPartial, isConfirmed, paidAmt, balanceDue, canReview, alreadyReviewed: reviewedBookingIds.has(String(b._id)), daysUntil, nextStepNote, tourUrl }
       };
     });
 
@@ -826,6 +837,7 @@ router.get('/portal', requireCustomer, async (req, res, next) => {
       customer: customer || req.customerUser,
       bookings: enrichedBookings,
       filteredBookings,
+      myReviews,
       nextTrip,
       counts: {
         all: enrichedBookings.length,
@@ -969,16 +981,42 @@ router.post('/portal/cancel/:id', requireCustomer, async (req, res, next) => {
     const owns = await customerOwnsBooking(db, req.customerUser, booking);
     if (!owns) return res.status(403).send('Không có quyền hủy đơn hàng này.');
 
+    const stLower = String(booking.status || '').toLowerCase();
+    if (['cancelled', 'refunded', 'completed'].includes(stLower)) {
+      return res.redirect('/portal?msg=cancel_not_allowed');
+    }
+    if (booking.cancellationRequest && String(booking.cancellationRequest.status || '').toLowerCase() === 'pending') {
+      return res.redirect('/portal?msg=cancel_requested');
+    }
+
     const reason = String(req.body.reason || 'Khách hàng yêu cầu hủy từ cổng thành viên').trim().slice(0, 300);
+    const now = new Date();
     await db.collection('Bookings').updateOne(
       { _id: booking._id },
       {
         $set: {
-          cancellationRequest: { status: 'Pending', reason, requestedAt: new Date(), requestedBy: req.customerUser.email },
-          updatedAt: new Date()
+          cancellationRequest: { status: 'Pending', reason, requestedAt: now, requestedBy: req.customerUser.email },
+          updatedAt: now
+        },
+        $push: {
+          historyLog: {
+            action: 'CancellationRequested',
+            timestamp: now,
+            user: req.customerUser.email,
+            note: reason
+          },
+          events: {
+            type: 'CancellationRequested',
+            title: 'Khách hàng gửi yêu cầu hủy tour',
+            description: reason,
+            occurredAt: now,
+            actor: req.customerUser.email,
+            visibleToCustomer: true
+          }
         }
       }
     );
+    cache.invalidatePrefix('admin:');
     await writeAuditLog({
       action: 'CUSTOMER_CANCEL_REQUESTED',
       category: 'Booking',
@@ -987,6 +1025,50 @@ router.post('/portal/cancel/:id', requireCustomer, async (req, res, next) => {
       details: `Booking ${booking.bookingCode || booking._id}: ${reason.slice(0, 100)}`
     });
     return res.redirect('/portal?msg=cancel_requested');
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/portal/booking/:id/passengers', requireCustomer, async (req, res, next) => {
+  try {
+    const db = await getDb();
+    const oid = tryObjectId(req.params.id);
+    const booking = oid ? await db.collection('Bookings').findOne({ _id: oid }) : null;
+    if (!booking) return res.redirect('/portal');
+    const owns = await customerOwnsBooking(db, req.customerUser, booking);
+    if (!owns) return res.status(403).send('Không có quyền cập nhật danh sách hành khách cho đơn này.');
+
+    const stLower = String(booking.status || '').toLowerCase();
+    if (['cancelled', 'refunded', 'completed'].includes(stLower)) {
+      return res.redirect('/portal?msg=passengers_locked');
+    }
+
+    const passengers = parsePassengersFromBody(req.body, booking.contactInfo?.name || req.customerUser.fullName || 'Hành khách');
+    const now = new Date();
+    await db.collection('Bookings').updateOne(
+      { _id: booking._id },
+      {
+        $set: { passengers, updatedAt: now },
+        $push: {
+          historyLog: {
+            action: 'PassengersUpdated',
+            timestamp: now,
+            user: req.customerUser.email,
+            note: `Cập nhật danh sách ${passengers.length} hành khách từ cổng thành viên`
+          }
+        }
+      }
+    );
+    cache.invalidatePrefix('admin:');
+    await writeAuditLog({
+      action: 'CUSTOMER_PASSENGERS_UPDATED',
+      category: 'Booking',
+      actor: req.customerUser.email,
+      ip: getClientIp(req),
+      details: `Booking ${booking.bookingCode || booking._id}: updated ${passengers.length} passenger(s)`
+    });
+    return res.redirect('/portal?msg=passengers_updated');
   } catch (err) {
     next(err);
   }
@@ -1003,7 +1085,20 @@ router.post('/portal/review', requireCustomer, async (req, res, next) => {
     // Anti-spoofing: verify customer actually owns this booking and derive tourId server-side
     const owns = booking && await customerOwnsBooking(db, req.customerUser, booking);
     if (!owns || !comment) {
-      return res.redirect('/portal?msg=review_invalid');
+      return res.redirect('/portal?tab=reviews&msg=review_invalid');
+    }
+
+    const stLower = String(booking.status || '').toLowerCase();
+    const payLower = String(booking.paymentStatus || '').toLowerCase();
+    const eligible = !['cancelled', 'refunded'].includes(stLower)
+      && (['confirmed', 'paid', 'completed'].includes(stLower) || ['full', 'paid', 'partial'].includes(payLower));
+    if (!eligible) {
+      return res.redirect('/portal?tab=reviews&msg=review_not_eligible');
+    }
+
+    const existing = await db.collection('Reviews').findOne({ bookingId: String(booking._id) });
+    if (existing) {
+      return res.redirect('/portal?tab=reviews&msg=review_duplicate');
     }
 
     await db.collection('Reviews').insertOne({

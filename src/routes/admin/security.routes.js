@@ -20,11 +20,14 @@ const {
   isIpAllowedByWhitelist,
   getAdminIpWhitelistConfig,
   saveAdminIpWhitelistConfig,
+  getWafRulesConfig,
+  toggleWafRule,
   writeAuditLog,
   verifyAuditChain
 } = require('../../middlewares/security');
 const {
-  getPasswordRotationStatus
+  getPasswordRotationStatus,
+  validateAdminPasswordStrength
 } = require('../../services/passwordPolicy');
 const {
   exportBackupSnapshot,
@@ -39,6 +42,14 @@ const {
   runScheduledBackupNow
 } = require('../../services/backupScheduler');
 const {
+  getCloudBackupStatus,
+  listCloudBackups,
+  uploadBackupToCloud
+} = require('../../services/cloudBackupStorage');
+const {
+  revokeAllUserSessions
+} = require('../../services/sessionService');
+const {
   formatAuditLogsForSiem,
   getAlertChannelStatus
 } = require('../../services/securityAlertService');
@@ -50,7 +61,8 @@ const {
   hashRecoveryCode
 } = require('../../services/totpService');
 const {
-  clearAllLoginFailures
+  clearAllLoginFailures,
+  getBulkLoginThrottleStates
 } = require('../../services/loginThrottle');
 const express = require('express');
 const bcrypt = require('bcryptjs');
@@ -59,13 +71,14 @@ const { clearAllCaches, paginateList } = require('./helpers');
 
 const router = express.Router();
 
-const SECURITY_TABS = ['whitelist', 'waf', 'users', 'policy', 'backup', 'logs'];
+const SECURITY_TABS = ['whitelist', 'waf', 'users', 'customers', 'policy', 'backup', 'logs'];
 const SECURITY_TAB_TITLES = {
   whitelist: 'IP Whitelist Quản trị',
-  waf: 'Tường lửa WAF & Chặn IP',
-  users: 'Tài khoản & Phân quyền (RBAC)',
+  waf: 'Tường lửa WAF & Luật chặn',
+  users: 'Tài khoản nội bộ (RBAC)',
+  customers: 'Tài khoản Khách hàng (User)',
   policy: 'Chính sách Bảo mật & OWASP',
-  backup: 'Sao lưu & Phục hồi (DR)',
+  backup: 'Sao lưu & Cloud R2/S3 (DR)',
   logs: 'Nhật ký Kiểm toán & SIEM'
 };
 
@@ -76,9 +89,10 @@ function resolveSecurityTab(req, fallback = 'whitelist') {
   return fallback;
 }
 
-async function loadSecurityCenterViewData(req, { tab = 'whitelist', filter = 'all', search = '', page = 1, verifyResult = null, restoreResult = null, notice = null, error = null, newRecoveryCodes = null } = {}) {
+async function loadSecurityCenterViewData(req, { tab = 'whitelist', filter = 'all', customerFilter = 'all', search = '', page = 1, verifyResult = null, restoreResult = null, notice = null, error = null, newRecoveryCodes = null } = {}) {
   const activeTab = SECURITY_TABS.includes(tab) ? tab : 'whitelist';
   const db = await getDb();
+  const cloudBackupStatus = getCloudBackupStatus();
   const [
     allLogs,
     adminUsers,
@@ -90,8 +104,10 @@ async function loadSecurityCenterViewData(req, { tab = 'whitelist', filter = 'al
     blockedIps,
     securityPolicy,
     adminIpWhitelist,
+    wafRulesRaw,
     recentBackups,
-    backupSchedule
+    backupSchedule,
+    cloudBackups
   ] = await Promise.all([
     db.collection('AuditLogs').find({}).sort({ timestamp: -1, createdAt: -1 }).limit(300).toArray(),
     db.collection('Users').find({}, { projection: { passwordHash: 0, password: 0, passwordHistory: 0, twoFactorSecret: 0, twoFactorPendingSecret: 0, twoFactorRecoveryHashes: 0 } }).sort({ role: 1, email: 1 }).toArray(),
@@ -103,9 +119,22 @@ async function loadSecurityCenterViewData(req, { tab = 'whitelist', filter = 'al
     listBlockedIps(),
     getSecurityPolicy(),
     getAdminIpWhitelistConfig(true),
+    getWafRulesConfig(true),
     listRecentBackupRuns(8),
-    getBackupScheduleConfig()
+    getBackupScheduleConfig(),
+    activeTab === 'backup' && cloudBackupStatus.configured
+      ? listCloudBackups(10)
+      : Promise.resolve({ ok: false, configured: cloudBackupStatus.configured, items: [] })
   ]);
+
+  const ruleHits = new Map();
+  for (const log of allLogs) {
+    const act = String(log.action || '');
+    if (act.startsWith('WAF_')) {
+      ruleHits.set(act, (ruleHits.get(act) || 0) + 1);
+    }
+  }
+  const wafRules = wafRulesRaw.map((r) => ({ ...r, hits: ruleHits.get(r.id) || 0 }));
 
   let twoFaQrSvg = null;
   const pendingSecret = currentAdminDoc?.twoFactorPendingSecret || null;
@@ -123,7 +152,8 @@ async function loadSecurityCenterViewData(req, { tab = 'whitelist', filter = 'al
     const ts = new Date(l.timestamp || l.createdAt || 0).getTime();
     return ts >= dayAgo && /WAF_|NOSQL_|AI_SCRAPER|DDOS_|ADMIN_IP_WHITELIST/i.test(String(l.action || ''));
   }).length;
-  const lockedUsersCount = adminUsers.filter((u) => u.lockoutEnd && new Date(u.lockoutEnd) > new Date()).length;
+  const nowDate = new Date();
+  const adminThrottleMap = await getBulkLoginThrottleStates('admin', adminUsers.map((u) => u.email));
   const lastBackupLog = allLogs.find((l) => /DATABASE_BACKUP_EXPORTED|AUTOMATED_BACKUP_COMPLETED|DatabaseBackupCreated/.test(String(l.action || ''))) || null;
 
   const enrichedUsers = adminUsers.map((u) => {
@@ -132,14 +162,28 @@ async function loadSecurityCenterViewData(req, { tab = 'whitelist', filter = 'al
     const dormantDays = lastLoginMs ? Math.floor((Date.now() - lastLoginMs) / 86400000) : null;
     const reviewMs = u.lastAccessReviewAt ? new Date(u.lastAccessReviewAt).getTime() : 0;
     const needsAccessReview = !reviewMs || (Date.now() - reviewMs) > 90 * 86400000;
+    const throttle = adminThrottleMap.get(String(u.email || '').trim().toLowerCase()) || null;
+    const dbLocked = Boolean(u.lockoutEnd && new Date(u.lockoutEnd) > nowDate);
+    const twoFaLocked = Boolean(u.twoFactorLockUntil && new Date(u.twoFactorLockUntil) > nowDate);
+    const throttleLocked = Boolean(throttle && throttle.locked);
+    const isLocked = dbLocked || twoFaLocked || throttleLocked;
+    const effectiveFailures = Math.max(Number(u.failedLoginAttempts) || 0, Number(throttle?.maxFailures) || 0);
     return {
       ...u,
       _rot: rot,
       _dormant: dormantDays !== null && dormantDays >= 90,
       _dormantDays: dormantDays,
-      _needsAccessReview: needsAccessReview
+      _needsAccessReview: needsAccessReview,
+      _isLocked: isLocked,
+      _twoFaLocked: twoFaLocked,
+      _throttleLocked: throttleLocked,
+      _throttleScope: throttle?.scope || null,
+      _throttleLockedClients: throttle?.lockedClients || 0,
+      _throttleLockedUntil: throttle?.lockedUntil || u.lockoutEnd || u.twoFactorLockUntil || null,
+      _effectiveFailedAttempts: effectiveFailures
     };
   });
+  const lockedUsersCount = enrichedUsers.filter((u) => u._isLocked).length;
 
   const cleanSearch = String(search || '').trim().toLowerCase();
   const filteredLogs = allLogs.filter((l) => {
@@ -154,11 +198,97 @@ async function loadSecurityCenterViewData(req, { tab = 'whitelist', filter = 'al
     return true;
   });
 
-  const pg = paginateList(filteredLogs, page, 20);
+  // Customer / User security directory (only fetched in detail when Customers tab is open)
+  let customerAccounts = [];
+  let customerSummary = { total: customersCount, with2fa: 0, verified: 0, locked: 0, inactive: 0, deletionPending: 0 };
+  let pg = paginateList(filteredLogs, page, 20);
   const qs = new URLSearchParams();
-  qs.set('tab', 'logs');
-  if (filter !== 'all') qs.set('filter', filter);
-  if (search) qs.set('search', search);
+
+  if (activeTab === 'customers') {
+    const [rawCustomers, sessCounts, pkCounts] = await Promise.all([
+      db.collection('Customers').find({}, {
+        projection: {
+          password: 0,
+          passwordHash: 0,
+          passwordHistory: 0,
+          twoFactorSecret: 0,
+          twoFactorPendingSecret: 0,
+          twoFactorRecoveryHashes: 0,
+          resetTokenHash: 0
+        }
+      }).sort({ createdAt: -1 }).limit(500).toArray(),
+      db.collection('ActiveSessions').aggregate([
+        { $match: { kind: 'customer', expiresAt: { $gt: nowDate } } },
+        { $group: { _id: '$userId', count: { $sum: 1 } } }
+      ]).toArray().catch(() => []),
+      db.collection('WebAuthnCredentials').aggregate([
+        { $match: { kind: 'customer' } },
+        { $group: { _id: '$userId', count: { $sum: 1 } } }
+      ]).toArray().catch(() => [])
+    ]);
+
+    const custThrottleMap = await getBulkLoginThrottleStates('customer', rawCustomers.map((c) => c.email));
+    const sessMap = new Map(sessCounts.map((s) => [String(s._id), Number(s.count) || 0]));
+    const pkMap = new Map(pkCounts.map((p) => [String(p._id), Number(p.count) || 0]));
+
+    const enrichedCustomers = rawCustomers.map((c) => {
+      const idStr = String(c._id);
+      const isInactive = String(c.status || 'Active').toLowerCase() === 'inactive';
+      const throttle = custThrottleMap.get(String(c.email || '').trim().toLowerCase()) || null;
+      const dbLocked = Boolean(c.lockoutEnd && new Date(c.lockoutEnd) > nowDate);
+      const twoFaLocked = Boolean(c.twoFactorLockUntil && new Date(c.twoFactorLockUntil) > nowDate);
+      const throttleLocked = Boolean(throttle && throttle.locked);
+      const isLocked = dbLocked || twoFaLocked || throttleLocked;
+      const effectiveFailures = Math.max(Number(c.failedLoginAttempts) || 0, Number(throttle?.maxFailures) || 0);
+      const has2fa = Boolean(c.twoFactorEnabled);
+      const isVerified = Boolean(c.emailVerified);
+      const deletionPending = Boolean(c.deletionRequestedAt);
+      if (has2fa) customerSummary.with2fa += 1;
+      if (isVerified) customerSummary.verified += 1;
+      if (isLocked) customerSummary.locked += 1;
+      if (isInactive) customerSummary.inactive += 1;
+      if (deletionPending) customerSummary.deletionPending += 1;
+      return {
+        ...c,
+        _isInactive: isInactive,
+        _isLocked: isLocked,
+        _twoFaLocked: twoFaLocked,
+        _throttleLocked: throttleLocked,
+        _throttleScope: throttle?.scope || null,
+        _throttleLockedClients: throttle?.lockedClients || 0,
+        _throttleLockedUntil: throttle?.lockedUntil || c.lockoutEnd || c.twoFactorLockUntil || null,
+        _effectiveFailedAttempts: effectiveFailures,
+        _has2fa: has2fa,
+        _isVerified: isVerified,
+        _deletionPending: deletionPending,
+        _activeSessions: sessMap.get(idStr) || 0,
+        _passkeysCount: pkMap.get(idStr) || 0
+      };
+    });
+
+    const filteredCustomers = enrichedCustomers.filter((c) => {
+      if (customerFilter === '2fa' && !c._has2fa) return false;
+      if (customerFilter === 'unverified' && c._isVerified) return false;
+      if (customerFilter === 'locked' && !c._isLocked) return false;
+      if (customerFilter === 'inactive' && !c._isInactive) return false;
+      if (customerFilter === 'deletion' && !c._deletionPending) return false;
+      if (cleanSearch) {
+        const hay = `${c.customerCode || ''} ${c.fullName || ''} ${c.email || ''} ${c.phoneNumber || ''}`.toLowerCase();
+        if (!hay.includes(cleanSearch)) return false;
+      }
+      return true;
+    });
+
+    pg = paginateList(filteredCustomers, page, 20);
+    customerAccounts = pg.items;
+    qs.set('tab', 'customers');
+    if (customerFilter !== 'all') qs.set('customerFilter', customerFilter);
+    if (search) qs.set('search', search);
+  } else {
+    qs.set('tab', 'logs');
+    if (filter !== 'all') qs.set('filter', filter);
+    if (search) qs.set('search', search);
+  }
 
   const currentClientIp = getClientIp(req);
   const currentIpWhitelisted = isIpAllowedByWhitelist(currentClientIp, adminIpWhitelist);
@@ -167,16 +297,22 @@ async function loadSecurityCenterViewData(req, { tab = 'whitelist', filter = 'al
     title: SECURITY_TAB_TITLES[activeTab] || 'Trung tâm Bảo mật',
     adminSection: 'security',
     securityTab: activeTab,
-    logs: pg.items,
+    logs: activeTab === 'customers' ? [] : pg.items,
     adminUsers: enrichedUsers,
+    customerAccounts,
+    customerSummary,
+    customerFilter,
     roles: BACKOFFICE_ROLES,
     blockedIps,
+    wafRules,
     securityPolicy,
     adminIpWhitelist,
     currentClientIp,
     currentIpWhitelisted,
     recentBackups,
     backupSchedule,
+    cloudBackupStatus,
+    cloudBackups,
     alertStatus: getAlertChannelStatus(),
     twoFa: {
       enabled: Boolean(currentAdminDoc?.twoFactorEnabled),
@@ -208,9 +344,11 @@ router.get('/security', requireRole('admin'), async (req, res, next) => {
   try {
     const tab = resolveSecurityTab(req, 'whitelist');
     const filter = ['all', 'warnings', 'auth', 'backup', 'waf'].includes(req.query.filter) ? req.query.filter : 'all';
+    const customerFilter = ['all', '2fa', 'unverified', 'locked', 'inactive', 'deletion'].includes(req.query.customerFilter) ? req.query.customerFilter : 'all';
     const vm = await loadSecurityCenterViewData(req, {
       tab,
       filter,
+      customerFilter,
       search: req.query.search || '',
       page: req.query.page,
       notice: req.query.msg || null,
@@ -507,6 +645,63 @@ router.post('/security/2fa/disable', requireRole('admin'), async (req, res, next
   }
 });
 
+router.post('/security/users/create', requireRole('admin'), async (req, res, next) => {
+  try {
+    const db = await getDb();
+    const fullName = String(req.body.fullName || '').trim().slice(0, 100);
+    const email = String(req.body.email || '').trim().toLowerCase().slice(0, 160);
+    const role = BACKOFFICE_ROLES.find((r) => r.toLowerCase() === String(req.body.role || '').trim().toLowerCase()) || 'Staff';
+    const password = String(req.body.password || '');
+
+    if (!fullName || fullName.length < 2 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+      return res.redirect('/admin/security?tab=users&err=user_invalid_input');
+    }
+    const strength = validateAdminPasswordStrength(password, { email, fullName });
+    if (!strength.valid) {
+      return res.redirect('/admin/security?tab=users&err=user_weak_password');
+    }
+
+    const escaped = email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // eslint-disable-next-line security/detect-non-literal-regexp
+    const exists = await db.collection('Users').findOne({ email: { $regex: new RegExp(`^${escaped}$`, 'i') } });
+    if (exists) {
+      return res.redirect('/admin/security?tab=users&err=user_duplicate_email');
+    }
+
+    const now = new Date();
+    const passwordHash = await bcrypt.hash(password, 11);
+    await db.collection('Users').insertOne({
+      fullName,
+      email,
+      role,
+      status: 'Active',
+      passwordHash,
+      passwordChangedAt: now,
+      passwordHistory: [],
+      mustChangePassword: false,
+      twoFactorEnabled: false,
+      failedLoginAttempts: 0,
+      lockoutEnd: null,
+      tokenVersion: 0,
+      createdBy: req.adminUser.email,
+      createdAt: now,
+      updatedAt: now
+    });
+    clearAllCaches();
+    await writeAuditLog({
+      action: 'ADMIN_USER_CREATED',
+      category: 'Security',
+      severity: 'Warning',
+      actor: req.adminUser.email,
+      ip: getClientIp(req),
+      details: `Created internal user ${email} (${role})`
+    });
+    return res.redirect('/admin/security?tab=users&msg=user_created');
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.post('/security/users/:id/unlock', requireRole('admin'), async (req, res, next) => {
   try {
     const db = await getDb();
@@ -583,10 +778,21 @@ router.post('/security/users/:id/status', requireRole('admin'), async (req, res,
     const target = await db.collection('Users').findOne({ _id: oid });
     if (!target) return res.redirect('/admin/security?tab=users');
 
-    const nextStatus = String(target.status || 'Active').toLowerCase() === 'active' ? 'Inactive' : 'Active';
+    const rawNext = String(req.body.status || '').trim().toLowerCase();
+    const nextStatus = rawNext === 'active'
+      ? 'Active'
+      : (rawNext === 'inactive' ? 'Inactive' : (String(target.status || 'Active').toLowerCase() === 'active' ? 'Inactive' : 'Active'));
+    const updateFields = { status: nextStatus, updatedAt: new Date() };
+    if (nextStatus === 'Active') {
+      updateFields.failedLoginAttempts = 0;
+      updateFields.lockoutEnd = null;
+      updateFields.twoFactorFailedAttempts = 0;
+      updateFields.twoFactorLockUntil = null;
+      if (target.email) await clearAllLoginFailures('admin', target.email);
+    }
     await db.collection('Users').updateOne(
       { _id: oid },
-      { $set: { status: nextStatus, updatedAt: new Date() }, $inc: { tokenVersion: 1 } }
+      { $set: updateFields, $inc: { tokenVersion: 1 } }
     );
     invalidateAuthTokenCache('Users', String(oid));
     await writeAuditLog({
@@ -598,6 +804,98 @@ router.post('/security/users/:id/status', requireRole('admin'), async (req, res,
       details: `Set ${target.email} status -> ${nextStatus}`
     });
     return res.redirect('/admin/security?tab=users&msg=status_updated');
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/security/users/:id/reset-2fa', requireRole('admin'), async (req, res, next) => {
+  try {
+    const db = await getDb();
+    const oid = tryObjectId(req.params.id);
+    if (!oid || String(oid) === String(req.adminUser.sub)) {
+      return res.redirect('/admin/security?tab=users&err=cannot_disable_self');
+    }
+    const target = await db.collection('Users').findOne({ _id: oid }, { projection: { email: 1 } });
+    if (target) {
+      await db.collection('Users').updateOne(
+        { _id: oid },
+        {
+          $set: {
+            twoFactorEnabled: false,
+            twoFactorSecret: null,
+            twoFactorPendingSecret: null,
+            twoFactorRecoveryHashes: [],
+            twoFactorFailedAttempts: 0,
+            twoFactorLockUntil: null,
+            updatedAt: new Date()
+          },
+          $inc: { tokenVersion: 1 }
+        }
+      );
+      invalidateAuthTokenCache('Users', String(oid));
+      await revokeAllUserSessions({ kind: 'admin', userId: oid });
+      await writeAuditLog({
+        action: 'ADMIN_USER_2FA_RESET',
+        category: 'Security',
+        severity: 'Warning',
+        actor: req.adminUser.email,
+        ip: getClientIp(req),
+        details: `Reset 2FA & revoked sessions for staff ${target.email}`
+      });
+    }
+    return res.redirect('/admin/security?tab=users&msg=user_2fa_reset');
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/security/users/:id/reset-password', requireRole('admin'), async (req, res, next) => {
+  try {
+    const db = await getDb();
+    const oid = tryObjectId(req.params.id);
+    if (!oid || String(oid) === String(req.adminUser.sub)) {
+      return res.redirect('/admin/security?tab=users&err=cannot_disable_self');
+    }
+    const target = await db.collection('Users').findOne({ _id: oid }, { projection: { email: 1, fullName: 1, passwordHistory: 1 } });
+    if (!target) return res.redirect('/admin/security?tab=users');
+
+    const newPassword = String(req.body.newPassword || '');
+    const pwCheck = validateAdminPasswordStrength(newPassword, { email: target.email, fullName: target.fullName });
+    if (!pwCheck.valid) {
+      return res.redirect('/admin/security?tab=users&err=user_weak_password');
+    }
+
+    const hash = await bcrypt.hash(newPassword, 12);
+    const prevHistory = Array.isArray(target.passwordHistory) ? target.passwordHistory : [];
+    const nextHistory = [hash, ...prevHistory].slice(0, 5);
+    const now = new Date();
+    await db.collection('Users').updateOne(
+      { _id: oid },
+      {
+        $set: {
+          passwordHash: hash,
+          passwordHistory: nextHistory,
+          passwordChangedAt: now,
+          failedLoginAttempts: 0,
+          lockoutEnd: null,
+          updatedAt: now
+        },
+        $inc: { tokenVersion: 1 }
+      }
+    );
+    if (target.email) await clearAllLoginFailures('admin', target.email);
+    invalidateAuthTokenCache('Users', String(oid));
+    await revokeAllUserSessions({ kind: 'admin', userId: oid });
+    await writeAuditLog({
+      action: 'ADMIN_USER_PASSWORD_RESET',
+      category: 'Security',
+      severity: 'Warning',
+      actor: req.adminUser.email,
+      ip: getClientIp(req),
+      details: `Reset password & revoked all sessions for staff ${target.email}`
+    });
+    return res.redirect('/admin/security?tab=users&msg=user_password_reset');
   } catch (err) {
     next(err);
   }
@@ -842,6 +1140,271 @@ router.post('/security/ip-whitelist/remove', requireRole('admin'), async (req, r
       details: `Removed ${parsed.cidr} from Admin IP Whitelist`
     });
     return res.redirect('/admin/security?tab=whitelist&msg=whitelist_removed');
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/security/waf/toggle-rule', requireRole('admin'), async (req, res, next) => {
+  try {
+    const ruleId = String(req.body.ruleId || '').trim();
+    const enabled = req.body.enabled === 'true' || req.body.enabled === '1';
+    const updated = await toggleWafRule(ruleId, enabled, req.adminUser.email);
+    if (!updated) {
+      return res.redirect('/admin/security?tab=waf&err=waf_invalid_rule');
+    }
+    await writeAuditLog({
+      action: 'WAF_RULE_UPDATED',
+      category: 'Security',
+      severity: 'Warning',
+      actor: req.adminUser.email,
+      ip: getClientIp(req),
+      details: `Set WAF rule ${ruleId} -> ${enabled ? 'ENABLED' : 'DISABLED'}`
+    });
+    return res.redirect('/admin/security?tab=waf&msg=waf_rule_updated');
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/security/backup/upload-cloud', requireRole('admin'), async (req, res, next) => {
+  try {
+    const cloudStatus = getCloudBackupStatus();
+    if (!cloudStatus.configured) {
+      return res.redirect('/admin/security?tab=backup&err=cloud_not_configured');
+    }
+    const snapshot = await exportBackupSnapshot({ actorEmail: req.adminUser.email, tier: 'cloud' });
+    const rawJson = JSON.stringify(snapshot, null, 2);
+    const verified = verifyBackupSnapshot(rawJson);
+    if (!verified.valid) {
+      return res.redirect('/admin/security?tab=backup&err=cloud_backup_failed');
+    }
+    const dryRun = await restoreBackupSnapshot(rawJson, { dryRun: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const fileName = `hv-travel-backup-cloud-${stamp}.json`;
+    const up = await uploadBackupToCloud({
+      rawJson,
+      fileName,
+      checksum: snapshot.metadata.checksum,
+      tier: 'cloud'
+    });
+    if (!up.ok) {
+      await writeAuditLog({
+        action: 'CLOUD_BACKUP_FAILED',
+        category: 'Backup',
+        severity: 'Warning',
+        actor: req.adminUser.email,
+        ip: getClientIp(req),
+        details: up.error || 'Upload to R2/S3 failed',
+        success: false
+      });
+      return res.redirect('/admin/security?tab=backup&err=cloud_backup_failed');
+    }
+    await recordBackupRunMetadata({
+      snapshot,
+      dryRunResult: dryRun,
+      tier: 'cloud',
+      storageTargets: ['mongodb-manifest', `cloud-s3:${up.bucket}/${up.key}`],
+      cloudKey: up.key,
+      cloudBucket: up.bucket,
+      cloudProvider: up.provider
+    });
+    await writeAuditLog({
+      action: 'CLOUD_BACKUP_UPLOADED',
+      category: 'Backup',
+      actor: req.adminUser.email,
+      ip: getClientIp(req),
+      details: `Uploaded ${up.key} (${up.sizeBytes} bytes, SHA-256 ${snapshot.metadata.checksum.slice(0, 16)}...) to ${up.provider}`
+    });
+    return res.redirect('/admin/security?tab=backup&msg=cloud_backup_ok');
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/security/customers/:id/unlock', requireRole('admin'), async (req, res, next) => {
+  try {
+    const db = await getDb();
+    const oid = tryObjectId(req.params.id);
+    if (oid) {
+      const target = await db.collection('Customers').findOne({ _id: oid }, { projection: { email: 1 } });
+      await db.collection('Customers').updateOne(
+        { _id: oid },
+        { $set: { failedLoginAttempts: 0, lockoutEnd: null, twoFactorFailedAttempts: 0, twoFactorLockUntil: null, updatedAt: new Date() } }
+      );
+      if (target?.email) await clearAllLoginFailures('customer', target.email);
+      invalidateAuthTokenCache('Customers', String(oid));
+      await writeAuditLog({
+        action: 'ADMIN_CUSTOMER_UNLOCKED',
+        category: 'Auth',
+        actor: req.adminUser.email,
+        ip: getClientIp(req),
+        details: `Unlocked customer account ${target?.email || oid}`
+      });
+    }
+    return res.redirect('/admin/security?tab=customers&msg=customer_unlocked');
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/security/customers/:id/revoke', requireRole('admin'), async (req, res, next) => {
+  try {
+    const db = await getDb();
+    const oid = tryObjectId(req.params.id);
+    if (oid) {
+      const target = await db.collection('Customers').findOne({ _id: oid }, { projection: { email: 1 } });
+      await db.collection('Customers').updateOne(
+        { _id: oid },
+        { $inc: { tokenVersion: 1 }, $set: { updatedAt: new Date() } }
+      );
+      invalidateAuthTokenCache('Customers', String(oid));
+      await revokeAllUserSessions({ kind: 'customer', userId: oid });
+      await writeAuditLog({
+        action: 'ADMIN_CUSTOMER_SESSIONS_REVOKED',
+        category: 'Auth',
+        severity: 'Warning',
+        actor: req.adminUser.email,
+        ip: getClientIp(req),
+        details: `Revoked all sessions for customer ${target?.email || oid}`
+      });
+    }
+    return res.redirect('/admin/security?tab=customers&msg=customer_revoked');
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/security/customers/:id/status', requireRole('admin'), async (req, res, next) => {
+  try {
+    const db = await getDb();
+    const oid = tryObjectId(req.params.id);
+    if (oid) {
+      const target = await db.collection('Customers').findOne({ _id: oid }, { projection: { email: 1, status: 1 } });
+      if (target) {
+        const rawNext = String(req.body.status || '').trim().toLowerCase();
+        const nextStatus = rawNext === 'active'
+          ? 'Active'
+          : (rawNext === 'inactive' ? 'Inactive' : (String(target.status || 'Active').toLowerCase() === 'inactive' ? 'Active' : 'Inactive'));
+        const updateFields = { status: nextStatus, updatedAt: new Date() };
+        if (nextStatus === 'Active') {
+          updateFields.failedLoginAttempts = 0;
+          updateFields.lockoutEnd = null;
+          updateFields.twoFactorFailedAttempts = 0;
+          updateFields.twoFactorLockUntil = null;
+          if (target.email) await clearAllLoginFailures('customer', target.email);
+        }
+        await db.collection('Customers').updateOne(
+          { _id: oid },
+          { $set: updateFields, $inc: { tokenVersion: 1 } }
+        );
+        invalidateAuthTokenCache('Customers', String(oid));
+        if (nextStatus === 'Inactive') {
+          await revokeAllUserSessions({ kind: 'customer', userId: oid });
+        }
+        await writeAuditLog({
+          action: 'ADMIN_CUSTOMER_STATUS_UPDATED',
+          category: 'Security',
+          severity: 'Warning',
+          actor: req.adminUser.email,
+          ip: getClientIp(req),
+          details: `Set customer ${target.email} status -> ${nextStatus}`
+        });
+      }
+    }
+    return res.redirect('/admin/security?tab=customers&msg=customer_status_updated');
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/security/customers/:id/verify-email', requireRole('admin'), async (req, res, next) => {
+  try {
+    const db = await getDb();
+    const oid = tryObjectId(req.params.id);
+    if (oid) {
+      const target = await db.collection('Customers').findOne({ _id: oid }, { projection: { email: 1 } });
+      if (target) {
+        const now = new Date();
+        await db.collection('Customers').updateOne(
+          { _id: oid },
+          { $set: { emailVerified: true, emailVerifiedAt: now, updatedAt: now } }
+        );
+        invalidateAuthTokenCache('Customers', String(oid));
+        await writeAuditLog({
+          action: 'ADMIN_CUSTOMER_EMAIL_VERIFIED',
+          category: 'Security',
+          actor: req.adminUser.email,
+          ip: getClientIp(req),
+          details: `Manually verified email for customer ${target.email}`
+        });
+      }
+    }
+    return res.redirect('/admin/security?tab=customers&msg=customer_verified');
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/security/customers/:id/cancel-deletion', requireRole('admin'), async (req, res, next) => {
+  try {
+    const db = await getDb();
+    const oid = tryObjectId(req.params.id);
+    if (oid) {
+      const target = await db.collection('Customers').findOne({ _id: oid }, { projection: { email: 1 } });
+      if (target) {
+        await db.collection('Customers').updateOne(
+          { _id: oid },
+          { $set: { deletionRequestedAt: null, deletionScheduledFor: null, updatedAt: new Date() } }
+        );
+        await writeAuditLog({
+          action: 'ADMIN_CUSTOMER_DELETION_CANCELLED',
+          category: 'Privacy',
+          actor: req.adminUser.email,
+          ip: getClientIp(req),
+          details: `Cancelled Decree 13 deletion request for customer ${target.email}`
+        });
+      }
+    }
+    return res.redirect('/admin/security?tab=customers&msg=customer_deletion_cancelled');
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/security/customers/:id/reset-2fa', requireRole('admin'), async (req, res, next) => {
+  try {
+    const db = await getDb();
+    const oid = tryObjectId(req.params.id);
+    if (oid) {
+      const target = await db.collection('Customers').findOne({ _id: oid }, { projection: { email: 1 } });
+      await db.collection('Customers').updateOne(
+        { _id: oid },
+        {
+          $set: {
+            twoFactorEnabled: false,
+            twoFactorSecret: null,
+            twoFactorPendingSecret: null,
+            twoFactorRecoveryHashes: [],
+            twoFactorFailedAttempts: 0,
+            twoFactorLockUntil: null,
+            updatedAt: new Date()
+          },
+          $inc: { tokenVersion: 1 }
+        }
+      );
+      invalidateAuthTokenCache('Customers', String(oid));
+      await revokeAllUserSessions({ kind: 'customer', userId: oid });
+      await writeAuditLog({
+        action: 'ADMIN_CUSTOMER_2FA_RESET',
+        category: 'Security',
+        severity: 'Warning',
+        actor: req.adminUser.email,
+        ip: getClientIp(req),
+        details: `Admin reset 2FA & revoked sessions for customer ${target?.email || oid}`
+      });
+    }
+    return res.redirect('/admin/security?tab=customers&msg=customer_2fa_reset');
   } catch (err) {
     next(err);
   }

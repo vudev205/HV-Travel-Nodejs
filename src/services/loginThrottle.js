@@ -136,6 +136,87 @@ async function clearAllLoginFailures(kind, email) {
 }
 
 /**
+ * Batch-read active brute-force lock / failure states from LoginThrottle for a list of e-mails
+ * in a single MongoDB query (preserves HMAC-keyed storage; no plaintext e-mails stored).
+ *
+ * @param {'admin'|'customer'} kind
+ * @param {string[]} emails
+ * @returns {Promise<Map<string, {locked:boolean, scope:'account'|'pair'|null, lockedUntil:Date|null, lockedClients:number, maxFailures:number}>>}
+ */
+async function getBulkLoginThrottleStates(kind, emails = []) {
+  const result = new Map();
+  const normalized = Array.from(new Set(
+    (emails || []).map((e) => String(e || '').trim().toLowerCase()).filter(Boolean)
+  ));
+  if (!normalized.length) return result;
+
+  const hashToEmails = new Map();
+  for (const email of normalized) {
+    const h = hashKey(email);
+    const list = hashToEmails.get(h) || [];
+    list.push(email);
+    hashToEmails.set(h, list);
+  }
+
+  try {
+    const coll = await collection();
+    const now = Date.now();
+    const docs = await coll.find({
+      _id: { $regex: `^${String(kind).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:` },
+      expiresAt: { $gt: new Date(now) }
+    }).toArray();
+
+    const byHash = new Map();
+    for (const doc of docs) {
+      const parts = String(doc._id || '').split(':');
+      if (parts.length < 3) continue;
+      const emailHash = parts[1];
+      if (!hashToEmails.has(emailHash)) continue;
+
+      const isAccount = parts[2] === '*';
+      const activeLock = isActiveLock(doc, now);
+      const windowFresh = doc.firstFailureAt && (now - new Date(doc.firstFailureAt).getTime() < WINDOW_MS);
+      if (!activeLock && !windowFresh) continue;
+
+      const cur = byHash.get(emailHash) || {
+        locked: false,
+        scope: null,
+        lockedUntil: null,
+        lockedClients: 0,
+        maxFailures: 0
+      };
+      const failures = Number(doc.failures || 0);
+      if (!isAccount && failures > cur.maxFailures) {
+        cur.maxFailures = failures;
+      } else if (isAccount && cur.maxFailures === 0 && failures > 0) {
+        cur.maxFailures = failures;
+      }
+      if (activeLock) {
+        cur.locked = true;
+        if (isAccount) {
+          cur.scope = 'account';
+        } else {
+          cur.lockedClients += 1;
+          if (cur.scope !== 'account') cur.scope = 'pair';
+        }
+        const until = new Date(doc.lockedUntil);
+        if (!cur.lockedUntil || until > cur.lockedUntil) cur.lockedUntil = until;
+      }
+      byHash.set(emailHash, cur);
+    }
+
+    for (const [emailHash, state] of byHash.entries()) {
+      for (const email of (hashToEmails.get(emailHash) || [])) {
+        result.set(email, state);
+      }
+    }
+  } catch {
+    // Non-blocking fallback
+  }
+  return result;
+}
+
+/**
  * Constant-work password check: always runs exactly one bcrypt comparison, even when the account is missing,
  * so response time does not reveal whether an e-mail is registered.
  */
@@ -157,5 +238,6 @@ module.exports = {
   recordLoginFailure,
   clearLoginFailures,
   clearAllLoginFailures,
+  getBulkLoginThrottleStates,
   verifyPasswordTimingSafe
 };

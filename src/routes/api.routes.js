@@ -33,6 +33,7 @@ const {
   restoreBackupSnapshot,
   recordBackupRunMetadata
 } = require('../services/backupService');
+const { getCloudBackupStatus, uploadBackupToCloud } = require('../services/cloudBackupStorage');
 const { isSafeExternalHttpsUrl } = require('../middlewares/security');
 const crypto = require('crypto');
 const {
@@ -44,8 +45,14 @@ const { verifyZalopayCallback } = require('../services/qrPayments');
 const {
   getTourDepartures,
   calculateBookingPricing,
-  validatePromoCode
+  reserveDepartureSeatsAtomic,
+  releaseDepartureReservation,
+  validatePromoCode,
+  claimPromoCodeAtomic
 } = require('../services/departureService');
+const { deliverBookingEmail } = require('../services/emailService');
+const { validateBookingEmail, validateBookingPhone } = require('../services/emailValidator');
+const { getAppBaseUrl } = require('../services/paymentGateway');
 
 const router = express.Router();
 router.use(apiRateLimiter);
@@ -125,15 +132,24 @@ router.post('/ai/book', paymentRateLimiter, async (req, res) => {
     if (!contactName || contactName.length < 2) {
       return res.status(400).json({ error: 'Vui lòng nhập họ và tên người liên hệ.' });
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)) {
-      return res.status(400).json({ error: 'Địa chỉ email liên hệ không hợp lệ.' });
+    const aiEmailCheck = await validateBookingEmail(contactEmail, { checkMx: false });
+    if (!aiEmailCheck.ok) {
+      return res.status(400).json({ error: aiEmailCheck.message });
     }
-    if (contactPhone.replace(/\D/g, '').length < 8) {
-      return res.status(400).json({ error: 'Vui lòng nhập số điện thoại liên hệ hợp lệ (tối thiểu 8 chữ số).' });
+    const aiPhoneCheck = validateBookingPhone(contactPhone);
+    if (!aiPhoneCheck.ok) {
+      return res.status(400).json({ error: aiPhoneCheck.message });
     }
 
     const departures = await getTourDepartures(tour).catch(() => []);
     const matchedDep = departures.find((d) => d.dateIso === startDateRaw) || null;
+    const requestedSeats = adults + children;
+    const parsedDate = startDateRaw ? new Date(startDateRaw) : null;
+    const startDate = parsedDate && !Number.isNaN(parsedDate.getTime())
+      ? parsedDate
+      : (tour.departures?.[0]?.startDate ? new Date(tour.departures[0].startDate) : new Date(Date.now() + 7 * 86400000));
+    const targetDateIso = startDate.toISOString().slice(0, 10);
+
     const prePricing = calculateBookingPricing({
       tour,
       departure: matchedDep,
@@ -145,15 +161,50 @@ router.post('/ai/book', paymentRateLimiter, async (req, res) => {
       discountAmount: 0
     });
 
+    let promoCheck = null;
+    if (couponCode) {
+      promoCheck = await validatePromoCode(db, couponCode, prePricing.subtotal, {
+        tour,
+        participantsCount: prePricing.participantsCount,
+        customerId: req.customerUser ? String(req.customerUser.sub) : null,
+        contactEmail: aiEmailCheck.email
+      });
+      if (!promoCheck.valid) {
+        return res.status(400).json({ error: promoCheck.message });
+      }
+    }
+
+    let seatLock = null;
+    if (joinMode !== 'PrivateRequest') {
+      seatLock = await reserveDepartureSeatsAtomic(db, {
+        tour,
+        departure: matchedDep,
+        dateIso: matchedDep?.dateIso || targetDateIso,
+        requestedSeats
+      });
+      if (!seatLock.ok) {
+        cache.invalidatePrefix('departures:');
+        const disp = matchedDep ? matchedDep.dateDisplay : targetDateIso;
+        return res.status(409).json({
+          error: `Ngày ${disp} chỉ còn ${seatLock.remainingSeats} chỗ trống (bạn đang chọn ${requestedSeats} khách). Vui lòng chọn ngày khác hoặc chuyển sang đoàn riêng.`
+        });
+      }
+    }
+
     let discountAmount = 0;
     let appliedCode = null;
-    if (couponCode) {
-      const promoCheck = await validatePromoCode(db, couponCode, prePricing.subtotal);
-      if (promoCheck.valid && promoCheck.promo) {
-        discountAmount = promoCheck.discountAmount;
-        appliedCode = promoCheck.code;
-        await db.collection('Promotions').updateOne({ _id: promoCheck.promo._id }, { $inc: { usageCount: 1 } });
+    let claimedPromoId = null;
+    if (promoCheck?.valid && promoCheck.promo) {
+      const claimed = await claimPromoCodeAtomic(db, promoCheck.promo._id);
+      if (!claimed) {
+        if (seatLock?.key && seatLock?.token) {
+          await releaseDepartureReservation(db, seatLock).catch(() => {});
+        }
+        return res.status(409).json({ error: `Rất tiếc, mã ưu đãi "${promoCheck.code}" vừa hết lượt cuối cùng.` });
       }
+      discountAmount = promoCheck.discountAmount;
+      appliedCode = promoCheck.code;
+      claimedPromoId = promoCheck.promo._id;
     }
 
     const pricing = calculateBookingPricing({
@@ -169,10 +220,6 @@ router.post('/ai/book', paymentRateLimiter, async (req, res) => {
     const subtotal = pricing.subtotal;
     const totalAmount = pricing.totalAmount;
     const bookingCode = generateBookingCode();
-    const parsedDate = startDateRaw ? new Date(startDateRaw) : null;
-    const startDate = parsedDate && !Number.isNaN(parsedDate.getTime())
-      ? parsedDate
-      : (tour.departures?.[0]?.startDate || new Date(Date.now() + 7 * 86400000));
     const now = new Date();
     const joinModeLabel = joinMode === 'PrivateRequest'
       ? 'Đoàn riêng theo yêu cầu'
@@ -197,6 +244,9 @@ router.post('/ai/book', paymentRateLimiter, async (req, res) => {
       balanceDue: totalAmount,
       paymentPlan,
       joinMode,
+      seatReservation: seatLock?.key && seatLock?.token
+        ? { key: seatLock.key, token: seatLock.token, seats: seatLock.seats }
+        : null,
       status: 'Pending',
       paymentStatus: 'Unpaid',
       participantsCount: adults + children + infants,
@@ -210,17 +260,17 @@ router.post('/ai/book', paymentRateLimiter, async (req, res) => {
       ],
       contactInfo: {
         name: contactName,
-        email: contactEmail,
-        phone: contactPhone
+        email: aiEmailCheck.email,
+        phone: aiPhoneCheck.phone
       },
       notes: notes || `Đặt nhanh qua Trợ lý tư vấn (${joinModeLabel})`,
       receiptNumber: `HVT-${bookingCode}`,
       publicLookupEnabled: true,
       historyLog: [
-        { action: 'Created', timestamp: now, user: contactEmail, note: `Đặt tour qua Trợ lý tư vấn HV Travel (${joinModeLabel})` }
+        { action: 'Created', timestamp: now, user: aiEmailCheck.email, note: `Đặt tour qua Trợ lý tư vấn HV Travel (${joinModeLabel})` }
       ],
       events: [
-        { type: 'BookingCreated', title: 'Tạo đơn đặt chỗ qua trợ lý tư vấn', description: `Mã đơn ${bookingCode} — ${joinModeLabel}.`, occurredAt: now, actor: contactEmail, visibleToCustomer: true }
+        { type: 'BookingCreated', title: 'Tạo đơn đặt chỗ qua trợ lý tư vấn', description: `Mã đơn ${bookingCode} — ${joinModeLabel}.`, occurredAt: now, actor: aiEmailCheck.email, visibleToCustomer: true }
       ],
       paymentTransactions: [],
       isDeleted: false,
@@ -228,7 +278,18 @@ router.post('/ai/book', paymentRateLimiter, async (req, res) => {
       updatedAt: now
     };
 
-    const result = await db.collection('Bookings').insertOne(doc);
+    let result;
+    try {
+      result = await db.collection('Bookings').insertOne(doc);
+    } catch (insertErr) {
+      if (seatLock?.key && seatLock?.token) {
+        await releaseDepartureReservation(db, seatLock).catch(() => {});
+      }
+      if (claimedPromoId) {
+        await db.collection('Promotions').updateOne({ _id: claimedPromoId, usageCount: { $gt: 0 } }, { $inc: { usageCount: -1 } }).catch(() => {});
+      }
+      throw insertErr;
+    }
     updateInteractionOnline({
       userKey: doc.customerId || contactEmail,
       tourId: String(tour._id),
@@ -246,6 +307,12 @@ router.post('/ai/book', paymentRateLimiter, async (req, res) => {
       actor: contactEmail,
       ip: req.ip,
       details: `Assistant created ${bookingCode} (${totalAmount} VND, ${joinMode})`
+    });
+
+    await deliverBookingEmail(db, {
+      booking: { ...doc, _id: result.insertedId },
+      stage: 'created',
+      baseUrl: getAppBaseUrl(req)
     });
 
     return res.status(201).json({
@@ -342,6 +409,12 @@ router.get('/cron/backup', async (req, res) => {
     const verified = verifyBackupSnapshot(rawJson);
     const dryRun = await restoreBackupSnapshot(rawJson, { dryRun: true });
     const storageTargets = ['mongodb-manifest'];
+    let cloudRes = null;
+    if (getCloudBackupStatus().configured) {
+      const fileName = `hv-travel-backup-${tier}-${now.toISOString().replace(/[:.]/g, '-')}.json`;
+      cloudRes = await uploadBackupToCloud({ rawJson, fileName, checksum: snapshot.metadata.checksum, tier });
+      if (cloudRes.ok) storageTargets.push(`cloud-s3:${cloudRes.bucket}/${cloudRes.key}`);
+    }
 
     const offsiteUrl = String(process.env.BACKUP_OFFSITE_WEBHOOK_URL || '').trim();
     if (offsiteUrl && isSafeExternalHttpsUrl(offsiteUrl)) {
@@ -355,7 +428,15 @@ router.get('/cron/backup', async (req, res) => {
       }
     }
 
-    await recordBackupRunMetadata({ snapshot, dryRunResult: dryRun, tier, storageTargets });
+    await recordBackupRunMetadata({
+      snapshot,
+      dryRunResult: dryRun,
+      tier,
+      storageTargets,
+      cloudKey: cloudRes && cloudRes.ok ? cloudRes.key : null,
+      cloudBucket: cloudRes && cloudRes.ok ? cloudRes.bucket : null,
+      cloudProvider: cloudRes && cloudRes.ok ? cloudRes.provider : null
+    });
     await writeAuditLog({
       action: 'AUTOMATED_BACKUP_COMPLETED',
       category: 'Backup',
@@ -395,7 +476,8 @@ router.get('/payments/vnpay-ipn', async (req, res) => {
       bankCode: verified.bankCode,
       isSuccess: verified.isSuccess,
       failureReason: `VNPAY code ${verified.responseCode}`,
-      actorIp: req.ip
+      actorIp: req.ip,
+      baseUrl: getAppBaseUrl(req)
     });
     if (outcome.status === 'NOT_FOUND') return res.json({ RspCode: '01', Message: 'Order not found' });
     if (outcome.status === 'AMOUNT_MISMATCH') return res.json({ RspCode: '04', Message: 'Invalid amount' });
@@ -423,7 +505,8 @@ router.post('/payments/momo-ipn', async (req, res) => {
       bankCode: 'MOMO',
       isSuccess: verified.isSuccess,
       failureReason: verified.message || `MoMo code ${verified.resultCode}`,
-      actorIp: req.ip
+      actorIp: req.ip,
+      baseUrl: getAppBaseUrl(req)
     });
     if (outcome.status === 'NOT_FOUND') return res.status(404).json({ resultCode: 1, message: 'Order not found' });
     if (outcome.status === 'AMOUNT_MISMATCH') return res.status(400).json({ resultCode: 4, message: 'Amount mismatch' });
@@ -480,7 +563,8 @@ router.post('/payments/zalopay-callback', async (req, res) => {
       gatewayTxNo: verified.gatewayTxNo,
       bankCode: 'ZALOPAY',
       isSuccess: true, // ZaloPay only calls back for successful payments
-      actorIp: req.ip
+      actorIp: req.ip,
+      baseUrl: getAppBaseUrl(req)
     });
     if (outcome.status === 'NOT_FOUND') return res.json({ return_code: 0, return_message: 'order not found' });
     if (outcome.status === 'AMOUNT_MISMATCH') return res.json({ return_code: 0, return_message: 'amount mismatch' });

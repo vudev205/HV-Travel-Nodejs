@@ -10,6 +10,13 @@
 
 <section class="bg-canvas py-10">
   <div class="mx-auto max-w-[1000px] px-4 sm:px-6">
+    <% if (typeof customerUser !== 'undefined' && customerUser) { %>
+      <div class="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-[13px] text-blue-900">
+        <span>Bạn đang đăng nhập tài khoản <strong><%= customerUser.email %></strong> — tất cả đơn đặt tour của bạn đều được lưu tự động trong Cổng thành viên.</span>
+        <a href="/portal" class="font-bold text-brand hover:underline">Mở Cổng thành viên →</a>
+      </div>
+    <% } %>
+
     <div class="rounded-lg border border-line bg-white p-6 shadow-card">
       <form method="post" action="/lookup" class="grid grid-cols-1 gap-4 md:grid-cols-12 md:items-end">
         <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
@@ -32,6 +39,17 @@
     </div>
 
     <% if (booking) { %>
+      <%
+        const totalAmt = h.toNumber(booking.totalAmount, 0);
+        const stLower = String(booking.status || '').toLowerCase();
+        const payLower = String(booking.paymentStatus || '').toLowerCase();
+        const isCancelled = stLower === 'cancelled' || stLower === 'refunded';
+        const isFullPaid = payLower === 'full' || payLower === 'paid' || stLower === 'paid' || stLower === 'completed';
+        const paidAmt = h.toNumber(booking.paidAmount, isFullPaid ? totalAmt : 0);
+        const balanceDue = Math.max(0, totalAmt - paidAmt);
+        const isPartial = !isCancelled && !isFullPaid && paidAmt > 0 && balanceDue > 0;
+        const canPayMore = !isCancelled && !isFullPaid && balanceDue > 0;
+      %>
       <div class="mt-6 rounded-lg border border-line bg-white p-6 shadow-card">
         <div class="flex flex-wrap items-start justify-between gap-4 border-b border-line pb-5">
           <div>
@@ -45,11 +63,19 @@
           </div>
         </div>
 
+        <% if (isPartial) { %>
+          <div class="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] text-amber-950">
+            <span>Đã đặt cọc <strong class="tabular-nums"><%= h.formatVnd(paidAmt) %></strong> · Số tiền còn lại <strong class="tabular-nums"><%= h.formatVnd(balanceDue) %></strong> cần thanh toán trước khi khởi hành.</span>
+            <a href="/booking/payment/<%= booking._id %>" class="shrink-0 rounded-md bg-cta px-3.5 py-1.5 text-[12.5px] font-bold text-white hover:bg-cta-hover">Thanh toán phần còn lại</a>
+          </div>
+        <% } %>
+
         <dl class="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 text-[13px]">
           <div class="rounded-md border border-line bg-canvas p-3.5">
             <dt class="text-ink-muted"><%= t('Người liên hệ', 'Contact Person') %></dt>
             <dd class="mt-1 font-semibold text-ink-primary"><%= booking.contactInfo?.name || '—' %></dd>
-            <dd class="text-[12px] text-ink-secondary"><%= booking.contactInfo?.email || '' %></dd>
+            <dd class="text-[12px] text-ink-secondary"><%= booking.contactInfo?.phone || '' %></dd>
+            <dd class="text-[12px] text-ink-secondary truncate"><%= booking.contactInfo?.email || '' %></dd>
           </div>
           <div class="rounded-md border border-line bg-canvas p-3.5">
             <dt class="text-ink-muted"><%= t('Ngày khởi hành', 'Departure Date') %></dt>
@@ -63,19 +89,31 @@
           </div>
           <div class="rounded-md border border-line bg-canvas p-3.5">
             <dt class="text-ink-muted"><%= t('Tổng thanh toán', 'Total Amount') %></dt>
-            <dd class="mt-1 text-[16px] font-extrabold text-cta tabular-nums"><%= h.formatVnd(booking.totalAmount) %></dd>
-            <% if (booking.couponCode) { %>
+            <dd class="mt-1 text-[16px] font-extrabold text-cta tabular-nums"><%= h.formatVnd(totalAmt) %></dd>
+            <% if (isPartial) { %>
+              <dd class="text-[11.5px] text-emerald-700 tabular-nums">Đã cọc: <%= h.formatVnd(paidAmt) %></dd>
+              <dd class="text-[11.5px] font-semibold text-amber-800 tabular-nums">Còn lại: <%= h.formatVnd(balanceDue) %></dd>
+            <% } else if (booking.couponCode) { %>
               <dd class="text-[12px] text-emerald-700">Mã: <%= booking.couponCode %></dd>
             <% } %>
           </div>
         </dl>
 
         <div class="mt-6 flex flex-wrap items-center gap-3 border-t border-line pt-5">
-          <% if (String(booking.paymentStatus || '').toLowerCase() === 'unpaid') { %>
-            <a href="/booking/payment/<%= booking._id %>" class="rounded-md bg-cta px-4 py-2 text-[13px] font-semibold text-white hover:bg-cta-hover transition-colors"><%= t('Tiến hành thanh toán', 'Proceed to Payment') %></a>
+          <% if (canPayMore) { %>
+            <a href="/booking/payment/<%= booking._id %>" class="rounded-md bg-cta px-4 py-2 text-[13px] font-semibold text-white hover:bg-cta-hover transition-colors">
+              <%= isPartial ? `Thanh toán phần còn lại (${h.formatVnd(balanceDue)})` : t('Tiến hành thanh toán', 'Proceed to Payment') %>
+            </a>
           <% } %>
           <a href="/booking/eticket/<%= booking._id %>" target="_blank" class="rounded-md bg-brand px-4 py-2 text-[13px] font-semibold text-white hover:bg-brand-hover transition-colors"><%= t('Xem / In vé điện tử', 'View / Print E-Ticket') %></a>
           <a href="/booking/invoice/<%= booking._id %>" target="_blank" class="rounded-md border border-line bg-white px-4 py-2 text-[13px] font-semibold text-ink-primary hover:border-brand hover:text-brand transition-colors"><%= t('Xem hóa đơn VAT', 'View VAT Invoice') %></a>
+          <form method="post" action="/booking/resend-email/<%= booking._id %>" class="inline">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+            <button type="submit" class="rounded-md border border-brand bg-white px-3.5 py-2 text-[13px] font-semibold text-brand hover:bg-brand hover:text-white transition-colors">Gửi lại vé về Email</button>
+          </form>
+          <% if (!isCancelled) { %>
+            <a href="/booking/success/<%= booking._id %>" class="ml-auto text-[12.5px] font-semibold text-ink-secondary hover:text-brand hover:underline">Sửa Email / SĐT nhận vé</a>
+          <% } %>
         </div>
       </div>
     <% } %>

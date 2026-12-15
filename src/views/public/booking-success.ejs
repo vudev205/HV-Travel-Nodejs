@@ -1,8 +1,15 @@
 <%- include('../partials/public-header') %>
 <%
   const totalAmt = h.toNumber(booking.totalAmount, 0);
-  const paidAmt = h.toNumber(booking.paidAmount, booking.paymentStatus === 'Full' ? totalAmt : 0);
+  const stLower = String(booking.status || '').toLowerCase();
+  const payLower = String(booking.paymentStatus || '').toLowerCase();
+  const isCancelled = stLower === 'cancelled' || stLower === 'refunded';
+  const isFullPaid = payLower === 'full' || payLower === 'paid' || stLower === 'paid' || stLower === 'completed';
+  const paidAmt = h.toNumber(booking.paidAmount, isFullPaid ? totalAmt : 0);
   const balanceDue = Math.max(0, totalAmt - paidAmt);
+  const emailDeliv = booking.emailDelivery || null;
+  const notice = typeof mailNotice !== 'undefined' ? mailNotice : null;
+  const cErr = typeof contactError !== 'undefined' ? contactError : null;
 %>
 
 <section class="bg-canvas py-12">
@@ -19,9 +26,23 @@
         </div>
       </div>
 
-      <% if (booking.paymentStatus === 'Partial') { %>
-        <div class="mt-5 rounded-md border border-blue-200 bg-blue-50 px-4 py-3 text-[13px] text-blue-900">
-          <strong>Đã xác nhận đặt cọc giữ chỗ 30%:</strong> Đã thanh toán <strong class="tabular-nums"><%= h.formatVnd(paidAmt) %></strong>. Số tiền còn lại <strong class="tabular-nums"><%= h.formatVnd(balanceDue) %></strong> cần hoàn tất trước ngày khởi hành 3 ngày.
+      <% if (notice) { %>
+        <div class="mt-5 rounded-md border px-4 py-3 text-[13px] font-medium <%= notice.tone === 'ok' ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : (notice.tone === 'err' ? 'border-red-200 bg-red-50 text-red-700' : 'border-amber-200 bg-amber-50 text-amber-900') %>">
+          <%= notice.text %>
+        </div>
+      <% } %>
+      <% if (cErr) { %>
+        <div class="mt-4 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-[13px] font-medium text-red-700">
+          <%= cErr %>
+        </div>
+      <% } %>
+
+      <% if (booking.paymentStatus === 'Partial' && balanceDue > 0) { %>
+        <div class="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-md border border-blue-200 bg-blue-50 px-4 py-3 text-[13px] text-blue-900">
+          <div>
+            <strong>Đã xác nhận đặt cọc giữ chỗ 30%:</strong> Đã thanh toán <strong class="tabular-nums"><%= h.formatVnd(paidAmt) %></strong>. Số tiền còn lại <strong class="tabular-nums"><%= h.formatVnd(balanceDue) %></strong> cần hoàn tất trước ngày khởi hành 3 ngày.
+          </div>
+          <a href="/booking/payment/<%= booking._id %>" class="shrink-0 rounded-md bg-cta px-3.5 py-1.5 text-[12.5px] font-bold text-white hover:bg-cta-hover">Thanh toán phần còn lại</a>
         </div>
       <% } else if (booking.holdExpiresAt) { %>
         <div class="mt-5 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] text-amber-950">
@@ -61,8 +82,8 @@
           <dd class="mt-1 text-[12px] text-ink-secondary">Số khách: <strong class="tabular-nums"><%= booking.participantsCount || 1 %></strong></dd>
         </div>
         <div class="rounded-md border border-line bg-canvas p-3.5">
-          <dt class="text-ink-muted"><%= t('Người liên hệ', 'Contact') %></dt>
-          <dd class="mt-1 font-semibold text-ink-primary"><%= booking.contactInfo?.name %> — <%= booking.contactInfo?.phone %></dd>
+          <dt class="text-ink-muted"><%= t('Người liên hệ nhận vé', 'Contact') %></dt>
+          <dd class="mt-1 font-semibold text-ink-primary"><%= booking.contactInfo?.name %> — <span class="tabular-nums"><%= booking.contactInfo?.phone %></span></dd>
           <dd class="text-[12px] text-ink-secondary"><%= booking.contactInfo?.email %></dd>
         </div>
         <div class="rounded-md border border-line bg-canvas p-3.5">
@@ -74,9 +95,75 @@
         </div>
       </dl>
 
+      <!-- E-Ticket Email Delivery Status + Self-Service Typo Correction & Resend -->
+      <div class="mt-6 rounded-lg border border-line bg-canvas p-4 text-[13px]">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div class="space-y-1">
+            <p class="font-bold text-ink-primary">Trạng thái gửi Vé điện tử về Email</p>
+            <% if (emailDeliv && emailDeliv.status === 'sent') { %>
+              <p class="text-[12.5px] text-emerald-800">
+                Đã gửi thành công<%= emailDeliv.includedQr ? ' (đính kèm ảnh mã QR check-in)' : '' %> tới <strong><%= emailDeliv.to || booking.contactInfo?.email %></strong>
+                <% if (emailDeliv.sentAt) { %> lúc <span class="tabular-nums"><%= h.formatDate(emailDeliv.sentAt, true) %></span><% } %>.
+                <span class="block text-[11.5px] text-ink-muted mt-0.5">Nếu chưa thấy trong Hộp thư đến, hãy kiểm tra mục Quảng cáo (Promotions) hoặc Thư rác (Spam).</span>
+              </p>
+            <% } else if (emailDeliv && emailDeliv.status === 'failed') { %>
+              <p class="text-[12.5px] text-red-700">
+                Chưa gửi được email tới <strong><%= emailDeliv.to || booking.contactInfo?.email %></strong> (<%= emailDeliv.error || 'Lỗi máy chủ SMTP' %>).
+                <span class="block text-[11.5px] text-ink-secondary mt-0.5">Vé của bạn vẫn an toàn trên hệ thống — hãy bấm Gửi lại email hoặc mở trực tiếp nút Vé điện tử bên dưới.</span>
+              </p>
+            <% } else { %>
+              <p class="text-[12.5px] text-ink-secondary">
+                Email nhận vé hiện tại: <strong><%= booking.contactInfo?.email || '—' %></strong>. Bạn có thể bấm gửi lại Vé điện tử (kèm ảnh QR) bất kỳ lúc nào.
+              </p>
+            <% } %>
+          </div>
+
+          <form method="post" action="/booking/resend-email/<%= booking._id %>" class="shrink-0">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+            <button type="submit" class="rounded-md border border-brand bg-white px-3.5 py-2 text-[12.5px] font-semibold text-brand hover:bg-brand hover:text-white transition-colors">
+              Gửi lại Vé về Email
+            </button>
+          </form>
+        </div>
+
+        <% if (!isCancelled) { %>
+          <details class="mt-3 border-t border-line pt-3" <%= cErr ? 'open' : '' %>>
+            <summary class="cursor-pointer text-[12.5px] font-semibold text-brand hover:underline">
+              Nhập nhầm Email hoặc Số điện thoại? Bấm để sửa &amp; gửi lại vé ngay
+            </summary>
+            <form method="post" action="/booking/update-contact/<%= booking._id %>" class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+              <div>
+                <label for="fix-name" class="block text-[11.5px] font-semibold text-ink-secondary">Họ và tên</label>
+                <input id="fix-name" name="contactName" type="text" required value="<%= booking.contactInfo?.name || '' %>" class="mt-1 w-full rounded-md border border-line bg-white px-2.5 py-1.5 text-[13px]" />
+              </div>
+              <div>
+                <label for="fix-phone" class="block text-[11.5px] font-semibold text-ink-secondary">Số điện thoại đúng</label>
+                <input id="fix-phone" name="contactPhone" type="tel" required value="<%= booking.contactInfo?.phone || '' %>" placeholder="0901234567" class="mt-1 w-full rounded-md border border-line bg-white px-2.5 py-1.5 text-[13px] tabular-nums" />
+              </div>
+              <div>
+                <label for="fix-email" class="block text-[11.5px] font-semibold text-ink-secondary">Email đúng nhận vé</label>
+                <input id="fix-email" name="contactEmail" type="email" required value="<%= booking.contactInfo?.email || '' %>" placeholder="tenban@gmail.com" class="mt-1 w-full rounded-md border border-line bg-white px-2.5 py-1.5 text-[13px]" />
+              </div>
+              <div class="sm:col-span-3 flex flex-wrap items-center justify-between gap-2">
+                <span class="text-[11.5px] text-ink-muted">Sau khi lưu, hệ thống sẽ tự động gửi ngay Vé điện tử kèm mã QR tới địa chỉ email mới.</span>
+                <button type="submit" class="rounded-md bg-brand px-4 py-2 text-[12.5px] font-semibold text-white hover:bg-brand-hover transition-colors">
+                  Lưu thông tin &amp; Gửi lại vé
+                </button>
+              </div>
+            </form>
+          </details>
+        <% } %>
+      </div>
+
       <div class="mt-7 flex flex-wrap items-center gap-3 border-t border-line pt-6">
         <a href="/booking/eticket/<%= booking._id %>" target="_blank" class="rounded-md bg-brand px-4 py-2.5 text-[13px] font-semibold text-white hover:bg-brand-hover transition-colors"><%= t('Mở vé điện tử (E-Ticket)', 'Open E-Ticket') %></a>
         <a href="/booking/invoice/<%= booking._id %>" target="_blank" class="rounded-md border border-line bg-white px-4 py-2.5 text-[13px] font-semibold text-ink-primary hover:border-brand hover:text-brand transition-colors"><%= t('Xuất hóa đơn VAT', 'View VAT Invoice') %></a>
+        <% if (!isCancelled && !isFullPaid && balanceDue > 0) { %>
+          <a href="/booking/payment/<%= booking._id %>" class="rounded-md bg-cta px-4 py-2.5 text-[13px] font-semibold text-white hover:bg-cta-hover transition-colors">
+            <%= paidAmt > 0 ? `Thanh toán phần còn lại (${h.formatVnd(balanceDue)})` : t('Tiến hành thanh toán', 'Proceed to Payment') %>
+          </a>
+        <% } %>
         <a href="/tours" class="ml-auto text-[13px] font-semibold text-brand hover:underline"><%= t('Tiếp tục khám phá tour', 'Browse More Tours') %></a>
       </div>
     </div>

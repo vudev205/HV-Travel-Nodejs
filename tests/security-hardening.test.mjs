@@ -54,6 +54,20 @@ function captureCookie(signer, ...args) {
   return header;
 }
 
+function mergeCookies(current = '', setCookies = []) {
+  const jar = new Map();
+  for (const part of String(current || '').split(';').map((s) => s.trim()).filter(Boolean)) {
+    const idx = part.indexOf('=');
+    if (idx > 0) jar.set(part.slice(0, idx), part.slice(idx + 1));
+  }
+  for (const sc of setCookies) {
+    const pair = String(sc || '').split(';')[0].trim();
+    const idx = pair.indexOf('=');
+    if (idx > 0) jar.set(pair.slice(0, idx), pair.slice(idx + 1));
+  }
+  return Array.from(jar.entries()).map(([k, v]) => `${k}=${v}`).join('; ');
+}
+
 const postForm = (path, ip, cookie, fields) => fetch(`${baseUrl}${path}`, {
   method: 'POST',
   redirect: 'manual',
@@ -194,8 +208,13 @@ test('Login lockout is per (account, client): attackers lock only themselves; un
 
   try {
     const attacker = freshIp();
-    const { csrf, cookie } = await formSession('/auth/login', attacker);
-    const login = (ip, user, password) => postForm('/auth/login', ip, cookie, { _csrf: csrf, email: user, password });
+    let { csrf, cookie } = await formSession('/auth/login', attacker);
+    const login = async (ip, user, password) => {
+      const res = await postForm('/auth/login', ip, cookie, { _csrf: csrf, email: user, password });
+      cookie = mergeCookies(cookie, res.headers.getSetCookie());
+      csrf = res.headers.get('x-csrf-token') || csrf;
+      return res;
+    };
 
     const firstReal = errorText(await (await login(attacker, email, 'Wrong#Pass1')).text());
     const firstGhost = errorText(await (await login(attacker, ghost, 'Wrong#Pass1')).text());
@@ -253,10 +272,13 @@ test('Admin 2FA: one-time TOTP (replay blocked) and lock after 5 wrong codes', a
 
   try {
     const ip = freshIp();
-    const { csrf, cookie: csrfCookie } = await formSession('/admin/login', ip);
-    const submit = (code) => {
+    let { csrf, cookie: csrfCookie } = await formSession('/admin/login', ip);
+    const submit = async (code) => {
       const pending = captureCookie(signPending2faSession, user, '/admin');
-      return postForm('/admin/login/2fa', ip, `${csrfCookie}; ${pending}`, { _csrf: csrf, code });
+      const res = await postForm('/admin/login/2fa', ip, mergeCookies(csrfCookie, [pending]), { _csrf: csrf, code });
+      csrfCookie = mergeCookies(csrfCookie, res.headers.getSetCookie());
+      csrf = res.headers.get('x-csrf-token') || csrf;
+      return res;
     };
 
     const code = generateTotpCode(secret);

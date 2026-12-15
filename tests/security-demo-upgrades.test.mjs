@@ -47,12 +47,25 @@ function captureCookie(fn, ...args) {
   return header;
 }
 
+function mergeCookies(current = '', setCookies = []) {
+  const jar = new Map();
+  for (const part of String(current || '').split(';').map((s) => s.trim()).filter(Boolean)) {
+    const idx = part.indexOf('=');
+    if (idx > 0) jar.set(part.slice(0, idx), part.slice(idx + 1));
+  }
+  for (const sc of setCookies) {
+    const pair = String(sc || '').split(';')[0].trim();
+    const idx = pair.indexOf('=');
+    if (idx > 0) jar.set(pair.slice(0, idx), pair.slice(idx + 1));
+  }
+  return Array.from(jar.entries()).map(([k, v]) => `${k}=${v}`).join('; ');
+}
+
 async function getCsrf(path, ip, cookie = '') {
   const res = await fetch(`${baseUrl}${path}`, { headers: { 'cf-connecting-ip': ip, cookie } });
   const html = await res.text();
   const csrf = html.match(/name="_csrf"\s+value="([^"]+)"/)?.[1] || html.match(/name="csrf-token"\s+content="([^"]+)"/)?.[1];
-  const setCookies = res.headers.getSetCookie().map((c) => c.split(';')[0]);
-  return { csrf, cookie: [cookie, ...setCookies].filter(Boolean).join('; ') };
+  return { csrf, cookie: mergeCookies(cookie, res.headers.getSetCookie()) };
 }
 
 // Tiny CBOR encoder strictly for test fixture generation (WebAuthn attestationObject + COSE EC2 key)
@@ -244,33 +257,29 @@ test('E-Ticket QR carries HMAC-SHA256 signature; forgery & duplicate check-in ar
   await db.collection('Users').insertOne(adminDoc);
   const admCookie = captureCookie(signAdminSession, adminDoc);
   const ip = freshIp();
-  const { csrf, cookie } = await getCsrf('/admin/verify-ticket', ip, admCookie);
-
-  const postVerify = (qrPayload) => fetch(`${baseUrl}/admin/verify-ticket`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/x-www-form-urlencoded', cookie, 'cf-connecting-ip': ip },
-    body: new URLSearchParams({ _csrf: csrf, qrPayload }).toString()
-  }).then((r) => r.text());
+  let { csrf, cookie } = await getCsrf('/admin/verify-ticket', ip, admCookie);
+  const postFormCsrf = async (path, fields = {}) => {
+    const res = await fetch(`${baseUrl}${path}`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', cookie, 'cf-connecting-ip': ip },
+      body: new URLSearchParams({ _csrf: csrf, ...fields }).toString()
+    });
+    cookie = mergeCookies(cookie, res.headers.getSetCookie());
+    csrf = res.headers.get('x-csrf-token') || csrf;
+    return res;
+  };
+  const postVerify = (qrPayload) => postFormCsrf('/admin/verify-ticket', { qrPayload }).then((r) => r.text());
 
   assert.ok((await postVerify(signed.payload)).includes('HỢP LỆ'));
   assert.ok((await postVerify(forged)).includes('GIẢ MẠO'));
 
   // First check-in succeeds
-  const ci1 = await fetch(`${baseUrl}/admin/verify-ticket/checkin/${bookingId}`, {
-    method: 'POST',
-    redirect: 'manual',
-    headers: { 'content-type': 'application/x-www-form-urlencoded', cookie, 'cf-connecting-ip': ip },
-    body: new URLSearchParams({ _csrf: csrf }).toString()
-  });
+  const ci1 = await postFormCsrf(`/admin/verify-ticket/checkin/${bookingId}`);
   assert.match(ci1.headers.get('location') || '', /msg=checked_in/);
 
   // Second check-in is blocked (anti-reuse)
-  const ci2 = await fetch(`${baseUrl}/admin/verify-ticket/checkin/${bookingId}`, {
-    method: 'POST',
-    redirect: 'manual',
-    headers: { 'content-type': 'application/x-www-form-urlencoded', cookie, 'cf-connecting-ip': ip },
-    body: new URLSearchParams({ _csrf: csrf }).toString()
-  });
+  const ci2 = await postFormCsrf(`/admin/verify-ticket/checkin/${bookingId}`);
   assert.match(ci2.headers.get('location') || '', /msg=already_checked_in/);
   assert.ok((await postVerify(signed.payload)).includes('ĐÃ ĐƯỢC CHECK-IN'));
 });
@@ -303,8 +312,7 @@ test('Active Session Manager lets Device A revoke ONLY Device B while Device A s
       body: new URLSearchParams({ _csrf: csrf, email, password: PASS }).toString()
     });
     assert.equal(res.status, 302);
-    const authCookie = res.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
-    return { ip, cookie: [cookie, authCookie].filter(Boolean).join('; ') };
+    return { ip, cookie: mergeCookies(cookie, res.headers.getSetCookie()) };
   }
 
   const devA = await loginDevice('Mozilla/5.0 (Windows NT 10.0) Chrome/131.0 Safari/537.36');
@@ -366,15 +374,21 @@ test('FIDO2 Passkey: register ECDSA P-256, reject phishing origin, passwordless 
     headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: loginForm.cookie, 'cf-connecting-ip': ip },
     body: new URLSearchParams({ _csrf: loginForm.csrf, email, password: PASS }).toString()
   });
-  const sessCookie = [loginForm.cookie, ...loginRes.headers.getSetCookie().map((c) => c.split(';')[0])].join('; ');
-  const { csrf, cookie } = await getCsrf('/portal?tab=profile', ip, sessCookie);
+  const sessCookie = mergeCookies(loginForm.cookie, loginRes.headers.getSetCookie());
+  let { csrf, cookie } = await getCsrf('/portal?tab=profile', ip, sessCookie);
+  const postJsonAuthed = async (path, payload) => {
+    const res = await fetch(`${baseUrl}${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json', 'x-csrf-token': csrf, cookie, 'cf-connecting-ip': ip },
+      body: JSON.stringify(payload)
+    });
+    cookie = mergeCookies(cookie, res.headers.getSetCookie());
+    csrf = res.headers.get('x-csrf-token') || csrf;
+    return res;
+  };
 
   // 1) Request registration options
-  const optRes = await fetch(`${baseUrl}/portal/passkeys/register/options`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', accept: 'application/json', 'x-csrf-token': csrf, cookie, 'cf-connecting-ip': ip },
-    body: '{}'
-  });
+  const optRes = await postJsonAuthed('/portal/passkeys/register/options', {});
   assert.equal(optRes.status, 200);
   const { challengeId, publicKey } = await optRes.json();
   const origin = baseUrl;
@@ -387,67 +401,53 @@ test('FIDO2 Passkey: register ECDSA P-256, reject phishing origin, passwordless 
 
   // 3) Genuine registration verify
   const fixtures = buildTestPasskeyFixtures({ rpId, origin, challenge: publicKey.challenge, credIdBuf, signCount: 1 });
-  const verRes = await fetch(`${baseUrl}/portal/passkeys/register/verify`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', accept: 'application/json', 'x-csrf-token': csrf, cookie, 'cf-connecting-ip': ip },
-    body: JSON.stringify({ challengeId, deviceName: 'Windows Hello QA', response: fixtures.regResponse })
-  });
+  const verRes = await postJsonAuthed('/portal/passkeys/register/verify', { challengeId, deviceName: 'Windows Hello QA', response: fixtures.regResponse });
   assert.equal(verRes.status, 200);
   assert.equal((await verRes.json()).ok, true);
 
   // 4) Passwordless login via Passkey (fresh browser with no auth cookie)
   const ip2 = freshIp();
   const anon = await getCsrf('/auth/login', ip2);
-  const authOpt = await (await fetch(`${baseUrl}/auth/passkey/login/options`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', accept: 'application/json', 'x-csrf-token': anon.csrf, cookie: anon.cookie, 'cf-connecting-ip': ip2 },
-    body: JSON.stringify({ email })
-  })).json();
+  const postJsonAnon = async (path, payload) => {
+    const res = await fetch(`${baseUrl}${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json', 'x-csrf-token': anon.csrf, cookie: anon.cookie, 'cf-connecting-ip': ip2 },
+      body: JSON.stringify(payload)
+    });
+    anon.cookie = mergeCookies(anon.cookie, res.headers.getSetCookie());
+    anon.csrf = res.headers.get('x-csrf-token') || anon.csrf;
+    return res;
+  };
+  const authOpt = await (await postJsonAnon('/auth/passkey/login/options', { email })).json();
   assert.equal(authOpt.publicKey.allowCredentials.length, 1);
 
-  const authVerRes = await fetch(`${baseUrl}/auth/passkey/login/verify`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', accept: 'application/json', 'x-csrf-token': anon.csrf, cookie: anon.cookie, 'cf-connecting-ip': ip2 },
-    body: JSON.stringify({
-      challengeId: authOpt.challengeId,
-      credentialId: fixtures.credentialId,
-      response: fixtures.makeAssertion(authOpt.publicKey.challenge, 2)
-    })
+  const authVerRes = await postJsonAnon('/auth/passkey/login/verify', {
+    challengeId: authOpt.challengeId,
+    credentialId: fixtures.credentialId,
+    response: fixtures.makeAssertion(authOpt.publicKey.challenge, 2)
   });
   assert.equal(authVerRes.status, 200);
   const authBody = await authVerRes.json();
   assert.equal(authBody.ok, true);
   assert.equal(authBody.redirect, '/portal');
-  const pkCookie = authVerRes.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+  const pkCookie = mergeCookies('', authVerRes.headers.getSetCookie());
   assert.equal((await fetch(`${baseUrl}/portal`, { redirect: 'manual', headers: { cookie: pkCookie, 'cf-connecting-ip': ip2 } })).status, 200);
 
   // 5) Clone detection: signCount did NOT increase (2 <= 2) -> rejected!
-  const authOpt2 = await (await fetch(`${baseUrl}/auth/passkey/login/options`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', accept: 'application/json', 'x-csrf-token': anon.csrf, cookie: anon.cookie, 'cf-connecting-ip': ip2 },
-    body: JSON.stringify({ email })
-  })).json();
-  const cloneRes = await fetch(`${baseUrl}/auth/passkey/login/verify`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', accept: 'application/json', 'x-csrf-token': anon.csrf, cookie: anon.cookie, 'cf-connecting-ip': ip2 },
-    body: JSON.stringify({
-      challengeId: authOpt2.challengeId,
-      credentialId: fixtures.credentialId,
-      response: fixtures.makeAssertion(authOpt2.publicKey.challenge, 2)
-    })
+  const authOpt2 = await (await postJsonAnon('/auth/passkey/login/options', { email })).json();
+  const cloneRes = await postJsonAnon('/auth/passkey/login/verify', {
+    challengeId: authOpt2.challengeId,
+    credentialId: fixtures.credentialId,
+    response: fixtures.makeAssertion(authOpt2.publicKey.challenge, 2)
   });
   assert.equal(cloneRes.status, 401);
   assert.match((await cloneRes.json()).error, /sao chép|signCount/i);
 
   // 6) Challenge anti-replay: reusing authOpt2.challengeId fails
-  const replayRes = await fetch(`${baseUrl}/auth/passkey/login/verify`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', accept: 'application/json', 'x-csrf-token': anon.csrf, cookie: anon.cookie, 'cf-connecting-ip': ip2 },
-    body: JSON.stringify({
-      challengeId: authOpt2.challengeId,
-      credentialId: fixtures.credentialId,
-      response: fixtures.makeAssertion(authOpt2.publicKey.challenge, 3)
-    })
+  const replayRes = await postJsonAnon('/auth/passkey/login/verify', {
+    challengeId: authOpt2.challengeId,
+    credentialId: fixtures.credentialId,
+    response: fixtures.makeAssertion(authOpt2.publicKey.challenge, 3)
   });
   assert.equal(replayRes.status, 400);
   assert.equal(verifyAuthentication({ expectedChallenge: 'x', expectedOrigin: origin, expectedRpId: rpId, response: null, credential: null }).ok, false);

@@ -1,10 +1,15 @@
 <%- include('../partials/public-header') %>
 <%
   const totalAmt = h.toNumber(booking.totalAmount, 0);
+  const paidAmt = typeof paidAmount === 'number' ? paidAmount : Math.max(0, h.toNumber(booking.paidAmount, 0));
+  const remBalance = typeof balanceDue === 'number' ? balanceDue : Math.max(0, totalAmt - paidAmt);
+  const balanceMode = typeof isBalancePayment === 'boolean' ? isBalancePayment : false;
+  const alreadyPaid = typeof isAlreadyPaid === 'boolean' ? isAlreadyPaid : false;
+  const cancelled = typeof isCancelled === 'boolean' ? isCancelled : false;
   const dep30 = typeof deposit30Amount === 'number' ? deposit30Amount : (Math.round((totalAmt * 0.3) / 1000) * 1000);
   const rem70 = typeof balanceAfterDeposit === 'number' ? balanceAfterDeposit : Math.max(0, totalAmt - dep30);
-  const initPlan = typeof defaultPlan === 'string' && defaultPlan === 'Deposit30' ? 'Deposit30' : 'Full100';
-  const initDue = initPlan === 'Deposit30' ? dep30 : totalAmt;
+  const initPlan = balanceMode ? 'Balance' : (typeof defaultPlan === 'string' && defaultPlan === 'Deposit30' ? 'Deposit30' : 'Full100');
+  const initDue = balanceMode ? remBalance : (initPlan === 'Deposit30' ? dep30 : totalAmt);
 %>
 
 <!-- Stepper -->
@@ -45,12 +50,43 @@
           </div>
         <% } %>
 
+        <% if (alreadyPaid) { %>
+          <div class="mt-5 rounded-lg border border-emerald-200 bg-emerald-50 p-5 text-[13.5px] text-emerald-900">
+            <p class="font-bold text-[15px]">Đơn đặt tour #<%= booking.bookingCode %> đã thanh toán đầy đủ (<%= h.formatVnd(totalAmt) %>)</p>
+            <p class="mt-1 text-emerald-800">Bạn không cần thanh toán thêm. Vé điện tử có mã QR ký số và Hóa đơn VAT của bạn đã sẵn sàng.</p>
+            <div class="mt-4 flex flex-wrap gap-2.5">
+              <a href="/booking/eticket/<%= booking._id %>" target="_blank" class="rounded-md bg-brand px-4 py-2 text-[13px] font-semibold text-white hover:bg-brand-hover">Mở Vé điện tử</a>
+              <a href="/booking/invoice/<%= booking._id %>" target="_blank" class="rounded-md border border-emerald-300 bg-white px-4 py-2 text-[13px] font-semibold text-emerald-900 hover:bg-emerald-100">Xem Hóa đơn VAT</a>
+              <a href="/booking/success/<%= booking._id %>" class="rounded-md border border-line bg-white px-4 py-2 text-[13px] font-semibold text-ink-secondary hover:text-ink-primary">Trang xác nhận</a>
+            </div>
+          </div>
+        <% } else if (cancelled) { %>
+          <div class="mt-5 rounded-lg border border-red-200 bg-red-50 p-5 text-[13.5px] text-red-900">
+            <p class="font-bold text-[15px]">Đơn đặt tour #<%= booking.bookingCode %> đã bị hủy / hoàn tiền</p>
+            <p class="mt-1 text-red-800">Đơn hàng này không còn hiệu lực thanh toán. Vui lòng đặt chuyến khởi hành mới hoặc liên hệ Hotline 1900 1808.</p>
+            <div class="mt-4">
+              <a href="/tours" class="inline-flex rounded-md bg-brand px-4 py-2 text-[13px] font-semibold text-white hover:bg-brand-hover">Xem các tour khác</a>
+            </div>
+          </div>
+        <% } else { %>
         <form method="post" action="/booking/pay/<%= booking._id %>" class="mt-5 space-y-5">
           <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
 
-          <!-- Step A: Payment Plan (Full 100% vs 30% Deposit) -->
+          <!-- Step A: Payment Plan (Balance 70% OR Full 100% vs 30% Deposit) -->
           <div>
-            <p class="text-[14px] font-bold text-ink-primary"><%= t('1. Chọn hình thức thanh toán', '1. Choose Payment Option') %></p>
+            <p class="text-[14px] font-bold text-ink-primary"><%= balanceMode ? t('1. Thanh toán số dư còn lại', '1. Pay Remaining Balance') : t('1. Chọn hình thức thanh toán', '1. Choose Payment Option') %></p>
+            <% if (balanceMode) { %>
+              <input type="hidden" name="paymentPlan" value="Balance" />
+              <div class="mt-2.5 rounded-lg border border-brand bg-brand-tint/40 p-4">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p class="text-[13.5px] font-bold text-ink-primary">Thanh toán phần còn lại (tất toán 100%)</p>
+                    <p class="mt-0.5 text-[12px] text-ink-secondary">Bạn đã đặt cọc <strong class="tabular-nums text-emerald-700"><%= h.formatVnd(paidAmt) %></strong> trên tổng đơn <strong class="tabular-nums"><%= h.formatVnd(totalAmt) %></strong>.</p>
+                  </div>
+                  <p class="text-[18px] font-extrabold text-cta tabular-nums"><%= h.formatVnd(remBalance) %></p>
+                </div>
+              </div>
+            <% } else { %>
             <div class="mt-2.5 grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label class="flex cursor-pointer items-start gap-3 rounded-lg border <%= initPlan === 'Full100' ? 'border-brand bg-brand-tint/40' : 'border-line' %> p-3.5 hover:border-brand transition-colors">
                 <input type="radio" name="paymentPlan" value="Full100" <%= initPlan === 'Full100' ? 'checked' : '' %> class="mt-1 text-brand focus:ring-brand" />
@@ -72,6 +108,7 @@
                 </div>
               </label>
             </div>
+            <% } %>
           </div>
 
           <!-- Step B: Payment Method -->
@@ -145,6 +182,7 @@
             </button>
           </div>
         </form>
+        <% } %>
       </div>
     </div>
 
@@ -191,11 +229,17 @@
             <dt class="font-bold text-ink-primary"><%= t('Tổng giá trị đơn', 'Order Total') %></dt>
             <dd class="font-extrabold text-ink-primary tabular-nums"><%= h.formatVnd(totalAmt) %></dd>
           </div>
+          <% if (paidAmt > 0) { %>
+            <div class="flex justify-between text-[13px] text-emerald-700">
+              <dt>Đã thanh toán / đặt cọc</dt>
+              <dd class="font-semibold tabular-nums">-<%= h.formatVnd(paidAmt) %></dd>
+            </div>
+          <% } %>
           <div class="flex justify-between rounded bg-cta-light px-3 py-2 text-[14px]">
-            <dt class="font-bold text-cta">Thanh toán đợt này</dt>
+            <dt class="font-bold text-cta"><%= balanceMode ? 'Số dư cần thanh toán' : 'Thanh toán đợt này' %></dt>
             <dd id="sidebar-due-now" class="font-extrabold text-cta tabular-nums"><%= h.formatVnd(initDue) %></dd>
           </div>
-          <div id="sidebar-balance-row" class="<%= initPlan === 'Deposit30' ? '' : 'hidden ' %>flex justify-between text-[12.5px] text-ink-secondary">
+          <div id="sidebar-balance-row" class="<%= (!balanceMode && initPlan === 'Deposit30') ? '' : 'hidden ' %>flex justify-between text-[12.5px] text-ink-secondary">
             <dt>Còn lại (trước ngày đi 3 ngày)</dt>
             <dd id="sidebar-balance-amt" class="font-semibold tabular-nums"><%= h.formatVnd(rem70) %></dd>
           </div>
@@ -219,9 +263,9 @@
     radios.forEach((r) => {
       r.addEventListener('change', () => {
         const isDep = r.value === 'Deposit30' && r.checked;
-        btnAmt.textContent = fmt(isDep ? dep30 : totalAmt);
-        dueNow.textContent = fmt(isDep ? dep30 : totalAmt);
-        balRow.classList.toggle('hidden', !isDep);
+        if (btnAmt) btnAmt.textContent = fmt(isDep ? dep30 : totalAmt);
+        if (dueNow) dueNow.textContent = fmt(isDep ? dep30 : totalAmt);
+        if (balRow) balRow.classList.toggle('hidden', !isDep);
       });
     });
   })();

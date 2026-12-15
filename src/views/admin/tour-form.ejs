@@ -5,18 +5,33 @@
   const curCity = tour?.destination?.city || tour?.city || '';
   const curRegion = tour?.destination?.region || tour?.region || 'Miền Trung';
   const curAdultPrice = h.toNumber(tour?.price?.adult ?? tour?.adultPrice, 3500000);
+  const curChildPrice = h.toNumber(tour?.price?.child ?? tour?.childPrice, Math.round(curAdultPrice * 0.7));
+  const curInfantPrice = h.toNumber(tour?.price?.infant ?? tour?.infantPrice, Math.round(curAdultPrice * 0.2));
+  const curSingleSupp = h.toNumber(tour?.price?.singleSupplement ?? tour?.singleSupplement, Math.round(curAdultPrice * 0.25));
   const curDiscount = h.toNumber(tour?.price?.discount ?? tour?.discount, 0);
   const curDays = h.toNumber(tour?.duration?.days ?? tour?.days, 3);
   const curNights = h.toNumber(tour?.duration?.nights ?? tour?.nights, 2);
   const curMax = h.toNumber(tour?.maxParticipants, 24);
+  const curMinGroup = h.toNumber(tour?.minGroupSize, 6);
   const curStatus = tour?.status || 'Active';
-  const curImg = (Array.isArray(tour?.images) && tour.images[0]) || tour?.imageUrl || '';
+  const existingImages = Array.isArray(tour?.images) ? tour.images.filter((u) => typeof u === 'string') : [];
+  const curImg = existingImages[0] || tour?.imageUrl || '';
+  const extraGallery = existingImages.slice(1).join('\n');
+  const curHighlights = Array.isArray(tour?.highlights) ? tour.highlights.join('\n') : '';
+  const curInclusions = Array.isArray(tour?.generatedInclusions) ? tour.generatedInclusions.join('\n') : '';
+  const curExclusions = Array.isArray(tour?.generatedExclusions) ? tour.generatedExclusions.join('\n') : '';
+  const curCancelSummary = tour?.cancellationPolicy?.summary || 'Miễn phí hủy hoặc đổi ngày trước 48 giờ so với giờ khởi hành.';
+  const curFreeCancel = tour?.cancellationPolicy ? Boolean(tour.cancellationPolicy.isFreeCancellation) : true;
+  const curSchedule = Array.isArray(tour?.schedule) && tour.schedule.length > 0
+    ? tour.schedule
+    : [{ day: 1, title: '', description: '' }];
+  const curDepartures = Array.isArray(tour?.departures) ? tour.departures : [];
 %>
 
 <div class="mb-4 flex items-center justify-between">
   <div>
     <h1 class="text-[19px] font-bold tracking-tight text-ink"><%= isEdit ? 'Chỉnh sửa sản phẩm tour' : 'Tạo sản phẩm tour mới' %></h1>
-    <p class="mt-0.5 text-[12px] text-ink-muted">Cập nhật thông tin hiển thị, giá bán và trạng thái mở bán của chương trình tour.</p>
+    <p class="mt-0.5 text-[12px] text-ink-muted">Cấu hình giá theo độ tuổi, lịch khởi hành, lịch trình từng ngày, ảnh thư viện và chính sách dịch vụ.</p>
   </div>
   <a href="/admin/tours" class="rounded border border-hairline bg-white px-3 py-1.5 text-[12px] font-medium text-ink-secondary hover:text-ink">&larr; Danh sách tour</a>
 </div>
@@ -25,78 +40,187 @@
   <div class="mb-4 rounded border border-red-200 bg-red-50 px-3.5 py-2.5 text-[12.5px] font-medium text-red-700"><%= error %></div>
 <% } %>
 
-<form method="post" action="<%= actionUrl %>" class="max-w-[920px] space-y-5 rounded border border-hairline bg-white p-5">
+<form method="post" action="<%= actionUrl %>" class="max-w-[980px] space-y-6 rounded border border-hairline bg-white p-5">
   <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+  <input type="hidden" name="departuresSubmitted" value="1" />
 
-  <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
-    <div class="md:col-span-2">
-      <label class="block text-[12px] font-semibold text-ink">Tên tour <span class="text-red-600">*</span></label>
-      <input name="name" type="text" required value="<%= tour?.name || '' %>" placeholder="VD: Đà Nẵng – Bà Nà Hills – Hội An 4N3Đ" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px] focus:border-[#0052CC] focus:ring-1 focus:ring-[#0052CC]" />
-    </div>
+  <!-- 1. Thông tin cơ bản & Bảng giá -->
+  <div>
+    <h2 class="border-b border-hairline pb-2 text-[14px] font-semibold text-ink">1. Thông tin cơ bản &amp; Bảng giá</h2>
+    <div class="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+      <div class="md:col-span-2">
+        <label class="block text-[12px] font-semibold text-ink">Tên tour <span class="text-red-600">*</span></label>
+        <input name="name" type="text" required value="<%= tour?.name || '' %>" placeholder="VD: Đà Nẵng – Bà Nà Hills – Hội An 4N3Đ" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px] focus:border-[#0052CC] focus:ring-1 focus:ring-[#0052CC]" />
+      </div>
 
-    <div>
-      <label class="block text-[12px] font-semibold text-ink">Thành phố / Điểm đến <span class="text-red-600">*</span></label>
-      <input name="city" type="text" required value="<%= curCity %>" placeholder="Đà Nẵng" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px]" />
-    </div>
-
-    <div>
-      <label class="block text-[12px] font-semibold text-ink">Vùng miền</label>
-      <select name="region" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px]">
-        <% ['Miền Bắc', 'Miền Trung', 'Miền Nam', 'Tây Nguyên', 'Phú Quốc & Đảo'].forEach((r) => { %>
-          <option value="<%= r %>" <%= curRegion === r ? 'selected' : '' %>><%= r %></option>
-        <% }) %>
-      </select>
-    </div>
-
-    <div>
-      <label class="block text-[12px] font-semibold text-ink">Giá người lớn (VND) <span class="text-red-600">*</span></label>
-      <input name="adultPrice" type="number" min="100000" step="10000" required value="<%= curAdultPrice %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px] tabular-nums" />
-    </div>
-
-    <div>
-      <label class="block text-[12px] font-semibold text-ink">Giảm giá (%)</label>
-      <input name="discount" type="number" min="0" max="80" value="<%= curDiscount %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px] tabular-nums" />
-    </div>
-
-    <div class="grid grid-cols-3 gap-3">
       <div>
-        <label class="block text-[12px] font-semibold text-ink">Số ngày</label>
-        <input name="days" type="number" min="1" max="30" value="<%= curDays %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px] tabular-nums" />
+        <label class="block text-[12px] font-semibold text-ink">Thành phố / Điểm đến <span class="text-red-600">*</span></label>
+        <input name="city" type="text" required value="<%= curCity %>" placeholder="Đà Nẵng" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px]" />
+      </div>
+
+      <div>
+        <label class="block text-[12px] font-semibold text-ink">Vùng miền</label>
+        <select name="region" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px]">
+          <% ['Miền Bắc', 'Miền Trung', 'Miền Nam', 'Tây Nguyên', 'Phú Quốc & Đảo'].forEach((r) => { %>
+            <option value="<%= r %>" <%= curRegion === r ? 'selected' : '' %>><%= r %></option>
+          <% }) %>
+        </select>
+      </div>
+
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block text-[12px] font-semibold text-ink">Giá người lớn (VND) *</label>
+          <input name="adultPrice" type="number" min="100000" step="10000" required value="<%= curAdultPrice %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px] tabular-nums" />
+        </div>
+        <div>
+          <label class="block text-[12px] font-semibold text-ink">Giá trẻ em (2–11t)</label>
+          <input name="childPrice" type="number" min="0" step="10000" value="<%= curChildPrice %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px] tabular-nums" />
+        </div>
+      </div>
+
+      <div class="grid grid-cols-3 gap-3">
+        <div>
+          <label class="block text-[12px] font-semibold text-ink">Giá em bé (&lt;2t)</label>
+          <input name="infantPrice" type="number" min="0" step="10000" value="<%= curInfantPrice %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-2.5 py-2 text-[13px] tabular-nums" />
+        </div>
+        <div>
+          <label class="block text-[12px] font-semibold text-ink">Phụ thu phòng đơn</label>
+          <input name="singleSupplement" type="number" min="0" step="10000" value="<%= curSingleSupp %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-2.5 py-2 text-[13px] tabular-nums" />
+        </div>
+        <div>
+          <label class="block text-[12px] font-semibold text-ink">Giảm giá (%)</label>
+          <input name="discount" type="number" min="0" max="80" value="<%= curDiscount %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-2.5 py-2 text-[13px] tabular-nums" />
+        </div>
+      </div>
+
+      <div class="grid grid-cols-4 gap-3">
+        <div>
+          <label class="block text-[12px] font-semibold text-ink">Số ngày</label>
+          <input name="days" type="number" min="1" max="30" value="<%= curDays %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-2.5 py-2 text-[13px] tabular-nums" />
+        </div>
+        <div>
+          <label class="block text-[12px] font-semibold text-ink">Số đêm</label>
+          <input name="nights" type="number" min="0" max="30" value="<%= curNights %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-2.5 py-2 text-[13px] tabular-nums" />
+        </div>
+        <div>
+          <label class="block text-[12px] font-semibold text-ink">Chỗ tối đa</label>
+          <input name="maxParticipants" type="number" min="1" max="200" value="<%= curMax %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-2.5 py-2 text-[13px] tabular-nums" />
+        </div>
+        <div>
+          <label class="block text-[12px] font-semibold text-ink">Đoàn tối thiểu</label>
+          <input name="minGroupSize" type="number" min="2" max="50" value="<%= curMinGroup %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-2.5 py-2 text-[13px] tabular-nums" />
+        </div>
+      </div>
+
+      <div>
+        <label class="block text-[12px] font-semibold text-ink">Trạng thái phát hành</label>
+        <select name="status" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px]">
+          <option value="Active" <%= curStatus === 'Active' ? 'selected' : '' %>>Mở bán (Active)</option>
+          <option value="ComingSoon" <%= curStatus === 'ComingSoon' ? 'selected' : '' %>>Sắp mở bán (ComingSoon)</option>
+          <option value="SoldOut" <%= curStatus === 'SoldOut' ? 'selected' : '' %>>Hết chỗ (SoldOut)</option>
+          <option value="Draft" <%= curStatus === 'Draft' ? 'selected' : '' %>>Bản nháp (Draft)</option>
+          <option value="Hidden" <%= curStatus === 'Hidden' ? 'selected' : '' %>>Đang ẩn (Hidden)</option>
+        </select>
+      </div>
+
+      <div class="md:col-span-2">
+        <label class="block text-[12px] font-semibold text-ink">Ảnh đại diện chính (HTTPS)</label>
+        <input name="imageUrl" type="url" value="<%= curImg %>" placeholder="https://images.unsplash.com/..." class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px]" />
+      </div>
+
+      <div class="md:col-span-2">
+        <label class="block text-[12px] font-semibold text-ink">Thư viện ảnh phụ (mỗi dòng 1 link HTTPS — giữ nguyên album nếu đã có)</label>
+        <textarea name="galleryUrls" rows="2" placeholder="https://images.unsplash.com/..." class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[12.5px] font-mono"><%= extraGallery %></textarea>
+      </div>
+
+      <div class="md:col-span-2">
+        <label class="block text-[12px] font-semibold text-ink">Mô tả ngắn</label>
+        <input name="shortDescription" type="text" value="<%= tour?.shortDescription || '' %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px]" />
+      </div>
+
+      <div class="md:col-span-2">
+        <label class="block text-[12px] font-semibold text-ink">Giới thiệu chi tiết (hỗ trợ HTML cơ bản)</label>
+        <textarea name="description" rows="4" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px]"><%= tour?.description || '' %></textarea>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. Lịch khởi hành (Departures) -->
+  <div class="border-t border-hairline pt-5">
+    <div class="flex items-center justify-between">
+      <div>
+        <h2 class="text-[14px] font-semibold text-ink">2. Lịch khởi hành &amp; Giá theo đợt</h2>
+        <p class="text-[11.5px] text-ink-muted">Quản lý ngày mở bán, giá riêng cho ngày lễ/cuối tuần, sức chứa và trưởng đoàn.</p>
+      </div>
+      <button type="button" id="add-dep-btn" class="rounded border border-[#0052CC] bg-white px-2.5 py-1 text-[12px] font-semibold text-[#0052CC] hover:bg-[#EEF4FF]">+ Thêm ngày khởi hành</button>
+    </div>
+    <div id="dep-rows" class="mt-3 space-y-2">
+      <% curDepartures.forEach((dep) => {
+        const dIso = dep?.startDate ? new Date(dep.startDate).toISOString().slice(0, 10) : '';
+      %>
+        <div class="grid grid-cols-1 gap-2 rounded border border-hairline bg-surface-rail p-2.5 sm:grid-cols-12">
+          <input name="depStartDate" type="date" value="<%= dIso %>" class="sm:col-span-3 rounded border border-[#D5DCE4] bg-white px-2 py-1.5 text-[12px] tabular-nums" />
+          <input name="depAdultPrice" type="number" min="100000" step="10000" value="<%= h.toNumber(dep.adultPrice, curAdultPrice) %>" placeholder="Giá NL" class="sm:col-span-3 rounded border border-[#D5DCE4] bg-white px-2 py-1.5 text-[12px] tabular-nums" />
+          <input name="depMaxSeats" type="number" min="4" max="200" value="<%= h.toNumber(dep.maxSeats || dep.capacity, curMax) %>" placeholder="Số chỗ" class="sm:col-span-2 rounded border border-[#D5DCE4] bg-white px-2 py-1.5 text-[12px] tabular-nums" />
+          <input name="depMinGroupSize" type="number" min="2" max="50" value="<%= h.toNumber(dep.minGroupSize, curMinGroup) %>" placeholder="Tối thiểu" class="sm:col-span-1 rounded border border-[#D5DCE4] bg-white px-2 py-1.5 text-[12px] tabular-nums" />
+          <div class="sm:col-span-3 flex gap-1.5">
+            <input name="depGuideName" type="text" value="<%= dep.guideName || '' %>" placeholder="HDV phụ trách" class="w-full rounded border border-[#D5DCE4] bg-white px-2 py-1.5 text-[12px]" />
+            <button type="button" class="hv-rm-row rounded border border-red-200 bg-white px-2 text-[12px] font-bold text-red-600 hover:bg-red-50">×</button>
+          </div>
+        </div>
+      <% }) %>
+    </div>
+  </div>
+
+  <!-- 3. Lịch trình từng ngày (Schedule) -->
+  <div class="border-t border-hairline pt-5">
+    <div class="flex items-center justify-between">
+      <div>
+        <h2 class="text-[14px] font-semibold text-ink">3. Lịch trình chi tiết từng ngày</h2>
+        <p class="text-[11.5px] text-ink-muted">Nhập tiêu đề và mô tả hoạt động cho mỗi ngày hành trình.</p>
+      </div>
+      <button type="button" id="add-day-btn" class="rounded border border-[#0052CC] bg-white px-2.5 py-1 text-[12px] font-semibold text-[#0052CC] hover:bg-[#EEF4FF]">+ Thêm ngày</button>
+    </div>
+    <div id="schedule-rows" class="mt-3 space-y-2.5">
+      <% curSchedule.forEach((item, idx) => { %>
+        <div class="rounded border border-hairline bg-surface-rail p-3 space-y-2">
+          <div class="flex items-center gap-2">
+            <span class="shrink-0 rounded bg-[#0052CC] px-2 py-0.5 text-[11px] font-bold text-white">Ngày <%= idx + 1 %></span>
+            <input name="scheduleTitle" type="text" value="<%= item.title || '' %>" placeholder="VD: Đón sân bay – Tham quan phố cổ Hội An" class="flex-1 rounded border border-[#D5DCE4] bg-white px-2.5 py-1.5 text-[12.5px]" />
+            <button type="button" class="hv-rm-row rounded border border-red-200 bg-white px-2 py-1 text-[11.5px] font-semibold text-red-600 hover:bg-red-50">Xóa</button>
+          </div>
+          <textarea name="scheduleDescription" rows="2" placeholder="Mô tả chi tiết điểm tham quan, bữa ăn, khách sạn..." class="w-full rounded border border-[#D5DCE4] bg-white px-2.5 py-1.5 text-[12.5px]"><%= item.description || '' %></textarea>
+        </div>
+      <% }) %>
+    </div>
+  </div>
+
+  <!-- 4. Điểm nổi bật, Bao gồm / Không bao gồm & Chính sách hủy -->
+  <div class="border-t border-hairline pt-5">
+    <h2 class="text-[14px] font-semibold text-ink">4. Hạng mục dịch vụ &amp; Chính sách hoàn hủy</h2>
+    <div class="mt-3 grid grid-cols-1 gap-4 md:grid-cols-3">
+      <div>
+        <label class="block text-[12px] font-semibold text-ink">Điểm nổi bật (mỗi dòng 1 ý)</label>
+        <textarea name="highlights" rows="4" class="mt-1 w-full rounded border border-[#D5DCE4] px-2.5 py-1.5 text-[12.5px]"><%= curHighlights %></textarea>
       </div>
       <div>
-        <label class="block text-[12px] font-semibold text-ink">Số đêm</label>
-        <input name="nights" type="number" min="0" max="30" value="<%= curNights %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px] tabular-nums" />
+        <label class="block text-[12px] font-semibold text-ink">Giá tour bao gồm (mỗi dòng 1 ý)</label>
+        <textarea name="inclusions" rows="4" class="mt-1 w-full rounded border border-[#D5DCE4] px-2.5 py-1.5 text-[12.5px]"><%= curInclusions %></textarea>
       </div>
       <div>
-        <label class="block text-[12px] font-semibold text-ink">Số chỗ tối đa</label>
-        <input name="maxParticipants" type="number" min="1" max="200" value="<%= curMax %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px] tabular-nums" />
+        <label class="block text-[12px] font-semibold text-ink">Không bao gồm (mỗi dòng 1 ý)</label>
+        <textarea name="exclusions" rows="4" class="mt-1 w-full rounded border border-[#D5DCE4] px-2.5 py-1.5 text-[12.5px]"><%= curExclusions %></textarea>
       </div>
     </div>
-
-    <div>
-      <label class="block text-[12px] font-semibold text-ink">Trạng thái phát hành</label>
-      <select name="status" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px]">
-        <option value="Active" <%= curStatus === 'Active' ? 'selected' : '' %>>Mở bán (Active)</option>
-        <option value="ComingSoon" <%= curStatus === 'ComingSoon' ? 'selected' : '' %>>Sắp mở bán (ComingSoon)</option>
-        <option value="SoldOut" <%= curStatus === 'SoldOut' ? 'selected' : '' %>>Hết chỗ (SoldOut)</option>
-        <option value="Draft" <%= curStatus === 'Draft' ? 'selected' : '' %>>Bản nháp (Draft)</option>
-        <option value="Hidden" <%= curStatus === 'Hidden' ? 'selected' : '' %>>Đang ẩn (Hidden)</option>
-      </select>
-    </div>
-
-    <div class="md:col-span-2">
-      <label class="block text-[12px] font-semibold text-ink">Đường dẫn ảnh đại diện (HTTPS)</label>
-      <input name="imageUrl" type="url" value="<%= curImg %>" placeholder="https://images.unsplash.com/..." class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px]" />
-    </div>
-
-    <div class="md:col-span-2">
-      <label class="block text-[12px] font-semibold text-ink">Mô tả ngắn</label>
-      <input name="shortDescription" type="text" value="<%= tour?.shortDescription || '' %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px]" />
-    </div>
-
-    <div class="md:col-span-2">
-      <label class="block text-[12px] font-semibold text-ink">Giới thiệu chi tiết (hỗ trợ HTML cơ bản)</label>
-      <textarea name="description" rows="5" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-2 text-[13px]"><%= tour?.description || '' %></textarea>
+    <div class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3 items-center">
+      <div class="sm:col-span-2">
+        <label class="block text-[12px] font-semibold text-ink">Tóm tắt chính sách hủy / đổi lịch</label>
+        <input name="cancellationSummary" type="text" value="<%= curCancelSummary %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-3 py-1.5 text-[12.5px]" />
+      </div>
+      <label class="mt-4 inline-flex items-center gap-2 text-[12.5px] font-medium text-ink-secondary">
+        <input type="checkbox" name="isFreeCancellation" value="true" <%= curFreeCancel ? 'checked' : '' %> class="rounded border-[#D5DCE4] text-[#0052CC]" />
+        <span>Hỗ trợ miễn phí hủy trước 48h</span>
+      </label>
     </div>
   </div>
 
@@ -105,5 +229,57 @@
     <button type="submit" class="rounded bg-[#0052CC] px-4 py-2 text-[12.5px] font-semibold text-white hover:bg-[#0747A6]"><%= isEdit ? 'Lưu thay đổi' : 'Tạo sản phẩm tour' %></button>
   </div>
 </form>
+
+<script nonce="<%= cspNonce %>">
+  (function () {
+    function bindRemove(scope) {
+      scope.querySelectorAll('.hv-rm-row').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const item = btn.closest('.space-y-2, .grid');
+          if (item) item.remove();
+        });
+      });
+    }
+    bindRemove(document);
+
+    const depContainer = document.getElementById('dep-rows');
+    const addDepBtn = document.getElementById('add-dep-btn');
+    if (addDepBtn && depContainer) {
+      addDepBtn.addEventListener('click', () => {
+        if (depContainer.children.length >= 24) return;
+        const row = document.createElement('div');
+        row.className = 'grid grid-cols-1 gap-2 rounded border border-hairline bg-surface-rail p-2.5 sm:grid-cols-12';
+        row.innerHTML = ''
+          + '<input name="depStartDate" type="date" class="sm:col-span-3 rounded border border-[#D5DCE4] bg-white px-2 py-1.5 text-[12px] tabular-nums" />'
+          + '<input name="depAdultPrice" type="number" min="100000" step="10000" value="<%= curAdultPrice %>" placeholder="Giá NL" class="sm:col-span-3 rounded border border-[#D5DCE4] bg-white px-2 py-1.5 text-[12px] tabular-nums" />'
+          + '<input name="depMaxSeats" type="number" min="4" max="200" value="<%= curMax %>" placeholder="Số chỗ" class="sm:col-span-2 rounded border border-[#D5DCE4] bg-white px-2 py-1.5 text-[12px] tabular-nums" />'
+          + '<input name="depMinGroupSize" type="number" min="2" max="50" value="<%= curMinGroup %>" placeholder="Tối thiểu" class="sm:col-span-1 rounded border border-[#D5DCE4] bg-white px-2 py-1.5 text-[12px] tabular-nums" />'
+          + '<div class="sm:col-span-3 flex gap-1.5"><input name="depGuideName" type="text" placeholder="HDV phụ trách" class="w-full rounded border border-[#D5DCE4] bg-white px-2 py-1.5 text-[12px]" /><button type="button" class="hv-rm-row rounded border border-red-200 bg-white px-2 text-[12px] font-bold text-red-600 hover:bg-red-50">×</button></div>';
+        bindRemove(row);
+        depContainer.appendChild(row);
+      });
+    }
+
+    const schedContainer = document.getElementById('schedule-rows');
+    const addDayBtn = document.getElementById('add-day-btn');
+    if (addDayBtn && schedContainer) {
+      addDayBtn.addEventListener('click', () => {
+        if (schedContainer.children.length >= 30) return;
+        const dayNum = schedContainer.children.length + 1;
+        const block = document.createElement('div');
+        block.className = 'rounded border border-hairline bg-surface-rail p-3 space-y-2';
+        block.innerHTML = ''
+          + '<div class="flex items-center gap-2">'
+          + '<span class="shrink-0 rounded bg-[#0052CC] px-2 py-0.5 text-[11px] font-bold text-white">Ngày ' + dayNum + '</span>'
+          + '<input name="scheduleTitle" type="text" placeholder="Tiêu đề lịch trình ngày ' + dayNum + '" class="flex-1 rounded border border-[#D5DCE4] bg-white px-2.5 py-1.5 text-[12.5px]" />'
+          + '<button type="button" class="hv-rm-row rounded border border-red-200 bg-white px-2 py-1 text-[11.5px] font-semibold text-red-600 hover:bg-red-50">Xóa</button>'
+          + '</div>'
+          + '<textarea name="scheduleDescription" rows="2" placeholder="Mô tả chi tiết hoạt động trong ngày..." class="w-full rounded border border-[#D5DCE4] bg-white px-2.5 py-1.5 text-[12.5px]"></textarea>';
+        bindRemove(block);
+        schedContainer.appendChild(block);
+      });
+    }
+  })();
+</script>
 
 <%- include('../partials/admin-footer') %>

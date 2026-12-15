@@ -1,11 +1,108 @@
 <%- include('../partials/admin-header') %>
+<%
+  const canManage = typeof canManagePromos === 'boolean' ? canManagePromos : false;
+  const canDelete = typeof canDeletePromos === 'boolean' ? canDeletePromos : false;
+  const allTours = Array.isArray(toursList) ? toursList : [];
+  const defaultValidTo = new Date(Date.now() + 90 * 86400000).toISOString().slice(0, 10);
+  const nowMs = Date.now();
+%>
 
 <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
   <div>
-    <h1 class="text-[19px] font-bold tracking-tight text-ink">Chiến dịch & Mã khuyến mãi</h1>
-    <p class="mt-0.5 text-[12px] text-ink-muted">Tổng cộng <strong class="text-ink tabular-nums"><%= totalItems %></strong> mã giảm giá đồng bộ với cổng đặt tour trực tuyến.</p>
+    <h1 class="text-[19px] font-bold tracking-tight text-ink">Chiến dịch &amp; Mã khuyến mãi</h1>
+    <p class="mt-0.5 text-[12px] text-ink-muted">Tổng cộng <strong class="text-ink tabular-nums"><%= totalItems %></strong> mã giảm giá đồng bộ trực tiếp với cổng đặt tour.</p>
   </div>
 </div>
+
+<% if (typeof notice === 'string' && notice) { %>
+  <div class="mb-4 rounded border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-[12.5px] font-medium text-emerald-800">
+    <% if (notice === 'created') { %>Đã tạo mã khuyến mãi mới và kích hoạt đồng bộ lên cổng đặt tour.
+    <% } else if (notice === 'deleted') { %>Đã xóa mã khuyến mãi thành công.
+    <% } else { %>Đã cập nhật mã khuyến mãi thành công.<% } %>
+  </div>
+<% } %>
+<% if (typeof error === 'string' && error) { %>
+  <div class="mb-4 rounded border border-red-200 bg-red-50 px-3.5 py-2 text-[12.5px] font-medium text-red-700">
+    <% if (error === 'duplicate_code') { %>Mã khuyến mãi này đã tồn tại trên hệ thống. Vui lòng chọn mã khác.
+    <% } else { %>Vui lòng nhập đầy đủ Mã (tối thiểu 3 ký tự), Tên chương trình và Mức giảm giá hợp lệ.<% } %>
+  </div>
+<% } %>
+
+<% if (canManage) { %>
+  <details class="mb-4 rounded border border-hairline bg-white p-4">
+    <summary class="cursor-pointer text-[13px] font-semibold text-[#0052CC] hover:underline">+ Tạo mã khuyến mãi mới</summary>
+    <form method="post" action="/admin/promotions/create" class="mt-3.5 grid grid-cols-1 gap-3 border-t border-hairline pt-3.5 sm:grid-cols-2 lg:grid-cols-4">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+      <div>
+        <label class="block text-[11px] font-semibold uppercase text-ink-muted">Mã ưu đãi *</label>
+        <input name="code" type="text" required placeholder="VD: HVDEMO20" class="mt-1 w-full rounded border border-[#D5DCE4] px-2.5 py-1.5 font-mono text-[12.5px] uppercase" />
+      </div>
+      <div class="sm:col-span-2">
+        <label class="block text-[11px] font-semibold uppercase text-ink-muted">Tên chương trình *</label>
+        <input name="title" type="text" required placeholder="VD: Ưu đãi giảm 20% tour hè 2026" class="mt-1 w-full rounded border border-[#D5DCE4] px-2.5 py-1.5 text-[12.5px]" />
+      </div>
+      <div>
+        <label class="block text-[11px] font-semibold uppercase text-ink-muted">Hiệu lực đến</label>
+        <input name="validTo" type="date" value="<%= defaultValidTo %>" class="mt-1 w-full rounded border border-[#D5DCE4] px-2.5 py-1.5 text-[12.5px] tabular-nums" />
+      </div>
+      <div>
+        <label class="block text-[11px] font-semibold uppercase text-ink-muted">Giảm theo % (0–80)</label>
+        <input name="discountPercentage" type="number" min="0" max="80" value="10" class="mt-1 w-full rounded border border-[#D5DCE4] px-2.5 py-1.5 text-[12.5px] tabular-nums" />
+      </div>
+      <div>
+        <label class="block text-[11px] font-semibold uppercase text-ink-muted">Giảm tiền / Trần giảm (VND)</label>
+        <input name="discountValue" type="number" min="0" step="10000" value="500000" class="mt-1 w-full rounded border border-[#D5DCE4] px-2.5 py-1.5 text-[12.5px] tabular-nums" />
+      </div>
+      <div>
+        <label class="block text-[11px] font-semibold uppercase text-ink-muted">Đơn tối thiểu (VND)</label>
+        <input name="minimumSpend" type="number" min="0" step="100000" value="2000000" class="mt-1 w-full rounded border border-[#D5DCE4] px-2.5 py-1.5 text-[12.5px] tabular-nums" />
+      </div>
+      <div>
+        <label class="block text-[11px] font-semibold uppercase text-ink-muted">Giới hạn lượt dùng</label>
+        <input name="usageLimit" type="number" min="1" max="100000" value="100" class="mt-1 w-full rounded border border-[#D5DCE4] px-2.5 py-1.5 text-[12.5px] tabular-nums" />
+      </div>
+      <div class="sm:col-span-2">
+        <label class="block text-[11px] font-semibold uppercase text-ink-muted">Áp dụng tuyến điểm (cách nhau bằng dấu phẩy, trống = toàn bộ)</label>
+        <input name="applicableDestinations" type="text" placeholder="VD: Phú Quốc, Nha Trang, Đà Nẵng" class="mt-1 w-full rounded border border-[#D5DCE4] px-2.5 py-1.5 text-[12.5px]" />
+      </div>
+      <div>
+        <label class="block text-[11px] font-semibold uppercase text-ink-muted">Số khách tối thiểu (0 = mọi nhóm)</label>
+        <input name="minGuests" type="number" min="0" max="50" value="0" class="mt-1 w-full rounded border border-[#D5DCE4] px-2.5 py-1.5 text-[12.5px] tabular-nums" />
+      </div>
+      <div>
+        <label class="block text-[11px] font-semibold uppercase text-ink-muted">Tối đa lần / khách (0 = không giới hạn)</label>
+        <input name="maxUsesPerUser" type="number" min="0" max="100" value="0" class="mt-1 w-full rounded border border-[#D5DCE4] px-2.5 py-1.5 text-[12.5px] tabular-nums" />
+      </div>
+      <% if (allTours.length > 0) { %>
+        <div class="sm:col-span-2">
+          <label class="block text-[11px] font-semibold uppercase text-ink-muted">Chỉ áp dụng cho tour chọn lọc (Ctrl/Cmd + click, bỏ trống = mọi tour)</label>
+          <select name="applicableTourIds" multiple size="3" class="mt-1 w-full rounded border border-[#D5DCE4] bg-white px-2 py-1 text-[12px]">
+            <% allTours.forEach((tr) => { %>
+              <option value="<%= tr._id %>"><%= tr.code ? `[${tr.code}] ` : '' %><%= tr.name %></option>
+            <% }) %>
+          </select>
+        </div>
+      <% } %>
+      <div class="<%= allTours.length > 0 ? 'sm:col-span-2' : 'sm:col-span-2 lg:col-span-3' %>">
+        <label class="block text-[11px] font-semibold uppercase text-ink-muted">Mô tả ngắn</label>
+        <input name="description" type="text" placeholder="Áp dụng cho đơn đặt tour trực tuyến trên HV Travel" class="mt-1 w-full rounded border border-[#D5DCE4] px-2.5 py-1.5 text-[12.5px]" />
+      </div>
+      <div class="sm:col-span-2 lg:col-span-4 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-4">
+          <label class="inline-flex items-center gap-1.5 text-[12px] font-medium text-ink-secondary">
+            <input type="checkbox" name="isActive" value="true" checked class="rounded border-[#D5DCE4] text-[#0052CC]" />
+            <span>Kích hoạt ngay</span>
+          </label>
+          <label class="inline-flex items-center gap-1.5 text-[12px] font-medium text-ink-secondary">
+            <input type="checkbox" name="firstBookingOnly" value="true" class="rounded border-[#D5DCE4] text-[#0052CC]" />
+            <span>Chỉ áp dụng cho đơn đặt tour đầu tiên</span>
+          </label>
+        </div>
+        <button type="submit" class="rounded bg-[#0052CC] px-4 py-1.5 text-[12.5px] font-semibold text-white hover:bg-[#0747A6]">Tạo mã</button>
+      </div>
+    </form>
+  </details>
+<% } %>
 
 <form method="get" action="/admin/promotions" class="mb-4 flex flex-wrap items-center gap-2 rounded border border-hairline bg-surface-rail p-3">
   <input type="text" name="search" value="<%= search %>" placeholder="Tìm mã ưu đãi hoặc tên chương trình..." class="w-full max-w-[320px] rounded border border-[#D5DCE4] bg-white px-3 py-1.5 text-[12.5px]" />
@@ -24,25 +121,88 @@
         <th class="py-2.5 px-4 text-center">Đã sử dụng</th>
         <th class="py-2.5 px-4">Hiệu lực đến</th>
         <th class="py-2.5 px-4">Trạng thái</th>
+        <% if (canManage) { %><th class="py-2.5 px-4 text-right">Thao tác</th><% } %>
       </tr>
     </thead>
     <tbody class="divide-y divide-hairline">
       <% promos.forEach((p) => {
         const pct = h.toNumber(p.discountPercentage, 0);
         const flat = h.toNumber(p.discountValue, 0);
+        const validToIso = p.validTo ? new Date(p.validTo).toISOString().slice(0, 10) : defaultValidTo;
+        const isExpired = p.validTo && new Date(p.validTo).getTime() < nowMs;
+        const dests = Array.isArray(p.applicableDestinations) ? p.applicableDestinations.filter(Boolean) : [];
+        const selTourIds = Array.isArray(p.applicableTourIds) ? p.applicableTourIds.map(String) : [];
+        const minGuests = parseInt(p.minGuests, 10) || 0;
+        const maxPerUser = parseInt(p.maxUsesPerUser, 10) || 0;
       %>
         <tr class="hover:bg-surface-rail">
           <td class="py-2.5 px-4 font-mono font-bold text-[#0052CC] whitespace-nowrap"><%= p.code %></td>
-          <td class="py-2.5 px-4 font-medium text-ink"><%= p.title || p.name || p.code %></td>
+          <td class="py-2.5 px-4">
+            <p class="font-medium text-ink"><%= p.title || p.name || p.code %></p>
+            <% if (dests.length > 0 || selTourIds.length > 0 || minGuests > 0 || maxPerUser > 0 || p.firstBookingOnly) { %>
+              <div class="mt-1 flex flex-wrap gap-1 text-[10.5px]">
+                <% if (dests.length > 0) { %><span class="rounded bg-blue-50 px-1.5 py-0.5 font-medium text-blue-700">Tuyến: <%= dests.join(', ') %></span><% } %>
+                <% if (selTourIds.length > 0) { %><span class="rounded bg-indigo-50 px-1.5 py-0.5 font-medium text-indigo-700"><%= selTourIds.length %> tour riêng</span><% } %>
+                <% if (minGuests > 0) { %><span class="rounded bg-amber-50 px-1.5 py-0.5 font-medium text-amber-800">≥ <%= minGuests %> khách</span><% } %>
+                <% if (p.firstBookingOnly) { %><span class="rounded bg-emerald-50 px-1.5 py-0.5 font-medium text-emerald-700">Đơn đầu</span><% } %>
+                <% if (maxPerUser > 0) { %><span class="rounded bg-slate-100 px-1.5 py-0.5 font-medium text-slate-700">≤ <%= maxPerUser %> lần/khách</span><% } %>
+              </div>
+            <% } %>
+            <% if (canManage) { %>
+              <details class="mt-1">
+                <summary class="cursor-pointer text-[11px] font-medium text-[#0052CC] hover:underline">Sửa nhanh</summary>
+                <form method="post" action="/admin/promotions/<%= p._id %>/edit" class="mt-2 grid grid-cols-1 gap-2 rounded border border-hairline bg-surface-rail p-2.5 sm:grid-cols-2">
+                  <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+                  <input name="title" type="text" required value="<%= p.title || p.name || '' %>" placeholder="Tên chương trình" class="sm:col-span-2 rounded border border-[#D5DCE4] bg-white px-2 py-1 text-[11.5px]" />
+                  <input name="discountPercentage" type="number" min="0" max="80" value="<%= pct %>" placeholder="% giảm" class="rounded border border-[#D5DCE4] bg-white px-2 py-1 text-[11.5px] tabular-nums" />
+                  <input name="discountValue" type="number" min="0" step="10000" value="<%= flat %>" placeholder="Tiền/Trần giảm" class="rounded border border-[#D5DCE4] bg-white px-2 py-1 text-[11.5px] tabular-nums" />
+                  <input name="minimumSpend" type="number" min="0" step="100000" value="<%= h.toNumber(p.minimumSpend, 0) %>" placeholder="Đơn tối thiểu" class="rounded border border-[#D5DCE4] bg-white px-2 py-1 text-[11.5px] tabular-nums" />
+                  <input name="usageLimit" type="number" min="1" value="<%= h.toNumber(p.usageLimit, 100) %>" placeholder="Lượt tối đa" class="rounded border border-[#D5DCE4] bg-white px-2 py-1 text-[11.5px] tabular-nums" />
+                  <input name="applicableDestinations" type="text" value="<%= dests.join(', ') %>" placeholder="Tuyến điểm (VD: Phú Quốc, Đà Nẵng)" class="sm:col-span-2 rounded border border-[#D5DCE4] bg-white px-2 py-1 text-[11.5px]" />
+                  <input name="minGuests" type="number" min="0" max="50" value="<%= minGuests %>" placeholder="Số khách tối thiểu" class="rounded border border-[#D5DCE4] bg-white px-2 py-1 text-[11.5px] tabular-nums" />
+                  <input name="maxUsesPerUser" type="number" min="0" max="100" value="<%= maxPerUser %>" placeholder="Lần tối đa / khách" class="rounded border border-[#D5DCE4] bg-white px-2 py-1 text-[11.5px] tabular-nums" />
+                  <% if (selTourIds.length > 0) { %>
+                    <% selTourIds.forEach((tid) => { %><input type="hidden" name="applicableTourIds" value="<%= tid %>" /><% }) %>
+                  <% } %>
+                  <input name="validTo" type="date" value="<%= validToIso %>" class="rounded border border-[#D5DCE4] bg-white px-2 py-1 text-[11.5px] tabular-nums" />
+                  <div class="flex items-center justify-between gap-2">
+                    <label class="inline-flex items-center gap-1 text-[11px]"><input type="checkbox" name="firstBookingOnly" value="true" <%= p.firstBookingOnly ? 'checked' : '' %> /> Đơn đầu</label>
+                    <label class="inline-flex items-center gap-1 text-[11px]"><input type="checkbox" name="isActive" value="true" <%= p.isActive ? 'checked' : '' %> /> Bật</label>
+                    <button type="submit" class="rounded bg-[#0052CC] px-2.5 py-1 text-[11px] font-semibold text-white">Lưu</button>
+                  </div>
+                </form>
+              </details>
+            <% } %>
+          </td>
           <td class="py-2.5 px-4 text-right font-semibold text-ink tabular-nums whitespace-nowrap">
-            <%= pct > 0 ? pct + '%' : h.formatVnd(flat) %>
+            <%= pct > 0 ? (pct + '%' + (flat > 0 ? ' (tối đa ' + h.formatVnd(flat) + ')' : '')) : h.formatVnd(flat) %>
           </td>
           <td class="py-2.5 px-4 text-right text-ink-secondary tabular-nums whitespace-nowrap"><%= h.formatVnd(p.minimumSpend || 0) %></td>
           <td class="py-2.5 px-4 text-center tabular-nums whitespace-nowrap"><%= h.toNumber(p.usageCount, 0) %> / <%= h.toNumber(p.usageLimit, 100) %></td>
           <td class="py-2.5 px-4 text-ink-secondary tabular-nums whitespace-nowrap"><%= h.formatDate(p.validTo) %></td>
           <td class="py-2.5 px-4 whitespace-nowrap">
-            <span class="inline-block rounded border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap <%= p.isActive ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-slate-100 text-slate-600' %>"><%= p.isActive ? 'Đang chạy' : 'Tạm tắt' %></span>
+            <% if (isExpired) { %>
+              <span class="inline-block rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800 whitespace-nowrap">Đã hết hạn</span>
+            <% } else { %>
+              <span class="inline-block rounded border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap <%= p.isActive ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-slate-100 text-slate-600' %>"><%= p.isActive ? 'Đang chạy' : 'Tạm tắt' %></span>
+            <% } %>
           </td>
+          <% if (canManage) { %>
+            <td class="py-2.5 px-4 text-right whitespace-nowrap">
+              <div class="inline-flex items-center gap-1.5">
+                <form method="post" action="/admin/promotions/<%= p._id %>/toggle" class="inline">
+                  <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+                  <button type="submit" class="rounded border border-hairline bg-white px-2 py-1 text-[11px] font-semibold text-ink hover:border-[#0052CC] hover:text-[#0052CC]"><%= p.isActive ? 'Tạm tắt' : 'Bật lại' %></button>
+                </form>
+                <% if (canDelete) { %>
+                  <form method="post" action="/admin/promotions/<%= p._id %>/delete" class="inline" data-confirm="Xác nhận xóa vĩnh viễn mã khuyến mãi <%= p.code %>?">
+                    <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+                    <button type="submit" class="rounded border border-red-200 bg-white px-2 py-1 text-[11px] font-semibold text-red-600 hover:bg-red-50">Xóa</button>
+                  </form>
+                <% } %>
+              </div>
+            </td>
+          <% } %>
         </tr>
       <% }) %>
     </tbody>

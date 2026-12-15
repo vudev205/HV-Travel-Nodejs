@@ -414,55 +414,63 @@ test('AI token-drain protection & Direct AI Booking (POST /api/ai/book) with cle
   const homeHtml = await homeRes.text();
   const metaMatch = homeHtml.match(/name="csrf-token"\s+content="([^"]+)"/);
   assert.ok(metaMatch);
-  const cookieHeader = homeRes.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+  const mergeCookiesLocal = (cur, setCookies) => {
+    const jar = new Map();
+    for (const part of String(cur || '').split(';').map((s) => s.trim()).filter(Boolean)) {
+      const idx = part.indexOf('=');
+      if (idx > 0) jar.set(part.slice(0, idx), part.slice(idx + 1));
+    }
+    for (const sc of setCookies) {
+      const pair = String(sc || '').split(';')[0].trim();
+      const idx = pair.indexOf('=');
+      if (idx > 0) jar.set(pair.slice(0, idx), pair.slice(idx + 1));
+    }
+    return Array.from(jar.entries()).map(([k, v]) => `${k}=${v}`).join('; ');
+  };
+  let csrfTok = metaMatch[1];
+  let cookieHeader = mergeCookiesLocal('', homeRes.headers.getSetCookie());
+  const postJson = async (path, body) => {
+    const res = await fetch(`${baseUrl}${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-csrf-token': csrfTok, cookie: cookieHeader },
+      body: JSON.stringify(body)
+    });
+    cookieHeader = mergeCookiesLocal(cookieHeader, res.headers.getSetCookie());
+    csrfTok = res.headers.get('x-csrf-token') || csrfTok;
+    return res;
+  };
 
   // 1. Over-length prompt (>500 chars) must be rejected with 400
-  const longRes = await fetch(`${baseUrl}/api/ai/chat`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-csrf-token': metaMatch[1], cookie: cookieHeader },
-    body: JSON.stringify({ message: 'a'.repeat(550) })
-  });
+  const longRes = await postJson('/api/ai/chat', { message: 'a'.repeat(550) });
   assert.equal(longRes.status, 400);
 
   // 2. Duplicate spam prompt within 8s must be throttled with 429
   const uniquePrompt = `Đặt tour Phú Quốc cho 2 người lớn ${Date.now()}`;
-  const firstRes = await fetch(`${baseUrl}/api/ai/chat`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-csrf-token': metaMatch[1], cookie: cookieHeader },
-    body: JSON.stringify({ message: uniquePrompt, currentPath: '/' })
-  });
+  const firstRes = await postJson('/api/ai/chat', { message: uniquePrompt, currentPath: '/' });
   assert.equal(firstRes.status, 200);
   const firstJson = await firstRes.json();
   assert.ok(firstJson.bookingDraft && firstJson.bookingDraft.tourId, 'Booking intent must produce structured bookingDraft');
 
-  const dupRes = await fetch(`${baseUrl}/api/ai/chat`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-csrf-token': metaMatch[1], cookie: cookieHeader },
-    body: JSON.stringify({ message: uniquePrompt, currentPath: '/' })
-  });
+  const dupRes = await postJson('/api/ai/chat', { message: uniquePrompt, currentPath: '/' });
   assert.equal(dupRes.status, 429);
 
   // 3. Direct booking creation via POST /api/ai/book
-  const bookRes = await fetch(`${baseUrl}/api/ai/book`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-csrf-token': metaMatch[1], cookie: cookieHeader },
-    body: JSON.stringify({
-      tourId: firstJson.bookingDraft.tourId,
-      startDate: firstJson.bookingDraft.startDate,
-      joinMode: 'GroupJoin',
-      adults: 2,
-      children: 1,
-      infants: 0,
-      contactName: 'Automated QA Tester',
-      contactEmail: 'qa-bot-test@hvtravel.local',
-      contactPhone: '0909123456'
-    })
+  const bookRes = await postJson('/api/ai/book', {
+    tourId: firstJson.bookingDraft.tourId,
+    startDate: firstJson.bookingDraft.startDate,
+    joinMode: 'GroupJoin',
+    adults: 2,
+    children: 1,
+    infants: 0,
+    contactName: 'Automated QA Tester',
+    contactEmail: 'qa-bot-test@hvtravel.local',
+    contactPhone: '0909123456'
   });
   assert.equal(bookRes.status, 201);
   const bookJson = await bookRes.json();
   assert.equal(bookJson.ok, true);
   assert.ok(bookJson.bookingId && bookJson.paymentUrl.startsWith('/booking/payment/'));
-  const bkCookies = [...homeRes.headers.getSetCookie(), ...bookRes.headers.getSetCookie()].map((c) => c.split(';')[0]).join('; ');
+  const bkCookies = cookieHeader;
 
   // Verify guest HMAC cookie unlocks the payment page immediately
   const payPageRes = await fetch(`${baseUrl}${bookJson.paymentUrl}`, { headers: { cookie: bkCookies } });
@@ -470,8 +478,13 @@ test('AI token-drain protection & Direct AI Booking (POST /api/ai/book) with cle
   const payHtml = await payPageRes.text();
   assert.ok(payHtml.includes('Deposit30'), 'Payment page must offer 30% Deposit option');
 
-  // Clean up test booking so shared MongoDB Atlas stays spotless
+  // Clean up test booking & its atomic seat reservation so shared MongoDB Atlas stays spotless
   const db = await getDb();
+  const createdBk = await db.collection('Bookings').findOne({ _id: tryObjectId(bookJson.bookingId) });
+  if (createdBk?.seatReservation?.key && createdBk?.seatReservation?.token) {
+    const { releaseDepartureReservation } = require('../src/services/departureService');
+    await releaseDepartureReservation(db, createdBk.seatReservation).catch(() => {});
+  }
   await db.collection('Bookings').deleteOne({ _id: tryObjectId(bookJson.bookingId) });
 });
 
@@ -975,8 +988,8 @@ test('Phase 3: Admin strong password (>12 chars, reuse block, 90d rotation), man
       body: new URLSearchParams({ _csrf: csrfMatch[1], email: staffEmail, password: staffPass, returnUrl: '/admin' }).toString()
     });
     assert.equal(postLogin.status, 302);
-    const staffCookies = [...loginPage.headers.getSetCookie(), ...postLogin.headers.getSetCookie()]
-      .map((c) => c.split(';')[0]).join('; ');
+    const rotatedCsrf = postLogin.headers.get('x-csrf-token') || csrfMatch[1];
+    const staffCookies = postLogin.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
 
     // Staff CAN access /admin, /admin/account/security, /admin/bookings, /admin/tours (read-only)
     assert.equal((await fetch(`${baseUrl}/admin`, { headers: { cookie: staffCookies } })).status, 200);
@@ -995,7 +1008,7 @@ test('Phase 3: Admin strong password (>12 chars, reuse block, 90d rotation), man
     const refundAttempt = await fetch(`${baseUrl}/admin/bookings/${fakeBkId}/status`, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: staffCookies },
-      body: new URLSearchParams({ _csrf: csrfMatch[1], status: 'Refunded' }).toString()
+      body: new URLSearchParams({ _csrf: rotatedCsrf, status: 'Refunded' }).toString()
     });
     assert.equal(refundAttempt.status, 403, 'Staff must be blocked from financial Refunded status transition');
 
@@ -1129,23 +1142,26 @@ test('reCAPTCHA Guard, Permissions-Policy Header, Customer Brute-Force Lockout &
   try {
     const loginPage = await fetch(`${baseUrl}/auth/login`);
     const loginHtml = await loginPage.text();
-    const csrfMatch = loginHtml.match(/name="_csrf"\s+value="([^"]+)"/);
-    const cookies = loginPage.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+    let csrfToken = loginHtml.match(/name="_csrf"\s+value="([^"]+)"/)[1];
+    let cookies = loginPage.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
 
     // Send 5 wrong passwords -> account gets locked on the 5th attempt
     for (let i = 0; i < 5; i++) {
-      await fetch(`${baseUrl}/auth/login`, {
+      const r = await fetch(`${baseUrl}/auth/login`, {
         method: 'POST',
         headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: cookies },
-        body: new URLSearchParams({ _csrf: csrfMatch[1], email: custEmail, password: 'WrongPassword99' }).toString()
+        body: new URLSearchParams({ _csrf: csrfToken, email: custEmail, password: 'WrongPassword99' }).toString()
       });
+      csrfToken = r.headers.get('x-csrf-token') || csrfToken;
+      const nextCookie = r.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+      if (nextCookie) cookies = nextCookie;
     }
     // 6th attempt even with CORRECT password must be blocked by 15-min lockout!
     const lockedRes = await fetch(`${baseUrl}/auth/login`, {
       method: 'POST',
       redirect: 'manual',
       headers: { 'content-type': 'application/x-www-form-urlencoded', cookie: cookies },
-      body: new URLSearchParams({ _csrf: csrfMatch[1], email: custEmail, password: 'ValidPass1234' }).toString()
+      body: new URLSearchParams({ _csrf: csrfToken, email: custEmail, password: 'ValidPass1234' }).toString()
     });
     assert.equal(lockedRes.status, 200);
     const lockedHtml = await lockedRes.text();

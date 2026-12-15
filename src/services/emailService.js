@@ -1,6 +1,8 @@
 const crypto = require('crypto');
 const nodemailer = require('nodemailer');
+const QRCode = require('qrcode');
 const { getSecret } = require('./secrets');
+const { signEticketPayload } = require('./eticketService');
 
 function getSmtpConfig() {
   const user = (process.env.EMAIL_USER || process.env.SMTP_USER || '').trim();
@@ -29,6 +31,9 @@ function createTransporter() {
       host: cfg.host,
       port: cfg.port,
       secure: cfg.port === 465,
+      connectionTimeout: 5000,
+      greetingTimeout: 5000,
+      socketTimeout: 10000,
       auth: { user: cfg.user, pass: cfg.pass }
     });
   }
@@ -36,6 +41,9 @@ function createTransporter() {
   // Default Gmail SMTP matching HV-Travel API (uses Gmail App Password)
   return nodemailer.createTransport({
     service: 'gmail',
+    connectionTimeout: 5000,
+    greetingTimeout: 5000,
+    socketTimeout: 10000,
     auth: {
       user: cfg.user,
       pass: cfg.pass
@@ -288,6 +296,268 @@ async function sendSecurityAlertEmail({ to, entry }) {
   return { success: true, messageId: info.messageId };
 }
 
+function escapeMailText(val, fallback = '') {
+  return String(val ?? fallback).replace(/[<>&"']/g, '');
+}
+
+function fmtMailVnd(n) {
+  const num = Math.round(Number(n) || 0);
+  return `${new Intl.NumberFormat('vi-VN').format(num)} ₫`;
+}
+
+async function sendBookingConfirmationEmail({ booking, stage = 'paid', baseUrl = '' }) {
+  if (!isSmtpConfigured() || !booking?.contactInfo?.email) {
+    return { success: false, reason: 'smtp_or_email_unavailable' };
+  }
+  const cfg = getSmtpConfig();
+  const transporter = createTransporter();
+  const email = String(booking.contactInfo.email).trim();
+  const safeName = escapeMailText(booking.contactInfo.name, 'Quý khách');
+  const safePhone = escapeMailText(booking.contactInfo.phone, '—');
+  const code = escapeMailText(booking.bookingCode, 'HVT');
+  const tourName = escapeMailText(booking.tourSnapshot?.name, 'Tour du lịch HV Travel');
+  const startDate = booking.tourSnapshot?.startDate
+    ? new Date(booking.tourSnapshot.startDate).toLocaleDateString('vi-VN')
+    : 'Đang cập nhật';
+  const pax = Number(booking.participantsCount || 1);
+  const total = Number(booking.totalAmount || 0);
+  const payLower = String(booking.paymentStatus || '').toLowerCase();
+  const stLower = String(booking.status || '').toLowerCase();
+  const isFullPaid = payLower === 'full' || payLower === 'paid' || stLower === 'paid' || stLower === 'completed';
+  const isCancelled = stLower === 'cancelled' || stLower === 'refunded';
+  const paid = Number(booking.paidAmount ?? (isFullPaid ? total : 0));
+  const balance = Math.max(0, total - paid);
+  const hasPaidSomething = !isCancelled && (isFullPaid || payLower === 'partial' || paid > 0);
+  const includeEticketQr = (stage === 'paid' || stage === 'eticket') && hasPaidSomething;
+  const cleanedBase = String(baseUrl || process.env.APP_BASE_URL || '').trim();
+  let safeBase = '';
+  if (cleanedBase) {
+    try {
+      const parsedBase = new URL(cleanedBase);
+      if (parsedBase.protocol === 'http:' || parsedBase.protocol === 'https:') {
+        safeBase = parsedBase.origin;
+      }
+    } catch {
+      safeBase = '';
+    }
+  }
+  const lookupLink = safeBase ? `${safeBase}/lookup?code=${encodeURIComponent(code)}` : '';
+  const balanceDueStr = booking.balanceDueDate
+    ? new Date(booking.balanceDueDate).toLocaleDateString('vi-VN')
+    : 'trước ngày khởi hành 3 ngày';
+
+  let signedTicket = null;
+  const attachments = [];
+  if (includeEticketQr) {
+    signedTicket = signEticketPayload(booking);
+    const qrPng = await QRCode.toBuffer(signedTicket.payload, {
+      type: 'png',
+      width: 220,
+      margin: 1,
+      errorCorrectionLevel: 'M'
+    });
+    attachments.push({
+      filename: `hv-eticket-${code}.png`,
+      content: qrPng,
+      cid: 'hv-eticket-qr',
+      contentDisposition: 'inline'
+    });
+  }
+
+  const paxList = Array.isArray(booking.passengers) ? booking.passengers.slice(0, 25) : [];
+  const paxTypeVi = { Adult: 'Người lớn', Child: 'Trẻ em', Infant: 'Em bé' };
+  const paxRowsHtml = paxList.length > 0
+    ? `<div style="margin:0 0 18px;">
+        <div style="font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.6px;color:#64748B;margin-bottom:6px;">Danh sách hành khách (${paxList.length})</div>
+        <table style="width:100%;border-collapse:collapse;border:1px solid #E2E8F0;font-size:12.5px;">
+          <thead>
+            <tr style="background:#F1F5F9;color:#475569;text-align:left;">
+              <th style="padding:7px 10px;">#</th>
+              <th style="padding:7px 10px;">Họ và tên</th>
+              <th style="padding:7px 10px;">Loại khách</th>
+              <th style="padding:7px 10px;">CCCD / Hộ chiếu</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${paxList.map((p, idx) => `<tr>
+              <td style="padding:7px 10px;border-top:1px solid #E2E8F0;color:#64748B;">${idx + 1}</td>
+              <td style="padding:7px 10px;border-top:1px solid #E2E8F0;font-weight:600;color:#0A2540;">${escapeMailText(p.fullName, 'Hành khách')}</td>
+              <td style="padding:7px 10px;border-top:1px solid #E2E8F0;color:#475569;">${paxTypeVi[p.type] || 'Người lớn'}</td>
+              <td style="padding:7px 10px;border-top:1px solid #E2E8F0;font-family:'Courier New',monospace;color:#334155;">${escapeMailText(p.passportNumber, 'Bổ sung khi lên xe')}</td>
+            </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>`
+    : '';
+
+  const eticketQrHtml = signedTicket
+    ? `<div style="margin:0 0 18px;border:1px solid ${balance > 0 ? '#FCD34D' : '#A7F3D0'};background:${balance > 0 ? '#FFFBEB' : '#ECFDF5'};border-radius:8px;padding:18px;text-align:center;">
+        <div style="font-size:11.5px;font-weight:800;text-transform:uppercase;letter-spacing:0.8px;color:${balance > 0 ? '#92400E' : '#065F46'};margin-bottom:10px;">
+          ${balance > 0 ? 'VÉ ĐIỆN TỬ ĐÃ CỌC 30% · QUÉT QR KHI ĐỐI SOÁT' : 'VÉ ĐIỆN TỬ CHÍNH THỨC (E-TICKET QR)'}
+        </div>
+        <img src="cid:hv-eticket-qr" alt="Mã QR Vé điện tử #${code}" width="180" height="180" style="display:block;margin:0 auto;border:1px solid #CBD5E1;border-radius:8px;padding:6px;background:#FFFFFF;" />
+        <div style="margin-top:10px;font-family:'Courier New',monospace;font-size:12px;font-weight:700;color:#0A2540;">
+          Số phiếu: ${escapeMailText(booking.receiptNumber || booking.bookingCode)}
+        </div>
+        <div style="margin-top:4px;font-family:'Courier New',monospace;font-size:10.5px;color:#475569;word-break:break-all;">
+          Chữ ký HMAC-SHA256: ${signedTicket.signature}
+        </div>
+        <div style="margin-top:6px;font-size:11.5px;color:#475569;">
+          Xuất trình mã QR này cùng CCCD/Hộ chiếu cho hướng dẫn viên trước giờ khởi hành 30 phút.
+        </div>
+      </div>`
+    : '';
+
+  const copyByStage = {
+    created: {
+      subject: `[HV Travel] Xác nhận giữ chỗ đơn #${code} — ${tourName}`,
+      banner: 'Xác nhận tiếp nhận đặt chỗ (Giữ chỗ 24h)',
+      headline: 'Đơn đặt tour của bạn đã được tạo thành công!',
+      note: 'Vui lòng hoàn tất đặt cọc 30% hoặc thanh toán toàn bộ trong vòng 24 giờ để hệ thống giữ suất chắc chắn và gửi Vé điện tử kèm mã QR check-in.'
+    },
+    paid: {
+      subject: balance > 0
+        ? `[HV Travel] Đặt cọc thành công đơn #${code} — Vé điện tử kèm QR`
+        : `[HV Travel] Vé điện tử & Xác nhận thanh toán 100% đơn #${code}`,
+      banner: balance > 0 ? 'Xác nhận đặt cọc 30% thành công' : 'Xác nhận thanh toán đầy đủ & Phát hành Vé điện tử',
+      headline: balance > 0
+        ? `Cảm ơn bạn đã đặt cọc ${fmtMailVnd(paid)} cho hành trình này!`
+        : 'Thanh toán của bạn đã được xác nhận 100% — Vé điện tử đã sẵn sàng!',
+      note: balance > 0
+        ? `Số tiền còn lại ${fmtMailVnd(balance)} cần thanh toán chậm nhất ${balanceDueStr}. Bạn có thể thanh toán phần còn lại bất kỳ lúc nào tại Cổng thành viên hoặc trang Tra cứu đặt chỗ.`
+        : 'Bạn có thể dùng trực tiếp mã QR Vé điện tử đính kèm trong email này để lên xe, hoặc mở bản in PDF & Hóa đơn VAT trên website.'
+    },
+    eticket: {
+      subject: `[HV Travel] Gửi lại Vé điện tử đơn #${code} — ${tourName}`,
+      banner: hasPaidSomething ? 'Vé điện tử HV Travel (Gửi theo yêu cầu)' : 'Thông tin giữ chỗ đơn đặt tour',
+      headline: hasPaidSomething
+        ? `Đây là bản Vé điện tử mới nhất cho đơn đặt chỗ #${code}.`
+        : `Đơn đặt chỗ #${code} hiện chưa thanh toán — vui lòng hoàn tất thanh toán để kích hoạt mã QR lên xe.`,
+      note: hasPaidSomething
+        ? (balance > 0
+          ? `Đơn đã đặt cọc ${fmtMailVnd(paid)}, còn lại ${fmtMailVnd(balance)} cần thanh toán trước khi khởi hành.`
+          : 'Vé điện tử có mã QR ký số HMAC-SHA256 đã đính kèm trực tiếp bên trên.')
+        : 'Hãy mở trang Tra cứu đặt chỗ để tiếp tục thanh toán bằng ZaloPay, MoMo, VNPAY hoặc VietQR.'
+    },
+    cancelled: {
+      subject: `[HV Travel] Thông báo hủy đơn đặt tour #${code}`,
+      banner: 'Xác nhận hủy đơn đặt tour',
+      headline: `Đơn đặt tour #${code} đã được xác nhận hủy.`,
+      note: 'Nếu đơn đã thanh toán hoặc đặt cọc, bộ phận kế toán HV Travel sẽ liên hệ hoàn tiền theo đúng chính sách hoàn hủy.'
+    }
+  };
+  const copy = copyByStage[stage] || copyByStage.paid;
+
+  const html = `<!DOCTYPE html><html lang="vi"><body style="margin:0;padding:0;background:#F5F7FA;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;color:#0A2540;">
+  <div style="max-width:580px;margin:28px auto;background:#FFFFFF;border:1px solid #E3E8EE;border-radius:8px;overflow:hidden;">
+    <div style="background:#0A2540;padding:22px 28px;color:#FFFFFF;">
+      <div style="font-size:20px;font-weight:800;">HV<span style="color:#38BDF8;">Travel</span></div>
+      <div style="margin-top:4px;font-size:12px;color:#CBD5E1;">${copy.banner}</div>
+    </div>
+    <div style="padding:26px 28px;font-size:14px;line-height:1.6;">
+      <p style="margin:0 0 10px;">Xin chào <strong>${safeName}</strong>,</p>
+      <p style="margin:0 0 18px;color:#334155;">${copy.headline}</p>
+      ${eticketQrHtml}
+      <table style="width:100%;border-collapse:collapse;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:6px;font-size:13px;margin-bottom:18px;">
+        <tr><td style="padding:9px 14px;color:#64748B;">Mã đặt chỗ</td><td style="padding:9px 14px;font-weight:700;text-align:right;">#${code}</td></tr>
+        <tr><td style="padding:9px 14px;color:#64748B;border-top:1px solid #E2E8F0;">Chương trình tour</td><td style="padding:9px 14px;font-weight:600;text-align:right;border-top:1px solid #E2E8F0;">${tourName}</td></tr>
+        <tr><td style="padding:9px 14px;color:#64748B;border-top:1px solid #E2E8F0;">Ngày khởi hành</td><td style="padding:9px 14px;font-weight:600;text-align:right;border-top:1px solid #E2E8F0;">${startDate} · ${pax} khách</td></tr>
+        <tr><td style="padding:9px 14px;color:#64748B;border-top:1px solid #E2E8F0;">Liên hệ nhận vé</td><td style="padding:9px 14px;font-weight:600;text-align:right;border-top:1px solid #E2E8F0;">${safePhone} · ${escapeMailText(email)}</td></tr>
+        <tr><td style="padding:9px 14px;color:#64748B;border-top:1px solid #E2E8F0;">Tổng giá trị đơn</td><td style="padding:9px 14px;font-weight:700;text-align:right;border-top:1px solid #E2E8F0;">${fmtMailVnd(total)}</td></tr>
+        <tr><td style="padding:9px 14px;color:#64748B;border-top:1px solid #E2E8F0;">Đã thanh toán</td><td style="padding:9px 14px;font-weight:700;color:#047857;text-align:right;border-top:1px solid #E2E8F0;">${fmtMailVnd(paid)}</td></tr>
+        ${balance > 0 ? `<tr><td style="padding:9px 14px;color:#64748B;border-top:1px solid #E2E8F0;">Còn lại</td><td style="padding:9px 14px;font-weight:700;color:#B45309;text-align:right;border-top:1px solid #E2E8F0;">${fmtMailVnd(balance)}</td></tr>` : ''}
+      </table>
+      ${paxRowsHtml}
+      <p style="margin:0 0 18px;font-size:13px;color:#475569;">${copy.note}</p>
+      ${lookupLink ? `<p style="margin:0 0 16px;"><a href="${lookupLink}" style="display:inline-block;background:#0064D2;color:#FFFFFF;text-decoration:none;font-weight:700;padding:11px 18px;border-radius:6px;font-size:13px;">Tra cứu đơn &amp; Mở bản in Vé điện tử / Hóa đơn VAT</a></p>` : ''}
+    </div>
+    <div style="border-top:1px solid #E3E8EE;background:#F8F9FB;padding:14px 28px;font-size:11.5px;color:#697386;text-align:center;">
+      Email tự động từ hệ thống HV Travel · Hotline hỗ trợ 24/7: 1900 1808
+    </div>
+  </div></body></html>`;
+
+  const info = await transporter.sendMail({
+    from: { name: cfg.fromName, address: cfg.user },
+    to: email,
+    subject: copy.subject,
+    text: `${copy.headline}\nMa don: #${code}\nTour: ${tourName}\nKhoi hanh: ${startDate} (${pax} khach)\nLien he: ${safePhone} / ${email}\nTong: ${fmtMailVnd(total)} | Da thanh toan: ${fmtMailVnd(paid)} | Con lai: ${fmtMailVnd(balance)}${signedTicket ? `\nMa QR ky so: ${signedTicket.payload}` : ''}\n${copy.note}${lookupLink ? `\nTra cuu: ${lookupLink}` : ''}`,
+    html,
+    attachments
+  });
+  return { success: true, messageId: info.messageId, to: email, includedQr: Boolean(signedTicket) };
+}
+
+/**
+ * Reliable booking email dispatcher with timeout, explicit error logging (never silent),
+ * and persisted Bookings.emailDelivery status so customers & admins can see whether the email went out.
+ */
+async function deliverBookingEmail(db, { booking, stage = 'paid', baseUrl = '' }) {
+  const now = new Date();
+  const to = String(booking?.contactInfo?.email || '').trim();
+  let outcome = { success: false, status: 'skipped', to, reason: 'smtp_or_email_unavailable', error: null, messageId: null };
+
+  if (!isSmtpConfigured() || !to) {
+    outcome = { success: false, status: 'skipped', to, reason: 'smtp_or_email_unavailable', error: null, messageId: null };
+  } else {
+    let timer = null;
+    try {
+      const sendRes = await Promise.race([
+        sendBookingConfirmationEmail({ booking, stage, baseUrl }),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('SMTP timeout (9s)')), 9000);
+        })
+      ]);
+      if (sendRes && sendRes.success) {
+        outcome = {
+          success: true,
+          status: 'sent',
+          to,
+          messageId: sendRes.messageId || null,
+          includedQr: Boolean(sendRes.includedQr),
+          error: null
+        };
+      } else {
+        outcome = {
+          success: false,
+          status: 'skipped',
+          to,
+          reason: sendRes?.reason || 'unavailable',
+          error: null,
+          messageId: null
+        };
+      }
+    } catch (err) {
+      const msg = String(err?.message || err || 'SMTP delivery failed').slice(0, 240);
+      console.error(`[HV-Travel Booking Email Error] code=${booking?.bookingCode || '?'} stage=${stage} to=${to}:`, msg);
+      outcome = { success: false, status: 'failed', to, error: msg, messageId: null };
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  if (db && booking?._id) {
+    await db.collection('Bookings').updateOne(
+      { _id: booking._id },
+      {
+        $set: {
+          emailDelivery: {
+            status: outcome.status,
+            stage,
+            to,
+            sentAt: outcome.success ? now : (booking.emailDelivery?.sentAt || null),
+            attemptedAt: now,
+            messageId: outcome.messageId || null,
+            includedQr: Boolean(outcome.includedQr),
+            error: outcome.error
+          }
+        }
+      }
+    ).catch(() => {});
+  }
+
+  return outcome;
+}
+
 module.exports = {
   isSmtpConfigured,
   generateOtpCode,
@@ -297,5 +567,7 @@ module.exports = {
   sendSignupVerificationOtp,
   sendExistingAccountNotice,
   sendAccountSecurityNotice,
-  sendSecurityAlertEmail
+  sendSecurityAlertEmail,
+  sendBookingConfirmationEmail,
+  deliverBookingEmail
 };

@@ -1,6 +1,8 @@
+const crypto = require('crypto');
 const { getDb } = require('../config/db');
 const cache = require('./cache');
-const { toNumber, formatDate, getTourStartingPrice } = require('./dataHelpers');
+const { toNumber, formatDate, getTourStartingPrice, normalizeSearchText } = require('./dataHelpers');
+const { isBookingHoldExpired, UNPAID_HOLD_TTL_MS } = require('./bookingLifecycle');
 
 const WEEKDAYS_VI = ['Chủ nhật', 'Thứ 2', 'Thứ 3', 'Thứ 4', 'Thứ 5', 'Thứ 6', 'Thứ 7'];
 
@@ -61,8 +63,8 @@ function buildCandidateDates(tour) {
     }
   }
 
-  // Only synthesize fallback dates if the tour has fewer than 3 future stored departures (e.g. brand-new admin tour)
-  if (byIso.size < 3) {
+  // Only synthesize fallback dates if the tour has fewer than 4 future stored departures (e.g. brand-new admin tour)
+  if (byIso.size < 4) {
     let cursor = new Date(now.getTime() + 3 * 86400000);
     while (byIso.size < 4) {
       const dow = cursor.getDay();
@@ -104,19 +106,21 @@ async function getTourDepartures(tour) {
 
     try {
       const db = await getDb();
+      const now = new Date();
       const bookings = await db.collection('Bookings').find(
         {
           tourId: tourIdStr,
           isDeleted: { $ne: true },
           status: { $nin: ['Cancelled', 'Refunded'] }
         },
-        { projection: { participantsCount: 1, 'tourSnapshot.startDate': 1 } }
+        { projection: { participantsCount: 1, paxBreakdown: 1, status: 1, paymentStatus: 1, holdExpiresAt: 1, createdAt: 1, bookingDate: 1, 'tourSnapshot.startDate': 1 } }
       ).toArray();
 
       for (const b of bookings) {
+        if (isBookingHoldExpired(b, now)) continue;
         const iso = toIsoDay(b.tourSnapshot?.startDate);
         if (!iso) continue;
-        const pax = Math.max(1, toNumber(b.participantsCount, 1));
+        const pax = getBookingSeatCount(b);
         liveBookedByDate.set(iso, (liveBookedByDate.get(iso) || 0) + pax);
       }
     } catch {
@@ -184,13 +188,14 @@ async function getLiveOperationsSummary() {
       db.collection('Bookings')
         .find(
           { isDeleted: { $ne: true }, status: { $nin: ['Cancelled', 'Refunded'] } },
-          { projection: { tourId: 1, participantsCount: 1, 'tourSnapshot.startDate': 1 } }
+          { projection: { tourId: 1, participantsCount: 1, status: 1, paymentStatus: 1, holdExpiresAt: 1, createdAt: 1, bookingDate: 1, 'tourSnapshot.startDate': 1 } }
         )
         .toArray()
     ]);
 
     const paxByTourDate = new Map();
     for (const b of activeBookings) {
+      if (isBookingHoldExpired(b, now)) continue;
       const iso = toIsoDay(b.tourSnapshot?.startDate);
       if (!iso || !b.tourId) continue;
       const key = `${String(b.tourId)}::${iso}`;
@@ -357,7 +362,269 @@ function calculateBookingPricing({
   };
 }
 
-async function validatePromoCode(db, rawCode, subtotal) {
+function getBookingSeatCount(b) {
+  if (b?.paxBreakdown && (b.paxBreakdown.adults !== undefined || b.paxBreakdown.children !== undefined)) {
+    return Math.max(1, toNumber(b.paxBreakdown.adults, 0) + toNumber(b.paxBreakdown.children, 0));
+  }
+  return Math.max(1, toNumber(b?.participantsCount, 1));
+}
+
+/**
+ * Atomic single-document seat reservation in MongoDB (`DepartureInventory`) to eliminate TOCTOU race conditions
+ * when multiple guests concurrently book the last remaining seats on the same tour departure.
+ */
+async function reserveDepartureSeatsAtomic(db, {
+  tour,
+  departure = null,
+  dateIso,
+  requestedSeats,
+  holdTtlMs = UNPAID_HOLD_TTL_MS
+}) {
+  const tourId = String(tour?._id || '').trim();
+  const iso = String(dateIso || departure?.dateIso || '').trim();
+  const seats = Math.max(1, parseInt(requestedSeats, 10) || 1);
+  if (!tourId || !iso) {
+    return { ok: true, key: '', token: '', seats, remainingSeats: null, maxSeats: null };
+  }
+
+  const maxSeats = Math.max(6, toNumber(departure?.maxSeats, toNumber(tour?.maxParticipants, 20)));
+  const key = `${tourId}::${iso}`;
+  const now = new Date();
+  const col = db.collection('DepartureInventory');
+
+  // 1. Ensure inventory lock doc exists (bootstrapped from authoritative live Bookings; E11000-safe under concurrency)
+  const existing = await col.findOne({ _id: key }, { projection: { _id: 1, maxSeats: 1 } });
+  if (!existing) {
+    const activeBookings = await db.collection('Bookings').find(
+      {
+        tourId,
+        isDeleted: { $ne: true },
+        status: { $nin: ['Cancelled', 'Refunded'] }
+      },
+      { projection: { participantsCount: 1, paxBreakdown: 1, status: 1, paymentStatus: 1, holdExpiresAt: 1, createdAt: 1, bookingDate: 1, 'tourSnapshot.startDate': 1 } }
+    ).toArray();
+
+    let livePax = 0;
+    for (const b of activeBookings) {
+      if (isBookingHoldExpired(b, now)) continue;
+      if (toIsoDay(b.tourSnapshot?.startDate) !== iso) continue;
+      livePax += getBookingSeatCount(b);
+    }
+
+    const baseEnrolled = livePax > 0
+      ? livePax
+      : (departure?.isStoredReal ? Math.max(0, toNumber(departure.storedEnrolled, 0)) : 0);
+
+    try {
+      await col.insertOne({
+        _id: key,
+        tourId,
+        dateIso: iso,
+        maxSeats,
+        baseEnrolled,
+        reservations: [],
+        reservedSeats: baseEnrolled,
+        updatedAt: now
+      });
+    } catch (err) {
+      if (!err || err.code !== 11000) throw err;
+    }
+  } else if (existing.maxSeats !== maxSeats) {
+    await col.updateOne({ _id: key }, { $set: { maxSeats, updatedAt: now } });
+  }
+
+  // 2. Atomic conditional reservation: prunes expired unconfirmed holds AND checks capacity inside one write-locked op
+  const token = crypto.randomBytes(12).toString('hex');
+  const holdExpiresAt = new Date(now.getTime() + holdTtlMs);
+  const activeFilterExpr = {
+    $filter: {
+      input: { $ifNull: ['$reservations', []] },
+      as: 'r',
+      cond: {
+        $or: [
+          { $eq: ['$$r.confirmed', true] },
+          { $gt: ['$$r.expiresAt', now] }
+        ]
+      }
+    }
+  };
+
+  const updated = await col.findOneAndUpdate(
+    {
+      _id: key,
+      $expr: {
+        $lte: [
+          {
+            $add: [
+              { $ifNull: ['$baseEnrolled', 0] },
+              {
+                $sum: {
+                  $map: {
+                    input: activeFilterExpr,
+                    as: 'active',
+                    in: '$$active.seats'
+                  }
+                }
+              },
+              seats
+            ]
+          },
+          '$maxSeats'
+        ]
+      }
+    },
+    [
+      {
+        $set: {
+          reservations: {
+            $concatArrays: [
+              activeFilterExpr,
+              [
+                {
+                  token,
+                  seats,
+                  confirmed: false,
+                  expiresAt: holdExpiresAt,
+                  createdAt: now
+                }
+              ]
+            ]
+          },
+          updatedAt: now
+        }
+      },
+      {
+        $set: {
+          reservedSeats: {
+            $add: [
+              { $ifNull: ['$baseEnrolled', 0] },
+              { $sum: '$reservations.seats' }
+            ]
+          }
+        }
+      }
+    ],
+    { returnDocument: 'after' }
+  );
+
+  if (!updated) {
+    const snapshot = await col.findOne({ _id: key });
+    const activeCount = snapshot
+      ? toNumber(snapshot.baseEnrolled, 0) + (snapshot.reservations || [])
+        .filter((r) => r.confirmed === true || (r.expiresAt && new Date(r.expiresAt) > now))
+        .reduce((acc, r) => acc + toNumber(r.seats, 0), 0)
+      : maxSeats;
+    return {
+      ok: false,
+      key,
+      token: '',
+      seats,
+      maxSeats: snapshot?.maxSeats || maxSeats,
+      remainingSeats: Math.max(0, (snapshot?.maxSeats || maxSeats) - activeCount)
+    };
+  }
+
+  return {
+    ok: true,
+    key,
+    token,
+    seats,
+    maxSeats: updated.maxSeats,
+    remainingSeats: Math.max(0, updated.maxSeats - updated.reservedSeats)
+  };
+}
+
+async function releaseDepartureReservation(db, { key, token }) {
+  if (!key || !token) return false;
+  const now = new Date();
+  const res = await db.collection('DepartureInventory').updateOne(
+    { _id: key },
+    [
+      {
+        $set: {
+          reservations: {
+            $filter: {
+              input: { $ifNull: ['$reservations', []] },
+              as: 'r',
+              cond: { $ne: ['$$r.token', token] }
+            }
+          },
+          updatedAt: now
+        }
+      },
+      {
+        $set: {
+          reservedSeats: {
+            $add: [
+              { $ifNull: ['$baseEnrolled', 0] },
+              { $sum: '$reservations.seats' }
+            ]
+          }
+        }
+      }
+    ]
+  );
+  return res.modifiedCount > 0;
+}
+
+async function confirmDepartureReservation(db, booking) {
+  const key = booking?.seatReservation?.key;
+  const token = booking?.seatReservation?.token;
+  if (!key || !token) return false;
+  const res = await db.collection('DepartureInventory').updateOne(
+    { _id: key, 'reservations.token': token },
+    {
+      $set: {
+        'reservations.$.confirmed': true,
+        'reservations.$.expiresAt': null,
+        updatedAt: new Date()
+      }
+    }
+  );
+  return res.modifiedCount > 0;
+}
+
+async function releaseDepartureSeatsForBooking(db, booking) {
+  if (!booking || !booking._id || booking.seatReservationReleased) return false;
+  const claim = await db.collection('Bookings').updateOne(
+    { _id: booking._id, seatReservationReleased: { $ne: true } },
+    { $set: { seatReservationReleased: true } }
+  );
+  if (claim.modifiedCount !== 1) return false;
+
+  if (booking.seatReservation?.key && booking.seatReservation?.token) {
+    return releaseDepartureReservation(db, booking.seatReservation);
+  }
+  const iso = toIsoDay(booking.tourSnapshot?.startDate);
+  if (!booking.tourId || !iso) return false;
+  const key = `${String(booking.tourId)}::${iso}`;
+  const seats = getBookingSeatCount(booking);
+  const now = new Date();
+  const res = await db.collection('DepartureInventory').updateOne(
+    { _id: key },
+    [
+      {
+        $set: {
+          baseEnrolled: { $max: [0, { $subtract: [{ $ifNull: ['$baseEnrolled', 0] }, seats] }] },
+          updatedAt: now
+        }
+      },
+      {
+        $set: {
+          reservedSeats: {
+            $add: [
+              '$baseEnrolled',
+              { $sum: { $ifNull: ['$reservations.seats', 0] } }
+            ]
+          }
+        }
+      }
+    ]
+  );
+  return res.modifiedCount > 0;
+}
+
+async function validatePromoCode(db, rawCode, subtotal, context = {}) {
   const code = String(rawCode || '').trim().toUpperCase();
   if (!code) {
     return { valid: false, code: '', discountAmount: 0, promo: null, message: 'Vui lòng nhập mã giảm giá.' };
@@ -393,6 +660,112 @@ async function validatePromoCode(db, rawCode, subtotal) {
     return { valid: false, code, discountAmount: 0, promo: null, message: `Mã "${code}" đã hết lượt sử dụng.` };
   }
 
+  // Optional Tour-specific restriction (applicableTourIds / applicableTourCodes)
+  const tour = context?.tour || null;
+  const allowedTourIds = Array.isArray(promo.applicableTourIds)
+    ? promo.applicableTourIds.map((id) => String(id || '').trim()).filter(Boolean)
+    : [];
+  const allowedTourCodes = Array.isArray(promo.applicableTourCodes)
+    ? promo.applicableTourCodes.map((c) => String(c || '').trim().toUpperCase()).filter(Boolean)
+    : [];
+  if (allowedTourIds.length > 0 || allowedTourCodes.length > 0) {
+    const curId = tour?._id ? String(tour._id) : '';
+    const curCode = String(tour?.code || '').trim().toUpperCase();
+    const matchedTour = (curId && allowedTourIds.includes(curId)) || (curCode && allowedTourCodes.includes(curCode));
+    if (!matchedTour) {
+      return {
+        valid: false,
+        code,
+        discountAmount: 0,
+        promo: null,
+        message: `Mã "${code}" chỉ áp dụng cho danh sách tour chọn lọc, không áp dụng cho chuyến này.`
+      };
+    }
+  }
+
+  // Optional Destination / Region restriction (applicableDestinations, diacritic-insensitive)
+  const allowedDests = Array.isArray(promo.applicableDestinations)
+    ? promo.applicableDestinations.map((d) => String(d || '').trim()).filter(Boolean)
+    : [];
+  if (allowedDests.length > 0 && tour) {
+    const tourHay = normalizeSearchText(`${tour.destination?.city || ''} ${tour.destination?.region || ''} ${tour.name || ''}`);
+    const matchedDest = allowedDests.some((d) => {
+      const needle = normalizeSearchText(d);
+      return needle && tourHay.includes(needle);
+    });
+    if (!matchedDest) {
+      return {
+        valid: false,
+        code,
+        discountAmount: 0,
+        promo: null,
+        message: `Mã "${code}" chỉ áp dụng cho các tuyến điểm: ${allowedDests.join(', ')}.`
+      };
+    }
+  }
+
+  // Optional Minimum Guests restriction (minGuests)
+  const minGuests = Math.max(0, parseInt(promo.minGuests, 10) || 0);
+  const paxCount = context?.participantsCount !== undefined && context?.participantsCount !== null
+    ? Math.max(1, parseInt(context.participantsCount, 10) || 1)
+    : null;
+  if (minGuests > 0 && paxCount !== null && paxCount < minGuests) {
+    return {
+      valid: false,
+      code,
+      discountAmount: 0,
+      promo: null,
+      message: `Mã "${code}" chỉ áp dụng cho đoàn từ ${minGuests} hành khách trở lên.`
+    };
+  }
+
+  // Optional Customer-level rules: firstBookingOnly & maxUsesPerUser
+  const customerId = context?.customerId ? String(context.customerId).trim() : '';
+  const contactEmail = String(context?.contactEmail || '').trim().toLowerCase();
+  const identityOr = [];
+  if (customerId) identityOr.push({ customerId });
+  if (contactEmail) {
+    const esc = contactEmail.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // eslint-disable-next-line security/detect-non-literal-regexp
+    identityOr.push({ 'contactInfo.email': new RegExp(`^${esc}$`, 'i') });
+  }
+
+  if (promo.firstBookingOnly && identityOr.length > 0) {
+    const priorCount = await db.collection('Bookings').countDocuments({
+      isDeleted: { $ne: true },
+      status: { $nin: ['Cancelled', 'Refunded'] },
+      $or: identityOr
+    });
+    if (priorCount > 0) {
+      return {
+        valid: false,
+        code,
+        discountAmount: 0,
+        promo: null,
+        message: `Mã "${code}" chỉ áp dụng cho đơn đặt tour đầu tiên của khách hàng mới.`
+      };
+    }
+  }
+
+  const maxUsesPerUser = Math.max(0, parseInt(promo.maxUsesPerUser, 10) || 0);
+  if (maxUsesPerUser > 0 && identityOr.length > 0) {
+    const usedByUser = await db.collection('Bookings').countDocuments({
+      isDeleted: { $ne: true },
+      status: { $nin: ['Cancelled', 'Refunded'] },
+      couponCode: promo.code,
+      $or: identityOr
+    });
+    if (usedByUser >= maxUsesPerUser) {
+      return {
+        valid: false,
+        code,
+        discountAmount: 0,
+        promo: null,
+        message: `Bạn đã sử dụng mã "${code}" đạt giới hạn tối đa ${maxUsesPerUser} lần/khách hàng.`
+      };
+    }
+  }
+
   const pct = toNumber(promo.discountPercentage, 0);
   const flat = toNumber(promo.discountValue, 0);
   let discountAmount = 0;
@@ -415,11 +788,35 @@ async function validatePromoCode(db, rawCode, subtotal) {
   };
 }
 
+async function claimPromoCodeAtomic(db, promoId) {
+  if (!promoId) return false;
+  const res = await db.collection('Promotions').updateOne(
+    {
+      _id: promoId,
+      isActive: true,
+      $expr: {
+        $lt: [
+          { $ifNull: ['$usageCount', 0] },
+          { $ifNull: ['$usageLimit', 999999] }
+        ]
+      }
+    },
+    { $inc: { usageCount: 1 } }
+  );
+  return res.modifiedCount === 1;
+}
+
 module.exports = {
+  getBookingSeatCount,
   getTourDepartures,
   getLiveOperationsSummary,
   findNearestGuaranteedDeparture,
   getPrivateSurchargeRate,
   calculateBookingPricing,
-  validatePromoCode
+  reserveDepartureSeatsAtomic,
+  releaseDepartureReservation,
+  confirmDepartureReservation,
+  releaseDepartureSeatsForBooking,
+  validatePromoCode,
+  claimPromoCodeAtomic
 };

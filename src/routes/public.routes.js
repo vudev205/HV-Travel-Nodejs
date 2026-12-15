@@ -14,7 +14,8 @@ const cache = require('../services/cache');
 const {
   toNumber,
   getTourStartingPrice,
-  issueBookingAccessCookie
+  issueBookingAccessCookie,
+  normalizeSearchText
 } = require('../services/dataHelpers');
 const { getTourDepartures } = require('../services/departureService');
 
@@ -94,11 +95,11 @@ router.get('/tours', searchRateLimitWhenQueried, async (req, res, next) => {
       if (t.destination?.city) citiesSet.add(t.destination.city);
     });
 
+    const normSearch = normalizeSearchText(search);
     let filtered = allTours.filter((t) => {
-      if (search) {
-        const q = search.toLowerCase();
-        const hay = `${t.name || ''} ${t.destination?.city || ''} ${t.destination?.region || ''} ${t.code || ''}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+      if (normSearch) {
+        const hay = normalizeSearchText(`${t.name || ''} ${t.destination?.city || ''} ${t.destination?.region || ''} ${t.code || ''}`);
+        if (!hay.includes(normSearch)) return false;
       }
       if (region && String(t.destination?.region || '').toLowerCase() !== region.toLowerCase()) {
         return false;
@@ -169,8 +170,15 @@ router.get('/tours/:idOrSlug', async (req, res, next) => {
     const tourIdStr = String(tour._id);
     const [reviews, relatedTours, departures] = await Promise.all([
       db.collection('Reviews').find({
-        $or: [{ tourId: tourIdStr }, { tourId: tour._id }],
-        moderationStatus: { $ne: 'Rejected' }
+        $and: [
+          { $or: [{ tourId: tourIdStr }, { tourId: tour._id }] },
+          {
+            $or: [
+              { moderationStatus: 'Approved' },
+              { isApproved: true, moderationStatus: { $ne: 'Rejected' } }
+            ]
+          }
+        ]
       }).sort({ createdAt: -1 }).limit(12).toArray(),
       db.collection('Tours').find({
         _id: { $ne: tour._id },
@@ -225,9 +233,17 @@ router.get('/promotions', async (req, res, next) => {
   try {
     const promos = await cache.getOrSet('public:promos', 60000, async () => {
       const db = await getDb();
+      const now = new Date();
       return db.collection('Promotions')
-        .find({ isActive: true })
-        .sort({ priority: 1, validTo: -1 })
+        .find({
+          isActive: true,
+          $and: [
+            { $or: [{ validFrom: null }, { validFrom: { $exists: false } }, { validFrom: { $lte: now } }] },
+            { $or: [{ validTo: null }, { validTo: { $exists: false } }, { validTo: { $gte: now } }] },
+            { $expr: { $lt: [{ $ifNull: ['$usageCount', 0] }, { $ifNull: ['$usageLimit', 999999] }] } }
+          ]
+        })
+        .sort({ priority: 1, validTo: 1 })
         .limit(24)
         .toArray();
     });

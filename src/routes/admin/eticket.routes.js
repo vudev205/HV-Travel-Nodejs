@@ -4,6 +4,9 @@ const { getDb, tryObjectId } = require('../../config/db');
 const { requireRole } = require('../../middlewares/auth');
 const { getClientIp, writeAuditLog } = require('../../middlewares/security');
 const { signEticketPayload, verifyEticketPayload } = require('../../services/eticketService');
+const { toNumber, formatVnd } = require('../../services/dataHelpers');
+const { syncBookingPaidWithPayments } = require('../../services/bookingLifecycle');
+const { clearAllCaches } = require('./helpers');
 
 const router = express.Router();
 
@@ -95,7 +98,14 @@ router.post('/verify-ticket', requireRole('admin', 'manager', 'staff'), async (r
       } else {
         const expected = signEticketPayload(booking);
         const dbMatches = expected.payload === inputPayload;
-        const isCancelled = ['Cancelled', 'Refunded'].includes(String(booking.status || ''));
+        const bkSt = String(booking.status || '').toLowerCase();
+        const paySt = String(booking.paymentStatus || '').toLowerCase();
+        const isCancelled = bkSt === 'cancelled' || bkSt === 'refunded';
+        const totalAmt = toNumber(booking.totalAmount, 0);
+        const paidAmt = Math.max(0, toNumber(booking.paidAmount, (paySt === 'full' || paySt === 'paid' || bkSt === 'paid' || bkSt === 'completed') ? totalAmt : 0));
+        const balanceDue = Math.max(0, totalAmt - paidAmt);
+        const isUnpaid = !isCancelled && paySt === 'unpaid' && !['paid', 'completed'].includes(bkSt);
+        const isPartial = !isCancelled && !isUnpaid && paySt === 'partial' && balanceDue > 0;
         const alreadyCheckedIn = Boolean(booking.eticketCheckedInAt);
 
         if (!dbMatches) {
@@ -124,6 +134,24 @@ router.post('/verify-ticket', requireRole('admin', 'manager', 'staff'), async (r
             parsed: check.data,
             booking
           };
+        } else if (isUnpaid) {
+          await writeAuditLog({
+            action: 'ETICKET_UNPAID_CHECKIN_BLOCKED',
+            category: 'Security',
+            severity: 'Warning',
+            actor: req.adminUser.email,
+            ip: getClientIp(req),
+            userAgent: req.get('user-agent'),
+            details: `Blocked unpaid E-Ticket #${booking.bookingCode} (${booking.status}/${booking.paymentStatus})`,
+            success: false
+          });
+          result = {
+            status: 'forged',
+            title: 'TỪ CHỐI CHECK-IN — ĐƠN HÀNG CHƯA THANH TOÁN',
+            detail: `Chữ ký QR đúng nhưng đơn #${booking.bookingCode} đang ở trạng thái "Chưa thanh toán" (0 ₫ / ${formatVnd(totalAmt)}). Không được phép cho hành khách lên xe cho tới khi hoàn tất thanh toán.`,
+            parsed: check.data,
+            booking
+          };
         } else if (alreadyCheckedIn) {
           await writeAuditLog({
             action: 'ETICKET_DUPLICATE_CHECKIN_BLOCKED',
@@ -142,6 +170,24 @@ router.post('/verify-ticket', requireRole('admin', 'manager', 'staff'), async (r
             parsed: check.data,
             booking
           };
+        } else if (isPartial) {
+          await writeAuditLog({
+            action: 'ETICKET_PARTIAL_BALANCE_WARNING',
+            category: 'Operations',
+            severity: 'Warning',
+            actor: req.adminUser.email,
+            ip: getClientIp(req),
+            userAgent: req.get('user-agent'),
+            details: `Partial deposit E-Ticket #${booking.bookingCode} owes ${balanceDue} VND`
+          });
+          result = {
+            status: 'partial',
+            title: `CẢNH BÁO: MỚI ĐẶT CỌC 30% — CÒN THIẾU ${formatVnd(balanceDue)}`,
+            detail: `Vé #${booking.bookingCode} có chữ ký số hợp lệ nhưng khách mới đặt cọc ${formatVnd(paidAmt)}. Yêu cầu khách thanh toán nốt ${formatVnd(balanceDue)} trước khi xác nhận check-in lên xe.`,
+            balanceDue,
+            parsed: check.data,
+            booking
+          };
         } else {
           await writeAuditLog({
             action: 'ETICKET_VERIFIED',
@@ -154,7 +200,7 @@ router.post('/verify-ticket', requireRole('admin', 'manager', 'staff'), async (r
           result = {
             status: 'valid',
             title: 'VÉ ĐIỆN TỬ HỢP LỆ — CHỮ KÝ SỐ HMAC-SHA256 KHỚP 100%',
-            detail: `Đơn #${booking.bookingCode} xác thực toàn vẹn với cơ sở dữ liệu (${check.data.paxCount} hành khách · Thanh toán: ${booking.paymentStatus || 'Pending'}). Sẵn sàng check-in lên xe.`,
+            detail: `Đơn #${booking.bookingCode} xác thực toàn vẹn với cơ sở dữ liệu (${check.data.paxCount} hành khách · Đã thanh toán đầy đủ). Sẵn sàng check-in lên xe.`,
             parsed: check.data,
             booking
           };
@@ -181,10 +227,43 @@ router.post('/verify-ticket/checkin/:id', requireRole('admin', 'manager', 'staff
     const oid = tryObjectId(req.params.id);
     if (!oid) return res.redirect('/admin/verify-ticket?msg=not_found');
 
+    const existing = await db.collection('Bookings').findOne({ _id: oid, isDeleted: { $ne: true } });
+    if (!existing) return res.redirect('/admin/verify-ticket?msg=not_found');
+    if (existing.eticketCheckedInAt) return res.redirect('/admin/verify-ticket?msg=already_checked_in');
+
+    const bkSt = String(existing.status || '').toLowerCase();
+    const paySt = String(existing.paymentStatus || '').toLowerCase();
+    if (bkSt === 'cancelled' || bkSt === 'refunded') {
+      return res.redirect('/admin/verify-ticket?msg=cancelled_blocked');
+    }
+    if (paySt === 'unpaid' && !['paid', 'completed'].includes(bkSt)) {
+      return res.redirect('/admin/verify-ticket?msg=unpaid_blocked');
+    }
+
+    const totalAmt = toNumber(existing.totalAmount, 0);
+    const paidAmt = Math.max(0, toNumber(existing.paidAmount, (paySt === 'full' || paySt === 'paid' || bkSt === 'paid' || bkSt === 'completed') ? totalAmt : 0));
+    const balanceDue = Math.max(0, totalAmt - paidAmt);
+    if (paySt === 'partial' && balanceDue > 0) {
+      if (req.body.balanceCollected !== 'yes') {
+        return res.redirect('/admin/verify-ticket?msg=balance_required');
+      }
+      await syncBookingPaidWithPayments(db, existing, {
+        actorEmail: req.adminUser.email,
+        note: `Thu đủ phần còn lại (${formatVnd(balanceDue)}) tại điểm đón khi check-in`,
+        nextStatus: 'Confirmed'
+      });
+      clearAllCaches();
+    }
+
     const now = new Date();
     // Atomic check-in: only succeeds once to prevent concurrent double-boarding
     const updated = await db.collection('Bookings').findOneAndUpdate(
-      { _id: oid, isDeleted: { $ne: true }, eticketCheckedInAt: { $exists: false } },
+      {
+        _id: oid,
+        isDeleted: { $ne: true },
+        status: { $nin: ['Cancelled', 'Refunded'] },
+        eticketCheckedInAt: { $exists: false }
+      },
       { $set: { eticketCheckedInAt: now, eticketCheckedInBy: req.adminUser.email, updatedAt: now } },
       { returnDocument: 'after' }
     );

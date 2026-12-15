@@ -16,7 +16,7 @@
         <div class="flex flex-col items-center px-6 pb-6 pt-5">
           <p class="text-[12px] font-semibold uppercase tracking-wider text-ink-muted"><%= t('Số tiền thanh toán', 'Amount due') %></p>
           <p class="mt-0.5 text-[28px] font-extrabold text-[#0A2540] tabular-nums"><%= h.formatVnd(tx.amount) %></p>
-          <p class="text-[12px] text-ink-muted"><%= tx.paymentPlan === 'Deposit30' ? t('Đặt cọc giữ chỗ 30%', '30% deposit') : t('Thanh toán toàn bộ', 'Full payment') %> · #<%= booking.bookingCode %></p>
+          <p class="text-[12px] text-ink-muted"><%= tx.paymentPlan === 'Balance' ? t('Thanh toán phần còn lại (70%)', 'Remaining balance (70%)') : (tx.paymentPlan === 'Deposit30' ? t('Đặt cọc giữ chỗ 30%', '30% deposit') : t('Thanh toán toàn bộ', 'Full payment')) %> · #<%= booking.bookingCode %></p>
 
           <div id="qr-box" class="relative mt-4 rounded-xl border-2 p-3" style="border-color: <%= brand.color %>">
             <div class="[&>svg]:h-[232px] [&>svg]:w-[232px]"><%- qrSvg %></div>
@@ -49,6 +49,40 @@
             <a href="<%= checkoutUrl %>" rel="noopener" class="mt-3 inline-flex items-center gap-2 rounded-md px-4 py-2 text-[13.5px] font-semibold text-white" style="background: <%= brand.color %>"><%= t('Mở cổng', 'Open') %> <%= brand.name %> <%= t('trên web', 'checkout') %> →</a>
           </div>
         <% } %>
+
+        <!-- Sandbox Test Card Quick-Copy Box -->
+        <div class="rounded-xl border border-amber-200 bg-amber-50/70 p-4 text-[12.5px] text-amber-950">
+          <div class="flex items-center justify-between gap-2">
+            <p class="font-bold text-amber-950">Thẻ test <%= brand.name %> Sandbox (Bấm để sao chép)</p>
+            <span class="rounded bg-amber-200/80 px-1.5 py-0.5 text-[10px] font-bold uppercase text-amber-900">Demo</span>
+          </div>
+          <% if (!isMomo) { %>
+            <p class="mt-1 text-[11.5px] text-amber-900/90">App ZaloPay thật không quét được mã Sandbox — hãy bấm <strong>Mở cổng ZaloPay trên web</strong> rồi chọn Thẻ quốc tế hoặc ATM nội địa:</p>
+            <div class="mt-2.5 space-y-2">
+              <div class="rounded-md border border-amber-200 bg-white p-2.5">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <span class="font-semibold text-ink-primary">Thẻ Quốc tế (Visa · Nhanh nhất)</span>
+                  <button type="button" data-copy-voucher="4111111111111111" class="rounded border border-brand bg-brand-light px-2 py-0.5 text-[11px] font-semibold text-brand hover:bg-brand hover:text-white">Sao chép số thẻ</button>
+                </div>
+                <p class="mt-1 font-mono text-[12px] font-bold text-[#0A2540]">4111111111111111</p>
+                <p class="mt-0.5 text-[11.5px] text-ink-secondary">Tên: <strong class="font-mono">NGUYEN VAN A</strong> · Hết hạn: <strong class="font-mono">12/28</strong> · CVV: <strong class="font-mono">123</strong> · OTP: <strong class="font-mono">111111</strong></p>
+              </div>
+              <div class="rounded-md border border-amber-200 bg-white p-2.5">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <span class="font-semibold text-ink-primary">Thẻ ATM nội địa (Test)</span>
+                  <button type="button" data-copy-voucher="9704540000000062" class="rounded border border-brand bg-brand-light px-2 py-0.5 text-[11px] font-semibold text-brand hover:bg-brand hover:text-white">Sao chép số thẻ</button>
+                </div>
+                <p class="mt-1 font-mono text-[12px] font-bold text-[#0A2540]">9704540000000062</p>
+                <p class="mt-0.5 text-[11.5px] text-ink-secondary">Tên: <strong class="font-mono">NGUYEN VAN A</strong> · Phát hành: <strong class="font-mono">10/18</strong> · OTP: <strong class="font-mono">111111</strong></p>
+              </div>
+            </div>
+          <% } else { %>
+            <p class="mt-1 text-[12px] text-amber-900">Bấm <strong>Mở cổng MoMo trên web</strong> rồi dùng nút xác nhận thử nghiệm trên trang MoMo Sandbox hoặc app MoMo Test (OTP mặc định <strong class="font-mono">000000</strong>).</p>
+            <div class="mt-2 flex flex-wrap items-center gap-2">
+              <button type="button" data-copy-voucher="000000" class="rounded border border-brand bg-white px-2.5 py-1 text-[11.5px] font-semibold text-brand hover:bg-brand hover:text-white">Sao chép OTP 000000</button>
+            </div>
+          <% } %>
+        </div>
 
         <div class="rounded-xl border border-line bg-white p-5 text-[12.5px] text-ink-secondary shadow-card">
           <p class="font-bold text-ink-primary"><%= t('Thanh toán an toàn', 'Secure payment') %></p>

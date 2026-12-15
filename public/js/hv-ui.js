@@ -13,11 +13,58 @@
 (function () {
   'use strict';
 
+  function syncCsrfToken(nextToken) {
+    if (!nextToken || typeof nextToken !== 'string') return;
+    var meta = document.querySelector('meta[name="csrf-token"]');
+    if (meta) meta.setAttribute('content', nextToken);
+    var inputs = document.querySelectorAll('input[name="_csrf"]');
+    for (var i = 0; i < inputs.length; i += 1) {
+      inputs[i].value = nextToken;
+    }
+  }
+
+  function readLiveCsrfCookie() {
+    var parts = String(document.cookie || '').split(';');
+    for (var i = 0; i < parts.length; i += 1) {
+      var kv = parts[i].trim().split('=');
+      if (kv[0] === '__Host-hv_csrf' || kv[0] === 'hv_csrf') {
+        try { return decodeURIComponent(kv.slice(1).join('=')); } catch (err) { return kv.slice(1).join('='); }
+      }
+    }
+    return '';
+  }
+
+  window.syncHvCsrfToken = syncCsrfToken;
+
+  // Automatically sync per-submit rotated CSRF tokens returned by any same-origin fetch()
+  if (typeof window.fetch === 'function') {
+    var origFetch = window.fetch.bind(window);
+    window.fetch = function (input, init) {
+      return origFetch(input, init).then(function (res) {
+        try {
+          var rotated = res && res.headers && res.headers.get('x-csrf-token');
+          if (rotated) syncCsrfToken(rotated);
+        } catch (err) {
+          // Ignore opaque cross-origin responses
+        }
+        return res;
+      });
+    };
+  }
+
   document.addEventListener('submit', function (e) {
     var form = e.target;
     if (!(form instanceof HTMLFormElement)) return;
     var msg = form.getAttribute('data-confirm');
-    if (msg && !window.confirm(msg)) e.preventDefault();
+    if (msg && !window.confirm(msg)) {
+      e.preventDefault();
+      return;
+    }
+    var csrfInput = form.querySelector('input[name="_csrf"]');
+    var liveCookie = readLiveCsrfCookie();
+    if (csrfInput && liveCookie) {
+      csrfInput.value = liveCookie;
+    }
   }, true);
 
   document.addEventListener('click', function (e) {

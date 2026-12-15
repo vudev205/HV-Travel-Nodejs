@@ -11,6 +11,10 @@ const {
   isSafeExternalHttpsUrl,
   writeAuditLog
 } = require('../middlewares/security');
+const {
+  getCloudBackupStatus,
+  uploadBackupToCloud
+} = require('./cloudBackupStorage');
 
 const SETTINGS_KEY = 'hv_backup_schedule';
 const ALLOWED_INTERVAL_HOURS = [6, 12, 24, 168];
@@ -175,6 +179,37 @@ async function runScheduledBackupNow({
       storageTargets.push(`vps-disk:${saved.fileName}`);
     }
 
+    let cloudResult = null;
+    if (getCloudBackupStatus().configured) {
+      const cloudFileName = savedFileName || `hv-travel-backup-${tier}-${startedAt.toISOString().replace(/[:.]/g, '-')}.json`;
+      cloudResult = await uploadBackupToCloud({
+        rawJson,
+        fileName: cloudFileName,
+        checksum: snapshot.metadata.checksum,
+        tier
+      });
+      if (cloudResult.ok) {
+        storageTargets.push(`cloud-s3:${cloudResult.bucket}/${cloudResult.key}`);
+        await writeAuditLog({
+          action: 'CLOUD_BACKUP_UPLOADED',
+          category: 'Backup',
+          actor: actorEmail,
+          ip: '127.0.0.1',
+          details: `Uploaded ${cloudResult.key} (${cloudResult.sizeBytes} bytes) to ${cloudResult.provider} bucket ${cloudResult.bucket}`
+        });
+      } else if (!cloudResult.skipped) {
+        await writeAuditLog({
+          action: 'CLOUD_BACKUP_FAILED',
+          category: 'Backup',
+          severity: 'Warning',
+          actor: actorEmail,
+          ip: '127.0.0.1',
+          details: cloudResult.error || 'Cloud backup upload failed',
+          success: false
+        });
+      }
+    }
+
     const offsiteUrl = String(process.env.BACKUP_OFFSITE_WEBHOOK_URL || '').trim();
     if (offsiteUrl && isSafeExternalHttpsUrl(offsiteUrl)) {
       try {
@@ -201,10 +236,13 @@ async function runScheduledBackupNow({
       snapshot,
       dryRunResult,
       tier,
-      storageTargets
+      storageTargets,
+      cloudKey: cloudResult && cloudResult.ok ? cloudResult.key : null,
+      cloudBucket: cloudResult && cloudResult.ok ? cloudResult.bucket : null,
+      cloudProvider: cloudResult && cloudResult.ok ? cloudResult.provider : null
     });
 
-    const summaryMsg = `${snapshot.metadata.totalDocuments} docs | SHA-256: ${snapshot.metadata.checksum.slice(0, 16)}... | Dry-Run: ${dryRunResult ? (dryRunResult.ok ? 'OK' : 'FAIL') : 'SKIP'}${savedFileName ? ` | File: ${savedFileName}` : ''}`;
+    const summaryMsg = `${snapshot.metadata.totalDocuments} docs | SHA-256: ${snapshot.metadata.checksum.slice(0, 16)}... | Dry-Run: ${dryRunResult ? (dryRunResult.ok ? 'OK' : 'FAIL') : 'SKIP'}${savedFileName ? ` | File: ${savedFileName}` : ''}${cloudResult && cloudResult.ok ? ` | Cloud: ${cloudResult.provider}` : ''}`;
 
     await writeAuditLog({
       action: 'AUTOMATED_BACKUP_COMPLETED',
@@ -246,6 +284,7 @@ async function runScheduledBackupNow({
       totalDocuments: snapshot.metadata.totalDocuments,
       dryRunOk: Boolean(!dryRunResult || dryRunResult.ok),
       fileName: savedFileName,
+      cloud: cloudResult,
       storageTargets,
       reason: summaryMsg
     };

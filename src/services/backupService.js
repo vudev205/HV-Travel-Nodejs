@@ -262,7 +262,7 @@ async function restoreBackupSnapshot(rawJsonText, { dryRun = true, collections =
   };
 }
 
-async function recordBackupRunMetadata({ snapshot, dryRunResult = null, tier = 'daily', storageTargets = ['mongodb-manifest'] }) {
+async function recordBackupRunMetadata({ snapshot, dryRunResult = null, tier = 'daily', storageTargets = ['mongodb-manifest'], cloudKey = null, cloudBucket = null, cloudProvider = null }) {
   try {
     const db = await getDb();
     await db.collection('BackupSnapshots').insertOne({
@@ -276,6 +276,9 @@ async function recordBackupRunMetadata({ snapshot, dryRunResult = null, tier = '
       exportedAt: new Date(snapshot.metadata.exportedAt),
       dryRunVerified: Boolean(dryRunResult && dryRunResult.ok),
       storageTargets,
+      cloudKey: cloudKey || null,
+      cloudBucket: cloudBucket || null,
+      cloudProvider: cloudProvider || null,
       createdAt: new Date()
     });
   } catch {

@@ -1,10 +1,14 @@
 <%- include('../partials/admin-header') %>
+<% const isSysAdmin = String(adminUser?.role || '').toLowerCase() === 'admin'; %>
 
 <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
   <div>
     <h1 class="text-[19px] font-bold tracking-tight text-ink">Danh bạ khách hàng</h1>
     <p class="mt-0.5 text-[12px] text-ink-muted">Tổng cộng <strong class="text-ink tabular-nums"><%= totalItems %></strong> hồ sơ khách hàng (đã ẩn trường mật khẩu).</p>
   </div>
+  <% if (isSysAdmin) { %>
+    <a href="/admin/security?tab=customers" class="rounded border border-[#0052CC] bg-white px-3 py-1.5 text-[12px] font-semibold text-[#0052CC] hover:bg-[#EEF4FF]">Quản lý TK · Khóa / Mở khóa →</a>
+  <% } %>
 </div>
 
 <form method="get" action="/admin/customers" class="mb-4 flex flex-wrap items-center gap-2 rounded border border-hairline bg-surface-rail p-3">
@@ -26,6 +30,7 @@
         <th class="py-2.5 px-4 text-right">Tổng chi tiêu</th>
         <th class="py-2.5 px-4">Trạng thái</th>
         <th class="py-2.5 px-4 text-right">Ngày tham gia</th>
+        <th class="py-2.5 px-4 text-right">Thao tác</th>
       </tr>
     </thead>
     <tbody class="divide-y divide-hairline">
@@ -44,9 +49,17 @@
           </td>
           <td class="py-2.5 px-4 text-right font-semibold tabular-nums whitespace-nowrap"><%= h.formatVnd(c.stats?.lifetimeSpend || 0) %></td>
           <td class="py-2.5 px-4 whitespace-nowrap">
-            <span class="inline-block rounded border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap <%= active ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 bg-slate-100 text-slate-600' %>"><%= active ? 'Đang hoạt động' : 'Tạm ngưng' %></span>
+            <span class="inline-block rounded border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap <%= active ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-300 bg-slate-100 text-slate-700' %>"><%= active ? 'Hoạt động' : 'Tạm khóa' %></span>
           </td>
           <td class="py-2.5 px-4 text-right text-ink-muted tabular-nums whitespace-nowrap"><%= h.formatDate(c.createdAt) %></td>
+          <td class="py-2.5 px-4 text-right whitespace-nowrap">
+            <div class="inline-flex items-center gap-1.5">
+              <a href="/admin/bookings?search=<%= encodeURIComponent(c.email || c.fullName || '') %>" class="rounded border border-hairline bg-white px-2 py-1 text-[11px] font-medium text-ink hover:border-[#0052CC] hover:text-[#0052CC]">Đơn hàng</a>
+              <% if (isSysAdmin) { %>
+                <a href="/admin/security?tab=customers&search=<%= encodeURIComponent(c.email || '') %>" class="rounded border border-[#0052CC] bg-white px-2 py-1 text-[11px] font-semibold text-[#0052CC] hover:bg-[#EEF4FF]">Quản lý TK</a>
+              <% } %>
+            </div>
+          </td>
         </tr>
       <% }) %>
     </tbody>

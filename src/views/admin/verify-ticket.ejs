@@ -16,6 +16,18 @@
   <div class="mb-4 rounded border border-amber-200 bg-amber-50 px-4 py-2.5 text-[12.5px] font-medium text-amber-900">
     Vé này đã được Check-in trước đó rồi — hệ thống từ chối xác nhận lặp.
   </div>
+<% } else if (notice === 'unpaid_blocked') { %>
+  <div class="mb-4 rounded border border-red-200 bg-red-50 px-4 py-2.5 text-[12.5px] font-semibold text-red-800">
+    Từ chối Check-in: Đơn đặt tour này chưa thanh toán!
+  </div>
+<% } else if (notice === 'cancelled_blocked') { %>
+  <div class="mb-4 rounded border border-red-200 bg-red-50 px-4 py-2.5 text-[12.5px] font-semibold text-red-800">
+    Từ chối Check-in: Đơn đặt tour này đã bị hủy hoặc hoàn tiền.
+  </div>
+<% } else if (notice === 'balance_required') { %>
+  <div class="mb-4 rounded border border-amber-200 bg-amber-50 px-4 py-2.5 text-[12.5px] font-semibold text-amber-900">
+    Khách mới đặt cọc 30%. Vui lòng tích xác nhận đã thu đủ số dư còn lại trước khi check-in.
+  </div>
 <% } %>
 
 <div class="grid grid-cols-1 gap-5 xl:grid-cols-12">
@@ -74,6 +86,15 @@
           <form method="post" action="/admin/verify-ticket/checkin/<%= result.booking._id %>" class="pt-1">
             <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
             <button type="submit" class="rounded bg-emerald-600 px-4 py-2 text-[12.5px] font-semibold text-white hover:bg-emerald-700">Xác nhận Check-in lên xe (khóa dùng 1 lần)</button>
+          </form>
+        <% } else if (result.status === 'partial' && result.booking && !result.booking.eticketCheckedInAt) { %>
+          <form method="post" action="/admin/verify-ticket/checkin/<%= result.booking._id %>" class="space-y-2.5 pt-1">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+            <label class="flex items-center gap-2 text-[12.5px] font-semibold text-amber-950">
+              <input type="checkbox" name="balanceCollected" value="yes" required class="rounded border-amber-400 text-amber-700" />
+              <span>Tôi xác nhận đã thu đủ số dư còn lại (<%= h.formatVnd(result.balanceDue || 0) %>) tại điểm đón</span>
+            </label>
+            <button type="submit" class="rounded bg-amber-700 px-4 py-2 text-[12.5px] font-semibold text-white hover:bg-amber-800">Thu đủ số dư &amp; Xác nhận Check-in lên xe</button>
           </form>
         <% } %>
       </div>

@@ -228,6 +228,25 @@ function verifyBookingAccessToken(bookingId, token) {
   return expected.length === given.length && crypto.timingSafeEqual(expected, given);
 }
 
+function normalizeSearchText(str) {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function computeCustomerTier(lifetimeSpend) {
+  const spend = Math.max(0, toNumber(lifetimeSpend, 0));
+  if (spend >= 100000000) return { tier: 'Platinum', segment: 'VIP' };
+  if (spend >= 40000000) return { tier: 'Gold', segment: 'VIP' };
+  if (spend >= 15000000) return { tier: 'Silver', segment: 'Loyal' };
+  return { tier: 'Member', segment: 'Standard' };
+}
+
 function slugify(str) {
   return String(str || '')
     .normalize('NFD')
@@ -261,5 +280,7 @@ module.exports = {
   signBookingAccessToken,
   issueBookingAccessCookie,
   verifyBookingAccessToken,
+  normalizeSearchText,
+  computeCustomerTier,
   slugify
 };

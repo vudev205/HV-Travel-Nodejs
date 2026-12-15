@@ -233,6 +233,107 @@ async function validateSignupEmail(rawEmail) {
   return { ok: true, email, canonical };
 }
 
+const COMMON_DOMAIN_TYPOS = {
+  'gmial.com': 'gmail.com',
+  'gamil.com': 'gmail.com',
+  'gnail.com': 'gmail.com',
+  'gmai.com': 'gmail.com',
+  'gmaill.com': 'gmail.com',
+  'gmal.com': 'gmail.com',
+  'gimail.com': 'gmail.com',
+  'gmail.con': 'gmail.com',
+  'gmail.co': 'gmail.com',
+  'gmail.cm': 'gmail.com',
+  'gmail.om': 'gmail.com',
+  'gmail.vn': 'gmail.com',
+  'gmail.com.vn': 'gmail.com',
+  'yaho.com': 'yahoo.com',
+  'yahoo.con': 'yahoo.com',
+  'yahooo.com': 'yahoo.com',
+  'hotmial.com': 'hotmail.com',
+  'hotmal.com': 'hotmail.com',
+  'hotmail.con': 'hotmail.com',
+  'outlok.com': 'outlook.com',
+  'outllok.com': 'outlook.com',
+  'outlook.con': 'outlook.com',
+  'iclod.com': 'icloud.com',
+  'icloud.con': 'icloud.com'
+};
+
+function getSuggestedEmailTypo(rawEmail) {
+  const email = normalizeEmail(rawEmail);
+  const at = email.lastIndexOf('@');
+  if (at <= 0) return null;
+  const local = email.slice(0, at);
+  const domain = email.slice(at + 1);
+  const fixed = COMMON_DOMAIN_TYPOS[domain];
+  if (!fixed) return null;
+  return { domain, suggestedDomain: fixed, suggestion: `${local}@${fixed}` };
+}
+
+/**
+ * Contact email gate for bookings: format -> common domain typo -> disposable -> MX record.
+ */
+async function validateBookingEmail(rawEmail, { checkMx = true } = {}) {
+  const email = normalizeEmail(rawEmail);
+  const canonical = canonicalizeEmail(email);
+  const fail = (reason, message, extra = {}) => ({ ok: false, reason, message, email, canonical, ...extra });
+
+  if (!email || email.length > 254 || !isValidEmailSyntax(email) || email.includes('..')) {
+    return fail('invalid_format', 'Địa chỉ email nhận vé không đúng định dạng (ví dụ: tenban@gmail.com).');
+  }
+  const typo = getSuggestedEmailTypo(email);
+  if (typo) {
+    return fail(
+      'typo_domain',
+      `Có thể bạn gõ nhầm đuôi email "@${typo.domain}". Ý bạn là ${typo.suggestion} phải không? Vui lòng kiểm tra lại để nhận Vé điện tử chính xác.`,
+      { suggestion: typo.suggestion }
+    );
+  }
+  const domain = getEmailDomain(email);
+  if (isDisposableDomain(domain)) {
+    return fail('disposable', 'Không nên dùng email tạm thời / dùng một lần để nhận Vé điện tử. Vui lòng nhập email cá nhân đang sử dụng (Gmail, Outlook...).');
+  }
+  if (checkMx && isMxCheckEnabled() && !(await domainAcceptsMail(domain))) {
+    return fail('no_mx', `Tên miền email "@${domain}" không tồn tại máy chủ nhận thư (MX). Vui lòng kiểm tra lại chính tả email.`);
+  }
+  return { ok: true, email, canonical };
+}
+
+/**
+ * Validates Vietnamese mobile (10 digits: 03/05/07/08/09), landline (02x, 10-11 digits)
+ * or international E.164 phone numbers (+[country][number], 9-15 digits).
+ */
+function validateBookingPhone(rawPhone) {
+  const raw = String(rawPhone || '').trim();
+  const compact = raw.replace(/[\s().-]/g, '');
+  if (!compact) {
+    return { ok: false, phone: '', message: 'Vui lòng nhập số điện thoại liên hệ.' };
+  }
+
+  let normalized = compact;
+  if (/^\+84\d{9,10}$/.test(compact)) {
+    normalized = `0${compact.slice(3)}`;
+  } else if (/^84[235789]\d{8,9}$/.test(compact)) {
+    normalized = `0${compact.slice(2)}`;
+  }
+
+  const isVnMobile = /^0[35789]\d{8}$/.test(normalized);
+  const isVnLandline = /^02\d{8,9}$/.test(normalized);
+  const isIntl = /^\+[1-9]\d{8,14}$/.test(normalized);
+  const digitsOnly = normalized.replace(/\D/g, '');
+  const allSameDigit = digitsOnly.length > 0 && /^(\d)\1+$/.test(digitsOnly);
+
+  if ((!isVnMobile && !isVnLandline && !isIntl) || allSameDigit) {
+    return {
+      ok: false,
+      phone: normalized,
+      message: 'Số điện thoại không đúng định dạng (di động Việt Nam gồm 10 chữ số bắt đầu bằng 03, 05, 07, 08, 09 hoặc số quốc tế +...).'
+    };
+  }
+  return { ok: true, phone: normalized };
+}
+
 module.exports = {
   normalizeEmail,
   canonicalizeEmail,
@@ -242,6 +343,9 @@ module.exports = {
   getEmailDomainPolicy,
   domainAcceptsMail,
   validateSignupEmail,
+  getSuggestedEmailTypo,
+  validateBookingEmail,
+  validateBookingPhone,
   setMxResolver,
   DISPOSABLE_DOMAIN_COUNT: DISPOSABLE_DOMAINS.size
 };

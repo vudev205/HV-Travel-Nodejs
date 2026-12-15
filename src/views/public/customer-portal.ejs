@@ -137,6 +137,18 @@
         <div class="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-[13px] font-medium text-red-700"><%= t('Bạn đã yêu cầu quá nhiều mã xác minh trong 24 giờ. Vui lòng thử lại sau.', 'Too many verification codes requested in 24 hours. Please try again later.') %></div>
       <% } else if (message === 'email_verify_unavailable') { %>
         <div class="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-[13px] font-medium text-red-700"><%= t('Hệ thống gửi email tạm thời gián đoạn. Vui lòng thử lại sau.', 'Email delivery is temporarily unavailable. Please try again later.') %></div>
+      <% } else if (message === 'passengers_updated') { %>
+        <div class="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-3 text-[13px] font-medium text-emerald-800"><%= t('Đã cập nhật danh sách hành khách thành công. Vé điện tử đã được đồng bộ.', 'Passenger manifest updated successfully.') %></div>
+      <% } else if (message === 'passengers_locked') { %>
+        <div class="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] font-medium text-amber-900"><%= t('Không thể chỉnh sửa danh sách hành khách cho đơn đã hoàn thành hoặc đã hủy.', 'Cannot edit passengers for completed or cancelled bookings.') %></div>
+      <% } else if (message === 'cancel_not_allowed') { %>
+        <div class="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] font-medium text-amber-900"><%= t('Đơn này không ở trạng thái có thể gửi yêu cầu hủy.', 'This booking cannot be cancelled in its current state.') %></div>
+      <% } else if (message === 'review_not_eligible') { %>
+        <div class="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] font-medium text-amber-900"><%= t('Chỉ các đơn đã thanh toán hoặc đã xác nhận mới đủ điều kiện gửi đánh giá.', 'Only paid or confirmed bookings are eligible for reviews.') %></div>
+      <% } else if (message === 'review_duplicate') { %>
+        <div class="rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] font-medium text-amber-900"><%= t('Bạn đã gửi đánh giá cho đơn đặt tour này rồi.', 'You have already reviewed this booking.') %></div>
+      <% } else if (message === 'review_invalid') { %>
+        <div class="rounded-md border border-red-200 bg-red-50 px-4 py-3 text-[13px] font-medium text-red-700"><%= t('Vui lòng nhập đầy đủ nội dung đánh giá cho đơn hợp lệ.', 'Please enter a valid review comment.') %></div>
       <% } %>
 
       <% if (tab !== 'profile' && typeof emailVerified !== 'undefined' && !emailVerified) { %>
@@ -239,18 +251,21 @@
               <!-- Clear Action Hierarchy -->
               <div class="mt-4 flex flex-wrap items-center gap-2.5 border-t border-line pt-4">
                 <% if (!nextTrip._ui.isPaid) { %>
-                  <a href="/booking/payment/<%= nextTrip._id %>" class="rounded-md bg-cta px-4 py-2 text-[13px] font-semibold text-white hover:bg-cta-hover transition-colors"><%= t('Thanh toán ngay', 'Complete Payment') %></a>
+                  <a href="/booking/payment/<%= nextTrip._id %>" class="rounded-md bg-cta px-4 py-2 text-[13px] font-semibold text-white hover:bg-cta-hover transition-colors">
+                    <%= nextTrip._ui.isPartial ? t('Thanh toán phần còn lại', 'Pay Remaining Balance') + ' (' + h.formatVnd(nextTrip._ui.balanceDue) + ')' : t('Thanh toán ngay', 'Complete Payment') %>
+                  </a>
                 <% } %>
                 <a href="/booking/eticket/<%= nextTrip._id %>" target="_blank" class="rounded-md bg-brand px-4 py-2 text-[13px] font-semibold text-white hover:bg-brand-hover transition-colors"><%= t('Mở Vé điện tử', 'Open E-Ticket') %></a>
                 <a href="/booking/invoice/<%= nextTrip._id %>" target="_blank" class="rounded-md border border-line bg-white px-3.5 py-2 text-[13px] font-semibold text-ink-primary hover:border-brand hover:text-brand transition-colors"><%= t('Hóa đơn VAT', 'VAT Invoice') %></a>
                 <a href="<%= nextTrip._ui.tourUrl %>" class="rounded-md border border-line bg-white px-3.5 py-2 text-[13px] font-semibold text-ink-secondary hover:border-brand hover:text-brand transition-colors"><%= t('Xem lại lịch trình', 'View Itinerary') %></a>
 
-                <% if (!nextTrip.cancellationRequest) { %>
+                <% const nextCancelSt = String(nextTrip.cancellationRequest?.status || '').toLowerCase(); %>
+                <% if (!nextCancelSt || nextCancelSt === 'rejected') { %>
                   <form method="post" action="/portal/cancel/<%= nextTrip._id %>" class="ml-auto inline" data-confirm="Xác nhận gửi yêu cầu hủy đơn đặt tour này tới bộ phận điều hành?">
                     <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
                     <button type="submit" class="px-2 py-1.5 text-[12.5px] font-semibold text-red-600 hover:underline"><%= t('Yêu cầu hủy tour', 'Request Cancellation') %></button>
                   </form>
-                <% } else { %>
+                <% } else if (nextCancelSt === 'pending') { %>
                   <span class="ml-auto rounded border border-amber-200 bg-amber-50 px-2.5 py-1 text-[12px] font-semibold text-amber-800"><%= t('Đang chờ duyệt hủy', 'Cancellation Pending') %></span>
                 <% } %>
               </div>
@@ -304,17 +319,57 @@
                     <a href="/booking/eticket/<%= b._id %>" target="_blank" class="rounded border border-brand/30 bg-brand-tint px-3 py-1.5 text-[12px] font-semibold text-brand hover:bg-brand hover:text-white transition-colors"><%= t('Vé điện tử', 'E-Ticket') %></a>
                     <a href="/booking/invoice/<%= b._id %>" target="_blank" class="rounded border border-line bg-white px-3 py-1.5 text-[12px] font-semibold text-ink-primary hover:border-brand hover:text-brand"><%= t('Hóa đơn VAT', 'VAT Invoice') %></a>
                     <% if (!b._ui.isPaid && !b._ui.isCancelled) { %>
-                      <a href="/booking/payment/<%= b._id %>" class="rounded bg-cta px-3 py-1.5 text-[12px] font-semibold text-white hover:bg-cta-hover"><%= t('Thanh toán', 'Pay Now') %></a>
+                      <a href="/booking/payment/<%= b._id %>" class="rounded bg-cta px-3 py-1.5 text-[12px] font-semibold text-white hover:bg-cta-hover">
+                        <%= b._ui.isPartial ? t('Trả nốt', 'Pay Balance') + ' (' + h.formatVnd(b._ui.balanceDue) + ')' : t('Thanh toán', 'Pay Now') %>
+                      </a>
                     <% } %>
-                    <% if (!b.cancellationRequest && !b._ui.isCancelled && !b._ui.isCompleted) { %>
+                    <% const bCancelSt = String(b.cancellationRequest?.status || '').toLowerCase(); %>
+                    <% if ((!bCancelSt || bCancelSt === 'rejected') && !b._ui.isCancelled && !b._ui.isCompleted) { %>
                       <form method="post" action="/portal/cancel/<%= b._id %>" class="ml-auto inline" data-confirm="Xác nhận gửi yêu cầu hủy đơn đặt tour này?">
                         <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
                         <button type="submit" class="px-2 py-1 text-[12px] font-semibold text-red-600 hover:underline"><%= t('Yêu cầu hủy', 'Request Cancel') %></button>
                       </form>
-                    <% } else if (b.cancellationRequest) { %>
-                      <span class="ml-auto text-[12px] font-semibold text-amber-700"><%= t('Đã gửi yêu cầu hủy', 'Cancellation Pending') %></span>
+                    <% } else if (bCancelSt === 'pending') { %>
+                      <span class="ml-auto text-[12px] font-semibold text-amber-700"><%= t('Đang chờ duyệt hủy', 'Cancellation Pending') %></span>
                     <% } %>
                   </div>
+                  <% if (!b._ui.isCancelled && !b._ui.isCompleted) {
+                    const existingPax = Array.isArray(b.passengers) && b.passengers.length > 0
+                      ? b.passengers
+                      : [{ fullName: b.contactInfo?.name || '', type: 'Adult', gender: 'Other', dob: '', passportNumber: '' }];
+                  %>
+                    <details class="mt-3 rounded-md border border-line bg-canvas px-3.5 py-2.5 text-[12px]">
+                      <summary class="cursor-pointer font-semibold text-brand hover:underline">
+                        <%= t('Cập nhật danh sách hành khách', 'Update Passenger Manifest') %> (<%= existingPax.length %>/<%= h.toNumber(b.participantsCount, 1) %> <%= t('khách', 'guests') %>)
+                      </summary>
+                      <form method="post" action="/portal/booking/<%= b._id %>/passengers" class="mt-3 space-y-2.5">
+                        <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+                        <div class="space-y-2" data-portal-pax-list>
+                          <% existingPax.forEach((p, pIdx) => { %>
+                            <div class="grid grid-cols-1 gap-2 rounded border border-line bg-white p-2 sm:grid-cols-12">
+                              <input name="passengerName" type="text" required value="<%= p.fullName || '' %>" placeholder="Họ tên khách <%= pIdx + 1 %>" class="sm:col-span-4 rounded border border-line px-2 py-1 text-[12px]" />
+                              <select name="passengerType" class="sm:col-span-2 rounded border border-line px-1.5 py-1 text-[12px]">
+                                <option value="Adult" <%= p.type === 'Adult' ? 'selected' : '' %>>Người lớn</option>
+                                <option value="Child" <%= p.type === 'Child' ? 'selected' : '' %>>Trẻ em</option>
+                                <option value="Infant" <%= p.type === 'Infant' ? 'selected' : '' %>>Em bé</option>
+                              </select>
+                              <select name="passengerGender" class="sm:col-span-2 rounded border border-line px-1.5 py-1 text-[12px]">
+                                <option value="Other" <%= !p.gender || p.gender === 'Other' ? 'selected' : '' %>>Giới tính</option>
+                                <option value="Male" <%= p.gender === 'Male' ? 'selected' : '' %>>Nam</option>
+                                <option value="Female" <%= p.gender === 'Female' ? 'selected' : '' %>>Nữ</option>
+                              </select>
+                              <input name="passengerDob" type="date" value="<%= p.dob || '' %>" title="Ngày sinh" class="sm:col-span-2 rounded border border-line px-1.5 py-1 text-[11.5px] tabular-nums" />
+                              <input name="passengerId" type="text" value="<%= p.passportNumber || '' %>" placeholder="CCCD / Hộ chiếu" class="sm:col-span-2 rounded border border-line px-2 py-1 text-[12px] tabular-nums" />
+                            </div>
+                          <% }) %>
+                        </div>
+                        <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          <button type="button" data-add-portal-pax class="rounded border border-brand bg-white px-2.5 py-1 text-[11.5px] font-semibold text-brand hover:bg-brand-tint">+ Thêm hành khách</button>
+                          <button type="submit" class="rounded bg-brand px-3.5 py-1.5 text-[12px] font-semibold text-white hover:bg-brand-hover">Lưu danh sách hành khách</button>
+                        </div>
+                      </form>
+                    </details>
+                  <% } %>
                 </div>
               <% }) %>
             </div>
@@ -323,13 +378,14 @@
 
       <% } else if (tab === 'reviews') { %>
         <!-- Dedicated Reviews Tab -->
+        <% const eligibleBookings = (bookings || []).filter((b) => b._ui && b._ui.canReview); %>
         <section class="rounded-lg border border-line bg-white p-6 shadow-card">
           <h2 class="text-[17px] font-bold text-ink-primary"><%= t('Đánh giá chuyến đi đã đặt', 'Review Your Trip') %></h2>
-          <p class="mt-1 text-[13px] text-ink-muted"><%= t('Chia sẻ cảm nhận thực tế về lịch trình, khách sạn và hướng dẫn viên để giúp du khách khác lựa chọn dễ dàng hơn.', 'Share your real experience on itinerary, hotels, and tour guides.') %></p>
+          <p class="mt-1 text-[13px] text-ink-muted"><%= t('Chỉ các đơn đã thanh toán / xác nhận mới có thể đánh giá (mỗi đơn tối đa 1 đánh giá). Nhận xét sẽ hiển thị công khai sau khi được kiểm duyệt.', 'Only paid or confirmed bookings can be reviewed (one review per booking). Reviews appear publicly after moderation.') %></p>
 
-          <% if (!bookings || bookings.length === 0) { %>
+          <% if (eligibleBookings.length === 0) { %>
             <div class="mt-5 rounded-md border border-line bg-canvas p-6 text-center">
-              <p class="text-[13.5px] text-ink-secondary"><%= t('Bạn cần có ít nhất một đơn đặt tour để gửi đánh giá xác thực.', 'You need at least one booking to submit a verified review.') %></p>
+              <p class="text-[13.5px] text-ink-secondary"><%= t('Hiện bạn chưa có đơn đặt tour đủ điều kiện đánh giá mới (cần đơn đã thanh toán/xác nhận và chưa đánh giá).', 'No new eligible bookings available to review.') %></p>
               <a href="/tours" class="mt-3 inline-flex rounded-md bg-brand px-4 py-2 text-[13px] font-semibold text-white hover:bg-brand-hover"><%= t('Xem danh sách tour', 'Browse Tours') %></a>
             </div>
           <% } else { %>
@@ -337,9 +393,9 @@
               <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
               <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div class="sm:col-span-2">
-                  <label class="block text-[12.5px] font-semibold text-ink-primary"><%= t('Chọn chuyến đi', 'Select Booking') %></label>
+                  <label class="block text-[12.5px] font-semibold text-ink-primary"><%= t('Chọn chuyến đi đủ điều kiện', 'Select Eligible Booking') %></label>
                   <select name="bookingId" required class="mt-1.5 w-full rounded-md border border-line px-3 py-2 text-[13.5px]">
-                    <% bookings.forEach((b) => { %>
+                    <% eligibleBookings.forEach((b) => { %>
                       <option value="<%= b._id %>">#<%= b.bookingCode %> — <%= b.tourSnapshot?.name %></option>
                     <% }) %>
                   </select>
@@ -362,6 +418,30 @@
               <button type="submit" class="rounded-md bg-brand px-5 py-2.5 text-[13.5px] font-semibold text-white hover:bg-brand-hover transition-colors"><%= t('Gửi đánh giá', 'Submit Review') %></button>
             </form>
           <% } %>
+
+          <% if (typeof myReviews !== 'undefined' && Array.isArray(myReviews) && myReviews.length > 0) { %>
+            <div class="mt-6 border-t border-line pt-5">
+              <h3 class="text-[14px] font-bold text-ink-primary"><%= t('Đánh giá bạn đã gửi', 'Your Submitted Reviews') %> (<%= myReviews.length %>)</h3>
+              <div class="mt-3 divide-y divide-line rounded-md border border-line">
+                <% myReviews.forEach((rev) => {
+                  const mSt = String(rev.moderationStatus || (rev.isApproved ? 'Approved' : 'Pending'));
+                  const badgeCls = mSt === 'Approved' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : (mSt === 'Rejected' ? 'bg-red-50 text-red-700 border-red-200' : 'bg-amber-50 text-amber-800 border-amber-200');
+                  const badgeTxt = mSt === 'Approved' ? 'Đã duyệt' : (mSt === 'Rejected' ? 'Từ chối' : 'Chờ duyệt');
+                %>
+                  <div class="p-3.5 text-[13px]">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <span class="font-bold text-amber-600 tabular-nums"><%= h.toNumber(rev.rating, 5) %>/5 ★</span>
+                      <div class="flex items-center gap-2">
+                        <span class="rounded border px-2 py-0.5 text-[11px] font-semibold <%= badgeCls %>"><%= badgeTxt %></span>
+                        <span class="text-[11.5px] text-ink-muted tabular-nums"><%= h.formatDate(rev.createdAt) %></span>
+                      </div>
+                    </div>
+                    <p class="mt-1.5 text-ink-secondary"><%= rev.comment %></p>
+                  </div>
+                <% }) %>
+              </div>
+            </div>
+          <% } %>
         </section>
 
       <% } else { %>
@@ -370,5 +450,28 @@
     </div>
   </div>
 </section>
+
+<script nonce="<%= cspNonce %>">
+  (function () {
+    document.querySelectorAll('[data-add-portal-pax]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const form = btn.closest('form');
+        const list = form && form.querySelector('[data-portal-pax-list]');
+        if (!list || list.children.length >= 25) return;
+        const idx = list.children.length + 1;
+        const row = document.createElement('div');
+        row.className = 'grid grid-cols-1 gap-2 rounded border border-line bg-white p-2 sm:grid-cols-12';
+        row.innerHTML = ''
+          + '<input name="passengerName" type="text" required placeholder="Họ tên khách ' + idx + '" class="sm:col-span-4 rounded border border-line px-2 py-1 text-[12px]" />'
+          + '<select name="passengerType" class="sm:col-span-2 rounded border border-line px-1.5 py-1 text-[12px]"><option value="Adult">Người lớn</option><option value="Child">Trẻ em</option><option value="Infant">Em bé</option></select>'
+          + '<select name="passengerGender" class="sm:col-span-2 rounded border border-line px-1.5 py-1 text-[12px]"><option value="Other">Giới tính</option><option value="Male">Nam</option><option value="Female">Nữ</option></select>'
+          + '<input name="passengerDob" type="date" title="Ngày sinh" class="sm:col-span-2 rounded border border-line px-1.5 py-1 text-[11.5px] tabular-nums" />'
+          + '<div class="sm:col-span-2 flex gap-1"><input name="passengerId" type="text" placeholder="CCCD / HC" class="w-full rounded border border-line px-2 py-1 text-[12px] tabular-nums" /><button type="button" class="hv-rm-portal-pax rounded border border-red-200 px-1.5 text-red-600 font-bold">×</button></div>';
+        row.querySelector('.hv-rm-portal-pax').addEventListener('click', () => row.remove());
+        list.appendChild(row);
+      });
+    });
+  })();
+</script>
 
 <%- include('../partials/public-footer') %>

@@ -154,7 +154,15 @@
         limit: 4
       })
     })
-      .then((res) => (res.ok ? res.json() : null))
+      .then((res) => {
+        const rotated = res.headers.get('x-csrf-token');
+        if (rotated) {
+          const meta = document.querySelector('meta[name="csrf-token"]');
+          if (meta) meta.setAttribute('content', rotated);
+          document.querySelectorAll('input[name="_csrf"]').forEach((el) => { el.value = rotated; });
+        }
+        return res.ok ? res.json() : null;
+      })
       .then((data) => {
         if (!data || !Array.isArray(data.items) || data.items.length === 0) {
           sec.classList.add('hidden');

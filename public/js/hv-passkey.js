@@ -32,6 +32,17 @@
     else el.classList.add('text-slate-700', 'bg-slate-50', 'border-slate-200');
   }
 
+  function syncCsrfToken(nextToken) {
+    if (!nextToken) return;
+    if (typeof window.syncHvCsrfToken === 'function') {
+      window.syncHvCsrfToken(nextToken);
+      return;
+    }
+    const meta = document.querySelector('meta[name="csrf-token"]');
+    if (meta) meta.setAttribute('content', nextToken);
+    document.querySelectorAll('input[name="_csrf"]').forEach((el) => { el.value = nextToken; });
+  }
+
   async function postJson(url, body) {
     const res = await fetch(url, {
       method: 'POST',
@@ -42,6 +53,8 @@
       },
       body: JSON.stringify(body || {})
     });
+    const rotated = res.headers.get('x-csrf-token');
+    if (rotated) syncCsrfToken(rotated);
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     return data;

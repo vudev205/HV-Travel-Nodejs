@@ -34,11 +34,24 @@ function capture(fn, ...args) {
   return header;
 }
 
+function mergeCookies(current = '', setCookies = []) {
+  const jar = new Map();
+  for (const part of String(current || '').split(';').map((s) => s.trim()).filter(Boolean)) {
+    const idx = part.indexOf('=');
+    if (idx > 0) jar.set(part.slice(0, idx), part.slice(idx + 1));
+  }
+  for (const sc of setCookies) {
+    const pair = String(sc || '').split(';')[0].trim();
+    const idx = pair.indexOf('=');
+    if (idx > 0) jar.set(pair.slice(0, idx), pair.slice(idx + 1));
+  }
+  return Array.from(jar.entries()).map(([k, v]) => `${k}=${v}`).join('; ');
+}
+
 async function csrfFor(ip, cookie = '') {
   const res = await fetch(`${baseUrl}/auth/login`, { headers: { 'cf-connecting-ip': ip, cookie } });
   const csrf = (await res.text()).match(/name="_csrf"\s+value="([^"]+)"/)[1];
-  const csrfCookie = res.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
-  return { csrf, cookie: [cookie, csrfCookie].filter(Boolean).join('; ') };
+  return { csrf, cookie: mergeCookies(cookie, res.headers.getSetCookie()) };
 }
 
 async function newCustomer(db) {
@@ -289,13 +302,18 @@ test('Privacy: data export needs the password and never contains secrets; erasur
   const db = await getDb();
   const customer = await newCustomer(db);
   const ip = freshIp();
-  const { csrf, cookie } = await csrfFor(ip, capture(signCustomerSession, customer));
-  const post = (path, fields) => fetch(`${baseUrl}${path}`, {
-    method: 'POST',
-    redirect: 'manual',
-    headers: { 'content-type': 'application/x-www-form-urlencoded', cookie, 'cf-connecting-ip': ip },
-    body: new URLSearchParams({ _csrf: csrf, ...fields }).toString()
-  });
+  let { csrf, cookie } = await csrfFor(ip, capture(signCustomerSession, customer));
+  const post = async (path, fields) => {
+    const res = await fetch(`${baseUrl}${path}`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', cookie, 'cf-connecting-ip': ip },
+      body: new URLSearchParams({ _csrf: csrf, ...fields }).toString()
+    });
+    cookie = mergeCookies(cookie, res.headers.getSetCookie());
+    csrf = res.headers.get('x-csrf-token') || csrf;
+    return res;
+  };
 
   assert.match((await post('/portal/privacy/export', { currentPassword: 'wrong' })).headers.get('location'), /privacy_bad_password/);
   const exp = await post('/portal/privacy/export', { currentPassword: PASSWORD });

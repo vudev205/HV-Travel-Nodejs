@@ -7,6 +7,17 @@
   const infantPrice = activeDep ? activeDep.infantPrice : h.toNumber(tour.price?.infant, Math.round(adultPrice * 0.2));
   const singleSupplementUnit = activeDep ? activeDep.singleSupplement : h.toNumber(tour.price?.singleSupplement, Math.round(adultPrice * 0.25));
   const defaultDateStr = activeDep ? activeDep.dateIso : new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
+  const fv = (typeof formValues !== 'undefined' && formValues) ? formValues : {};
+  const initName = fv.contactName !== undefined ? fv.contactName : (customerUser ? customerUser.fullName : '');
+  const initPhone = fv.contactPhone !== undefined ? fv.contactPhone : '';
+  const initEmail = fv.contactEmail !== undefined ? fv.contactEmail : (customerUser ? customerUser.email : '');
+  const initConfirmEmail = fv.confirmEmail !== undefined ? fv.confirmEmail : initEmail;
+  const initAdults = fv.adults !== undefined ? fv.adults : 2;
+  const initChildren = fv.children !== undefined ? fv.children : 0;
+  const initInfants = fv.infants !== undefined ? fv.infants : 0;
+  const initSingle = fv.singleRooms !== undefined ? fv.singleRooms : 0;
+  const initCoupon = fv.couponCode !== undefined ? fv.couponCode : '';
+  const initNotes = fv.notes !== undefined ? fv.notes : '';
 %>
 
 <div class="border-b border-line bg-canvas py-3">
@@ -122,19 +133,29 @@
 
           <!-- 2. Contact Details -->
           <div class="border-t border-line pt-5">
-            <p class="text-[13.5px] font-bold text-ink-primary"><%= t('2. Thông tin người liên hệ nhận vé', '2. Lead Contact Information') %></p>
-            <div class="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <p class="text-[13.5px] font-bold text-ink-primary"><%= t('2. Thông tin người liên hệ nhận vé', '2. Lead Contact Information') %></p>
+              <span class="text-[11.5px] text-ink-muted">Kiểm tra kỹ Email &amp; SĐT để nhận Vé điện tử (QR) ngay sau thanh toán</span>
+            </div>
+            <div class="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
                 <label for="contactName" class="block text-[12.5px] font-semibold text-ink-primary"><%= t('Họ và tên', 'Full Name') %> <span class="text-red-600">*</span></label>
-                <input id="contactName" name="contactName" type="text" required value="<%= customerUser ? customerUser.fullName : '' %>" placeholder="Nguyễn Văn A" class="mt-1 w-full rounded-md border border-line px-3 py-2 text-[13.5px] focus:border-brand focus:ring-1 focus:ring-brand" />
+                <input id="contactName" name="contactName" type="text" required value="<%= initName %>" placeholder="Nguyễn Văn A" class="mt-1 w-full rounded-md border border-line px-3 py-2 text-[13.5px] focus:border-brand focus:ring-1 focus:ring-brand" />
               </div>
               <div>
-                <label for="contactPhone" class="block text-[12.5px] font-semibold text-ink-primary"><%= t('Số điện thoại', 'Phone') %> <span class="text-red-600">*</span></label>
-                <input id="contactPhone" name="contactPhone" type="tel" required placeholder="0901234567" class="mt-1 w-full rounded-md border border-line px-3 py-2 text-[13.5px] focus:border-brand focus:ring-1 focus:ring-brand" />
+                <label for="contactPhone" class="block text-[12.5px] font-semibold text-ink-primary"><%= t('Số điện thoại (10 số VN)', 'Phone') %> <span class="text-red-600">*</span></label>
+                <input id="contactPhone" name="contactPhone" type="tel" required value="<%= initPhone %>" placeholder="0901234567" class="mt-1 w-full rounded-md border border-line px-3 py-2 text-[13.5px] tabular-nums focus:border-brand focus:ring-1 focus:ring-brand" />
+                <p id="phone-check-hint" class="mt-1 hidden text-[11.5px] font-medium text-red-600"></p>
               </div>
               <div>
-                <label for="contactEmail" class="block text-[12.5px] font-semibold text-ink-primary"><%= t('Email nhận vé', 'Email') %> <span class="text-red-600">*</span></label>
-                <input id="contactEmail" name="contactEmail" type="email" required value="<%= customerUser ? customerUser.email : '' %>" placeholder="email@domain.com" class="mt-1 w-full rounded-md border border-line px-3 py-2 text-[13.5px] focus:border-brand focus:ring-1 focus:ring-brand" />
+                <label for="contactEmail" class="block text-[12.5px] font-semibold text-ink-primary"><%= t('Email nhận vé điện tử', 'Email') %> <span class="text-red-600">*</span></label>
+                <input id="contactEmail" name="contactEmail" type="email" required value="<%= initEmail %>" placeholder="email@gmail.com" class="mt-1 w-full rounded-md border border-line px-3 py-2 text-[13.5px] focus:border-brand focus:ring-1 focus:ring-brand" />
+                <p id="email-typo-hint" class="mt-1 hidden text-[11.5px] font-medium text-amber-800"></p>
+              </div>
+              <div>
+                <label for="confirmEmail" class="block text-[12.5px] font-semibold text-ink-primary"><%= t('Nhập lại Email nhận vé', 'Confirm Email') %> <span class="text-red-600">*</span></label>
+                <input id="confirmEmail" name="confirmEmail" type="email" required value="<%= initConfirmEmail %>" placeholder="Nhập lại đúng email bên cạnh" class="mt-1 w-full rounded-md border border-line px-3 py-2 text-[13.5px] focus:border-brand focus:ring-1 focus:ring-brand" />
+                <p id="email-match-hint" class="mt-1 hidden text-[11.5px] font-medium text-red-600"></p>
               </div>
             </div>
           </div>
@@ -146,22 +167,22 @@
               <div>
                 <label for="adults" class="block text-[12.5px] font-semibold text-ink-primary"><%= t('Người lớn (>12t)', 'Adults (12+)') %></label>
                 <p id="unit-adult-label" class="text-[11.5px] text-ink-muted tabular-nums"><%= h.formatVnd(adultPrice) %></p>
-                <input id="adults" name="adults" type="number" min="1" max="30" value="2" class="mt-1 w-full rounded-md border border-line px-3 py-2 text-[14px] tabular-nums focus:border-brand focus:ring-1 focus:ring-brand" />
+                <input id="adults" name="adults" type="number" min="1" max="30" value="<%= initAdults %>" class="mt-1 w-full rounded-md border border-line px-3 py-2 text-[14px] tabular-nums focus:border-brand focus:ring-1 focus:ring-brand" />
               </div>
               <div>
                 <label for="children" class="block text-[12.5px] font-semibold text-ink-primary"><%= t('Trẻ em (2–11t)', 'Children (2–11)') %></label>
                 <p id="unit-child-label" class="text-[11.5px] text-ink-muted tabular-nums"><%= h.formatVnd(childPrice) %></p>
-                <input id="children" name="children" type="number" min="0" max="20" value="0" class="mt-1 w-full rounded-md border border-line px-3 py-2 text-[14px] tabular-nums focus:border-brand focus:ring-1 focus:ring-brand" />
+                <input id="children" name="children" type="number" min="0" max="20" value="<%= initChildren %>" class="mt-1 w-full rounded-md border border-line px-3 py-2 text-[14px] tabular-nums focus:border-brand focus:ring-1 focus:ring-brand" />
               </div>
               <div>
                 <label for="infants" class="block text-[12.5px] font-semibold text-ink-primary"><%= t('Em bé (<2 tuổi)', 'Infants (<2)') %></label>
                 <p id="unit-infant-label" class="text-[11.5px] text-ink-muted tabular-nums"><%= h.formatVnd(infantPrice) %></p>
-                <input id="infants" name="infants" type="number" min="0" max="10" value="0" class="mt-1 w-full rounded-md border border-line px-3 py-2 text-[14px] tabular-nums focus:border-brand focus:ring-1 focus:ring-brand" />
+                <input id="infants" name="infants" type="number" min="0" max="10" value="<%= initInfants %>" class="mt-1 w-full rounded-md border border-line px-3 py-2 text-[14px] tabular-nums focus:border-brand focus:ring-1 focus:ring-brand" />
               </div>
               <div>
                 <label for="singleRooms" class="block text-[12.5px] font-semibold text-ink-primary"><%= t('Phòng đơn', 'Single Rooms') %></label>
                 <p id="unit-single-label" class="text-[11.5px] text-ink-muted tabular-nums">+<%= h.formatVnd(singleSupplementUnit) %>/phòng</p>
-                <input id="singleRooms" name="singleRooms" type="number" min="0" max="30" value="0" class="mt-1 w-full rounded-md border border-line px-3 py-2 text-[14px] tabular-nums focus:border-brand focus:ring-1 focus:ring-brand" />
+                <input id="singleRooms" name="singleRooms" type="number" min="0" max="30" value="<%= initSingle %>" class="mt-1 w-full rounded-md border border-line px-3 py-2 text-[14px] tabular-nums focus:border-brand focus:ring-1 focus:ring-brand" />
               </div>
             </div>
             <p id="single-room-hint" class="mt-2 hidden text-[12px] text-amber-800">Lưu ý: Đi lẻ 1 người lớn nếu không ghép phòng cùng đoàn vui lòng chọn 1 phòng đơn để khách sạn bố trí phòng riêng.</p>
@@ -178,7 +199,7 @@
             </div>
             <div id="pax-rows" class="mt-3 space-y-2">
               <div class="grid grid-cols-1 gap-2 rounded-md border border-line bg-canvas p-2.5 sm:grid-cols-12">
-                <input name="passengerName" type="text" placeholder="Họ và tên khách 1 (trùng CCCD/Hộ chiếu)" value="<%= customerUser ? customerUser.fullName : '' %>" class="sm:col-span-5 rounded border border-line bg-white px-2.5 py-1.5 text-[12.5px]" />
+                <input name="passengerName" type="text" placeholder="Họ và tên khách 1 (trùng CCCD/Hộ chiếu)" value="<%= customerUser ? customerUser.fullName : '' %>" class="sm:col-span-4 rounded border border-line bg-white px-2.5 py-1.5 text-[12.5px]" />
                 <select name="passengerType" class="sm:col-span-2 rounded border border-line bg-white px-2 py-1.5 text-[12.5px]">
                   <option value="Adult">Người lớn</option>
                   <option value="Child">Trẻ em</option>
@@ -189,7 +210,8 @@
                   <option value="Male">Nam</option>
                   <option value="Female">Nữ</option>
                 </select>
-                <input name="passengerId" type="text" placeholder="CCCD / Hộ chiếu" class="sm:col-span-3 rounded border border-line bg-white px-2.5 py-1.5 text-[12.5px] tabular-nums" />
+                <input name="passengerDob" type="date" title="Ngày sinh (mua bảo hiểm)" class="sm:col-span-2 rounded border border-line bg-white px-2 py-1.5 text-[12px] tabular-nums" />
+                <input name="passengerId" type="text" placeholder="CCCD / Hộ chiếu" class="sm:col-span-2 rounded border border-line bg-white px-2.5 py-1.5 text-[12.5px] tabular-nums" />
               </div>
             </div>
           </div>
@@ -199,14 +221,14 @@
             <div>
               <label for="couponCode" class="block text-[13px] font-semibold text-ink-primary"><%= t('Mã khuyến mãi (nếu có)', 'Promo / Voucher Code') %></label>
               <div class="mt-1.5 flex gap-2">
-                <input id="couponCode" name="couponCode" type="text" placeholder="VD: HVSUMMER20" class="flex-1 rounded-md border border-line px-3 py-2 text-[13.5px] uppercase focus:border-brand focus:ring-1 focus:ring-brand" />
+                <input id="couponCode" name="couponCode" type="text" value="<%= initCoupon %>" placeholder="VD: HVSUMMER20" class="flex-1 rounded-md border border-line px-3 py-2 text-[13.5px] uppercase focus:border-brand focus:ring-1 focus:ring-brand" />
                 <button type="button" id="apply-coupon-btn" class="rounded-md border border-brand bg-brand-light px-3.5 py-2 text-[13px] font-semibold text-brand hover:bg-brand hover:text-white transition-colors">Áp dụng</button>
               </div>
               <p id="coupon-feedback" class="mt-1.5 text-[12px] text-ink-muted"><%= t('Nhập mã và bấm Áp dụng để xem mức giảm ngay lập tức.', 'Enter a voucher code and click Apply to preview discount.') %></p>
             </div>
             <div>
               <label for="notes" class="block text-[13px] font-semibold text-ink-primary"><%= t('Ghi chú đặc biệt', 'Special Requests') %></label>
-              <input id="notes" name="notes" type="text" maxlength="500" placeholder="<%= t('Ăn chay, ghép phòng, đón sân bay, xuất hóa đơn công ty...', 'Dietary needs, airport pickup, corporate VAT...') %>" class="mt-1.5 w-full rounded-md border border-line px-3 py-2 text-[13.5px] focus:border-brand focus:ring-1 focus:ring-brand" />
+              <input id="notes" name="notes" type="text" maxlength="500" value="<%= initNotes %>" placeholder="<%= t('Ăn chay, ghép phòng, đón sân bay, xuất hóa đơn công ty...', 'Dietary needs, airport pickup, corporate VAT...') %>" class="mt-1.5 w-full rounded-md border border-line px-3 py-2 text-[13.5px] focus:border-brand focus:ring-1 focus:ring-brand" />
             </div>
           </div>
 
@@ -506,10 +528,11 @@
       const row = document.createElement('div');
       row.className = 'grid grid-cols-1 gap-2 rounded-md border border-line bg-canvas p-2.5 sm:grid-cols-12';
       row.innerHTML = ''
-        + '<input name="passengerName" type="text" placeholder="Họ và tên khách ' + idx + '" class="sm:col-span-5 rounded border border-line bg-white px-2.5 py-1.5 text-[12.5px]" />'
+        + '<input name="passengerName" type="text" placeholder="Họ và tên khách ' + idx + '" class="sm:col-span-4 rounded border border-line bg-white px-2.5 py-1.5 text-[12.5px]" />'
         + '<select name="passengerType" class="sm:col-span-2 rounded border border-line bg-white px-2 py-1.5 text-[12.5px]"><option value="Adult">Người lớn</option><option value="Child">Trẻ em</option><option value="Infant">Em bé</option></select>'
         + '<select name="passengerGender" class="sm:col-span-2 rounded border border-line bg-white px-2 py-1.5 text-[12.5px]"><option value="Other">Giới tính</option><option value="Male">Nam</option><option value="Female">Nữ</option></select>'
-        + '<div class="sm:col-span-3 flex gap-1.5"><input name="passengerId" type="text" placeholder="CCCD / Hộ chiếu" class="w-full rounded border border-line bg-white px-2.5 py-1.5 text-[12.5px] tabular-nums" /><button type="button" class="hv-rm-pax rounded border border-red-200 bg-white px-2 text-[12px] font-semibold text-red-600 hover:bg-red-50">×</button></div>';
+        + '<input name="passengerDob" type="date" title="Ngày sinh (mua bảo hiểm)" class="sm:col-span-2 rounded border border-line bg-white px-2 py-1.5 text-[12px] tabular-nums" />'
+        + '<div class="sm:col-span-2 flex gap-1.5"><input name="passengerId" type="text" placeholder="CCCD / HC" class="w-full rounded border border-line bg-white px-2 py-1.5 text-[12.5px] tabular-nums" /><button type="button" class="hv-rm-pax rounded border border-red-200 bg-white px-2 text-[12px] font-semibold text-red-600 hover:bg-red-50">×</button></div>';
       row.querySelector('.hv-rm-pax').addEventListener('click', () => row.remove());
       paxContainer.appendChild(row);
     });
@@ -532,11 +555,19 @@
       applyBtn.textContent = 'Đang kiểm tra...';
       const csrf = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
       try {
-        const { subtotal } = currentSubtotal();
+        const calc = currentSubtotal();
+        const tourIdVal = document.querySelector('input[name="tourId"]')?.value || '';
+        const contactEmailVal = document.getElementById('contactEmail')?.value.trim() || '';
         const res = await fetch('/booking/validate-coupon', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-csrf-token': csrf },
-          body: JSON.stringify({ code, subtotal })
+          body: JSON.stringify({
+            code,
+            subtotal: calc.subtotal,
+            tourId: tourIdVal,
+            participantsCount: calc.a + calc.c + calc.inf,
+            contactEmail: contactEmailVal
+          })
         });
         const data = await res.json().catch(() => ({}));
         if (res.ok && data.valid) {
@@ -565,6 +596,100 @@
       if (!activeCardRef) updatePoolBanner(null);
     }));
     recalc();
+
+    // Live typo / mismatch / phone format guardrails so guests don't misroute their E-Ticket
+    const emailEl = document.getElementById('contactEmail');
+    const confirmEmailEl = document.getElementById('confirmEmail');
+    const phoneEl = document.getElementById('contactPhone');
+    const emailTypoHint = document.getElementById('email-typo-hint');
+    const emailMatchHint = document.getElementById('email-match-hint');
+    const phoneCheckHint = document.getElementById('phone-check-hint');
+    const bookingForm = document.getElementById('booking-form');
+    const TYPO_MAP = {
+      'gmial.com': 'gmail.com', 'gamil.com': 'gmail.com', 'gnail.com': 'gmail.com',
+      'gmai.com': 'gmail.com', 'gmaill.com': 'gmail.com', 'gmal.com': 'gmail.com',
+      'gmail.con': 'gmail.com', 'gmail.co': 'gmail.com', 'gmail.cm': 'gmail.com',
+      'gmail.vn': 'gmail.com', 'yaho.com': 'yahoo.com', 'yahoo.con': 'yahoo.com',
+      'hotmial.com': 'hotmail.com', 'outlok.com': 'outlook.com', 'iclod.com': 'icloud.com'
+    };
+
+    function checkEmailTypo() {
+      if (!emailEl || !emailTypoHint) return;
+      const val = emailEl.value.trim().toLowerCase();
+      const at = val.lastIndexOf('@');
+      const domain = at > 0 ? val.slice(at + 1) : '';
+      const fixed = TYPO_MAP[domain];
+      emailTypoHint.innerHTML = '';
+      if (fixed) {
+        const suggested = val.slice(0, at) + '@' + fixed;
+        emailTypoHint.classList.remove('hidden');
+        const span = document.createElement('span');
+        span.textContent = 'Có thể bạn gõ nhầm đuôi email. Ý bạn là ' + suggested + '? ';
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'underline font-bold text-brand';
+        btn.textContent = 'Sửa ngay';
+        btn.addEventListener('click', () => {
+          emailEl.value = suggested;
+          if (confirmEmailEl) confirmEmailEl.value = suggested;
+          checkEmailTypo();
+          checkEmailMatch();
+        });
+        emailTypoHint.appendChild(span);
+        emailTypoHint.appendChild(btn);
+      } else {
+        emailTypoHint.classList.add('hidden');
+      }
+    }
+
+    function checkEmailMatch() {
+      if (!emailEl || !confirmEmailEl || !emailMatchHint) return true;
+      const e1 = emailEl.value.trim().toLowerCase();
+      const e2 = confirmEmailEl.value.trim().toLowerCase();
+      if (e2 && e1 !== e2) {
+        emailMatchHint.textContent = 'Hai ô Email chưa khớp nhau — vui lòng kiểm tra lại.';
+        emailMatchHint.classList.remove('hidden');
+        return false;
+      }
+      emailMatchHint.classList.add('hidden');
+      return true;
+    }
+
+    function checkPhoneFormat() {
+      if (!phoneEl || !phoneCheckHint) return true;
+      const compact = phoneEl.value.trim().replace(/[\s().-]/g, '');
+      if (!compact) {
+        phoneCheckHint.classList.add('hidden');
+        return true;
+      }
+      let norm = compact;
+      if (/^\+84\d{9,10}$/.test(compact)) norm = '0' + compact.slice(3);
+      else if (/^84[235789]\d{8,9}$/.test(compact)) norm = '0' + compact.slice(2);
+      const ok = /^(0[35789]\d{8}|02\d{8,9}|\+[1-9]\d{8,14})$/.test(norm);
+      if (!ok) {
+        phoneCheckHint.textContent = 'SĐT di động VN cần đúng 10 chữ số (bắt đầu 03, 05, 07, 08, 09) hoặc +84...';
+        phoneCheckHint.classList.remove('hidden');
+        return false;
+      }
+      phoneCheckHint.classList.add('hidden');
+      return true;
+    }
+
+    if (emailEl) emailEl.addEventListener('blur', checkEmailTypo);
+    if (emailEl) emailEl.addEventListener('input', checkEmailMatch);
+    if (confirmEmailEl) confirmEmailEl.addEventListener('input', checkEmailMatch);
+    if (phoneEl) phoneEl.addEventListener('blur', checkPhoneFormat);
+    if (bookingForm) {
+      bookingForm.addEventListener('submit', (e) => {
+        const matchOk = checkEmailMatch();
+        const phoneOk = checkPhoneFormat();
+        if (!matchOk || !phoneOk) {
+          e.preventDefault();
+          if (!phoneOk && phoneEl) phoneEl.focus();
+          else if (!matchOk && confirmEmailEl) confirmEmailEl.focus();
+        }
+      });
+    }
   })();
 </script>
 

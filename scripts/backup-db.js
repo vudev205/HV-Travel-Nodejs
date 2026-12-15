@@ -8,6 +8,7 @@ const {
   recordBackupRunMetadata
 } = require('../src/services/backupService');
 const { isSafeExternalHttpsUrl } = require('../src/middlewares/security');
+const { getCloudBackupStatus, uploadBackupToCloud } = require('../src/services/cloudBackupStorage');
 const { closeDb } = require('../src/config/db');
 
 function parseArgs(argv) {
@@ -42,6 +43,19 @@ async function main() {
     storageTargets.push(`secondary:${secTarget}`);
   }
 
+  // Optional Off-site Cloudflare R2 / AWS S3 upload (SigV4 signed PUT)
+  let cloudRes = null;
+  if (getCloudBackupStatus().configured) {
+    cloudRes = await uploadBackupToCloud({
+      rawJson,
+      fileName,
+      checksum: snapshot.metadata.checksum,
+      tier
+    });
+    if (!cloudRes.ok) throw new Error(cloudRes.error || 'Cloud R2/S3 backup upload failed');
+    storageTargets.push(`cloud-s3:${cloudRes.bucket}/${cloudRes.key}`);
+  }
+
   // Optional Off-site Cloud Webhook Upload (SSRF-guarded HTTPS only)
   const offsiteUrl = (process.env.BACKUP_OFFSITE_WEBHOOK_URL || '').trim();
   if (offsiteUrl && isSafeExternalHttpsUrl(offsiteUrl)) {
@@ -64,7 +78,15 @@ async function main() {
     if (!dryRunResult.ok) throw new Error(`Post-backup restore dry-run failed: ${dryRunResult.reason}`);
   }
 
-  await recordBackupRunMetadata({ snapshot, dryRunResult, tier, storageTargets });
+  await recordBackupRunMetadata({
+    snapshot,
+    dryRunResult,
+    tier,
+    storageTargets,
+    cloudKey: cloudRes && cloudRes.ok ? cloudRes.key : null,
+    cloudBucket: cloudRes && cloudRes.ok ? cloudRes.bucket : null,
+    cloudProvider: cloudRes && cloudRes.ok ? cloudRes.provider : null
+  });
 
   console.log('Backup created & verified successfully:');
   console.log(`  Tier:      ${tier}`);

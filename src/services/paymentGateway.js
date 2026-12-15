@@ -2,6 +2,9 @@ const crypto = require('crypto');
 const cache = require('./cache');
 const { toNumber } = require('./dataHelpers');
 const { writeAuditLog } = require('../middlewares/security');
+const { creditCustomerStatsOnPayment, computeBalanceDueDate } = require('./bookingLifecycle');
+const { confirmDepartureReservation } = require('./departureService');
+const { deliverBookingEmail } = require('./emailService');
 
 // Official VNPAY v2.1.0 & MoMo v2 Sandbox endpoints (OWASP A10 SSRF allowlist)
 const ALLOWED_VNPAY_HOSTS = new Set(['sandbox.vnpayment.vn', 'pay.vnpay.vn']);
@@ -319,7 +322,8 @@ async function settleGatewayTransaction(db, {
   bankCode = '',
   isSuccess = false,
   failureReason = '',
-  actorIp = ''
+  actorIp = '',
+  baseUrl = ''
 }) {
   if (!txnRef) return { status: 'NOT_FOUND', booking: null };
 
@@ -387,13 +391,18 @@ async function settleGatewayTransaction(db, {
     return { status: 'FAILED', booking };
   }
 
-  const paymentPlan = tx.paymentPlan === 'Deposit30' ? 'Deposit30' : 'Full100';
+  const paymentPlan = ['Deposit30', 'Balance', 'Full100'].includes(tx.paymentPlan) ? tx.paymentPlan : 'Full100';
   const totalAmount = toNumber(booking.totalAmount, expectedAmount);
   const prevPaid = toNumber(booking.paidAmount, 0);
   const newPaid = Math.min(totalAmount, prevPaid + expectedAmount);
   const balanceDue = Math.max(0, totalAmount - newPaid);
   const nextPaymentStatus = balanceDue <= 0 ? 'Full' : 'Partial';
-  const planLabel = paymentPlan === 'Deposit30' ? 'Đặt cọc giữ chỗ 30%' : 'Thanh toán toàn bộ 100%';
+  const planLabel = paymentPlan === 'Balance'
+    ? 'Thanh toán phần còn lại (70%)'
+    : (paymentPlan === 'Deposit30' ? 'Đặt cọc giữ chỗ 30%' : 'Thanh toán toàn bộ 100%');
+  const balanceDueDate = balanceDue > 0
+    ? (booking.balanceDueDate || computeBalanceDueDate(booking.tourSnapshot?.startDate, now))
+    : null;
 
   await db.collection('Bookings').updateOne(
     { _id: booking._id, 'paymentTransactions.transactionId': txnRef },
@@ -401,9 +410,10 @@ async function settleGatewayTransaction(db, {
       $set: {
         status: 'Confirmed',
         paymentStatus: nextPaymentStatus,
-        paymentPlan,
+        paymentPlan: balanceDue <= 0 ? 'Full100' : paymentPlan,
         paidAmount: newPaid,
         balanceDue,
+        balanceDueDate,
         holdExpiresAt: null,
         confirmedAt: booking.confirmedAt || now,
         'paymentTransactions.$.status': 'Success',
@@ -442,6 +452,12 @@ async function settleGatewayTransaction(db, {
     { upsert: true }
   );
 
+  // Lock in seat reservation permanently (no longer expires after 24h hold)
+  await confirmDepartureReservation(db, booking).catch(() => {});
+
+  // Credit customer lifetimeSpend, tripCount, loyaltyPoints & tier automatically
+  await creditCustomerStatsOnPayment(db, booking, expectedAmount).catch(() => {});
+
   cache.invalidatePrefix('admin:');
   await writeAuditLog({
     action: 'PAYMENT_GATEWAY_CONFIRMED',
@@ -452,7 +468,24 @@ async function settleGatewayTransaction(db, {
   });
 
   const updated = await db.collection('Bookings').findOne({ _id: booking._id });
-  return { status: 'CONFIRMED', booking: updated || booking };
+  const mailRes = await deliverBookingEmail(db, {
+    booking: updated || booking,
+    stage: 'paid',
+    baseUrl
+  });
+  if (mailRes.status === 'sent' || mailRes.status === 'failed') {
+    await writeAuditLog({
+      action: mailRes.status === 'sent' ? 'BOOKING_EMAIL_SENT' : 'BOOKING_EMAIL_FAILED',
+      category: 'Booking',
+      severity: mailRes.status === 'failed' ? 'Warning' : 'Info',
+      actor: booking.contactInfo?.email || 'guest',
+      ip: actorIp,
+      details: `${booking.bookingCode} stage=paid to=${mailRes.to}${mailRes.error ? ` err=${mailRes.error}` : ''}`,
+      success: mailRes.status === 'sent'
+    });
+  }
+  const latest = await db.collection('Bookings').findOne({ _id: booking._id });
+  return { status: 'CONFIRMED', booking: latest || updated || booking, emailDelivery: mailRes };
 }
 
 module.exports = {

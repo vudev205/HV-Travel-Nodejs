@@ -54,7 +54,7 @@ async function client(ip, initialCookie = '') {
   const jar = cookieJar(initialCookie);
   const page = await fetch(`${baseUrl}/auth/login`, { headers: { 'cf-connecting-ip': ip, cookie: jar.header() } });
   jar.absorb(page);
-  const csrf = (await page.text()).match(/name="_csrf"\s+value="([^"]+)"/)[1];
+  let csrf = (await page.text()).match(/name="_csrf"\s+value="([^"]+)"/)[1];
   const req = async (method, path, fields) => {
     const res = await fetch(`${baseUrl}${path}`, {
       method,
@@ -63,6 +63,8 @@ async function client(ip, initialCookie = '') {
       body: fields ? new URLSearchParams({ _csrf: csrf, ...fields }).toString() : undefined
     });
     jar.absorb(res);
+    const rotated = res.headers.get('x-csrf-token');
+    if (rotated) csrf = rotated;
     return res;
   };
   return { get: (p) => req('GET', p), post: (p, f = {}) => req('POST', p, f), jar };

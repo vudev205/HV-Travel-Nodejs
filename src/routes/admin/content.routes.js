@@ -404,6 +404,47 @@ router.post('/cms/settings', requireRole('admin'), async (req, res, next) => {
   }
 });
 
+router.post('/cms/contacts/:id/status', requireRole('admin', 'manager', 'editor'), async (req, res, next) => {
+  try {
+    const db = await getDb();
+    const oid = tryObjectId(req.params.id);
+    const nextStatus = ['New', 'InProgress', 'Resolved'].includes(req.body.status) ? req.body.status : 'Resolved';
+    if (oid) {
+      await db.collection('ContactMessages').updateOne(
+        { _id: oid },
+        {
+          $set: {
+            status: nextStatus,
+            handledBy: req.adminUser.email,
+            handledAt: new Date(),
+            updatedAt: new Date()
+          }
+        }
+      );
+      clearAllCaches();
+      await writeAuditLog({ action: 'CONTACT_STATUS_UPDATED', category: 'CMS', actor: req.adminUser.email, ip: req.ip, details: `${oid} -> ${nextStatus}` });
+    }
+    return res.redirect('/admin/cms?tab=contacts&msg=contact_updated');
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/cms/contacts/:id/delete', requireRole('admin'), async (req, res, next) => {
+  try {
+    const db = await getDb();
+    const oid = tryObjectId(req.params.id);
+    if (oid) {
+      await db.collection('ContactMessages').deleteOne({ _id: oid });
+      clearAllCaches();
+      await writeAuditLog({ action: 'CONTACT_DELETED', category: 'CMS', severity: 'Warning', actor: req.adminUser.email, ip: req.ip, details: String(oid) });
+    }
+    return res.redirect('/admin/cms?tab=contacts&msg=deleted');
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get('/ml', requireRole('admin', 'manager'), async (req, res, next) => {
   try {
     const [model, tours] = await Promise.all([

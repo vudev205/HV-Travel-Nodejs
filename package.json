@@ -16,7 +16,7 @@
     "seed:live": "node scripts/seed-live-operations.js",
     "email:update-blocklist": "node scripts/update-disposable-domains.js",
     "build:css": "tailwindcss -c tailwind.public.config.js -i src/styles/tailwind.css -o public/css/hv-public.css --minify && tailwindcss -c tailwind.admin.config.js -i src/styles/tailwind.css -o public/css/hv-admin.css --minify",
-    "test": "node --test tests/app.test.mjs tests/security-p0.test.mjs tests/security-hardening.test.mjs tests/customer-2fa.test.mjs tests/security-demo.test.mjs tests/security-demo-upgrades.test.mjs"
+    "test": "node --test tests/app.test.mjs tests/security-p0.test.mjs tests/security-hardening.test.mjs tests/customer-2fa.test.mjs tests/security-demo.test.mjs tests/security-demo-upgrades.test.mjs tests/business-patches.test.mjs"
   },
   "engines": {
     "node": ">=18.0.0"

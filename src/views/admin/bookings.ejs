@@ -8,7 +8,7 @@
 </div>
 
 <!-- KPI Summary Strip -->
-<section class="mb-4 grid grid-cols-1 divide-y divide-hairline rounded border border-hairline bg-white sm:grid-cols-3 sm:divide-y-0 sm:divide-x">
+<section class="mb-4 grid grid-cols-1 divide-y divide-hairline rounded border border-hairline bg-white sm:grid-cols-2 lg:grid-cols-4 sm:divide-y-0 sm:divide-x">
   <div class="p-3.5">
     <p class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">Chờ xử lý</p>
     <p class="mt-1 text-[20px] font-bold text-amber-700 tabular-nums"><%= pendingCount %></p>
@@ -21,12 +21,17 @@
     <p class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">Đã hủy / Hoàn tiền</p>
     <p class="mt-1 text-[20px] font-bold text-red-600 tabular-nums"><%= cancelledCount %></p>
   </div>
+  <a href="/admin/bookings?status=CancelRequested" class="block p-3.5 hover:bg-surface-rail transition-colors">
+    <p class="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">Yêu cầu hủy chờ duyệt</p>
+    <p class="mt-1 text-[20px] font-bold tabular-nums <%= (typeof cancelRequestedCount === 'number' && cancelRequestedCount > 0) ? 'text-red-700' : 'text-ink-muted' %>"><%= typeof cancelRequestedCount === 'number' ? cancelRequestedCount : 0 %></p>
+  </a>
 </section>
 
 <form method="get" action="/admin/bookings" class="mb-4 flex flex-wrap items-center gap-2 rounded border border-hairline bg-surface-rail p-3">
-  <input type="text" name="search" value="<%= search %>" placeholder="Tìm theo mã đơn, tên khách, email, tên tour..." class="w-full max-w-[360px] rounded border border-[#D5DCE4] bg-white px-3 py-1.5 text-[12.5px] focus:border-[#0052CC] focus:ring-1 focus:ring-[#0052CC]" />
+  <input type="text" name="search" value="<%= search %>" placeholder="Tìm theo mã đơn, tên khách, email, SĐT, tên tour..." class="w-full max-w-[360px] rounded border border-[#D5DCE4] bg-white px-3 py-1.5 text-[12.5px] focus:border-[#0052CC] focus:ring-1 focus:ring-[#0052CC]" />
   <select name="status" class="rounded border border-[#D5DCE4] bg-white px-3 py-1.5 text-[12.5px]">
     <option value="">Tất cả trạng thái</option>
+    <option value="CancelRequested" <%= status === 'CancelRequested' ? 'selected' : '' %>>Yêu cầu hủy chờ duyệt (<%= typeof cancelRequestedCount === 'number' ? cancelRequestedCount : 0 %>)</option>
     <option value="Pending" <%= status === 'Pending' ? 'selected' : '' %>>Chờ xử lý</option>
     <option value="Confirmed" <%= status === 'Confirmed' ? 'selected' : '' %>>Đã xác nhận</option>
     <option value="Paid" <%= status === 'Paid' ? 'selected' : '' %>>Đã thanh toán</option>
@@ -79,6 +84,9 @@
           <td class="py-2.5 px-4 whitespace-nowrap text-ink-secondary"><%= h.paymentStatusVi(b.paymentStatus) %></td>
           <td class="py-2.5 px-4 whitespace-nowrap">
             <span class="inline-block rounded border px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap <%= stCls %>"><%= h.bookingStatusVi(b.status) %></span>
+            <% if (String(b.cancellationRequest?.status || '').toLowerCase() === 'pending' && st !== 'cancelled' && st !== 'refunded') { %>
+              <span class="mt-1 block w-fit rounded border border-red-300 bg-red-50 px-1.5 py-0.5 text-[10px] font-bold text-red-700">Yêu cầu hủy</span>
+            <% } %>
           </td>
           <td class="py-2.5 px-4 text-right whitespace-nowrap">
             <a href="/admin/bookings/<%= b._id %>" class="rounded border border-hairline bg-white px-2.5 py-1 text-[11.5px] font-medium text-[#0052CC] hover:border-[#0052CC]">Xử lý</a>

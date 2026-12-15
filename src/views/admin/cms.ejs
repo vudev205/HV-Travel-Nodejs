@@ -22,6 +22,7 @@
     <% } else if (notice === 'deleted') { %>Đã xóa mục nội dung thành công.
     <% } else if (notice === 'seeded') { %>Đã khởi tạo các khối nội dung đầu trang chuẩn cho 7 trang chính (bạn có thể chỉnh sửa ngay bên dưới).
     <% } else if (notice === 'settings_saved') { %>Đã lưu cấu hình chung Website và cập nhật ngay lên giao diện khách hàng.
+    <% } else if (notice === 'contact_updated') { %>Đã cập nhật trạng thái xử lý yêu cầu liên hệ.
     <% } else { %>Đã lưu cập nhật nội dung CMS và đồng bộ ngay lên trang công khai.<% } %>
   </div>
 <% } %>
@@ -305,21 +306,53 @@
       <thead>
         <tr class="border-b border-hairline bg-surface-rail text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
           <th class="py-2.5 px-4">Người gửi</th>
-          <th class="py-2.5 px-4">Chủ đề</th>
-          <th class="py-2.5 px-4">Nội dung yêu cầu</th>
+          <th class="py-2.5 px-4">Chủ đề &amp; Nội dung</th>
+          <th class="py-2.5 px-4">Trạng thái</th>
           <th class="py-2.5 px-4 text-right">Thời gian</th>
+          <th class="py-2.5 px-4 text-right">Xử lý</th>
         </tr>
       </thead>
       <tbody class="divide-y divide-hairline">
-        <% items.forEach((c) => { %>
+        <% items.forEach((c) => {
+          const cSt = String(c.status || 'New');
+          const cCls = cSt === 'Resolved'
+            ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+            : (cSt === 'InProgress' ? 'border-blue-200 bg-blue-50 text-blue-700' : 'border-amber-200 bg-amber-50 text-amber-800');
+          const cLbl = cSt === 'Resolved' ? 'Đã xử lý' : (cSt === 'InProgress' ? 'Đang xử lý' : 'Mới');
+        %>
           <tr class="hover:bg-surface-rail">
             <td class="py-2.5 px-4 whitespace-nowrap">
               <p class="font-semibold text-ink"><%= c.fullName || 'Khách hàng' %></p>
               <p class="text-[11px] text-ink-muted"><%= c.email || '—' %><%= c.phoneNumber ? ' · ' + c.phoneNumber : '' %></p>
             </td>
-            <td class="py-2.5 px-4 font-medium text-ink-secondary"><%= c.subject || 'Tư vấn tour' %></td>
-            <td class="max-w-[440px] py-2.5 px-4 text-ink-secondary"><%= c.message || '—' %></td>
+            <td class="max-w-[400px] py-2.5 px-4">
+              <p class="font-medium text-ink"><%= c.subject || 'Tư vấn tour' %></p>
+              <p class="mt-0.5 text-[12px] text-ink-secondary"><%= c.message || '—' %></p>
+              <% if (c.handledBy) { %><p class="mt-0.5 text-[10.5px] text-ink-muted">Xử lý bởi: <%= c.handledBy %></p><% } %>
+            </td>
+            <td class="py-2.5 px-4 whitespace-nowrap">
+              <span class="inline-block rounded border px-2 py-0.5 text-[11px] font-semibold <%= cCls %>"><%= cLbl %></span>
+            </td>
             <td class="py-2.5 px-4 text-right text-ink-muted tabular-nums whitespace-nowrap"><%= h.formatDate(c.createdAt, true) %></td>
+            <td class="py-2.5 px-4 text-right whitespace-nowrap">
+              <div class="inline-flex items-center gap-1.5">
+                <form method="post" action="/admin/cms/contacts/<%= c._id %>/status" class="inline-flex items-center gap-1">
+                  <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+                  <select name="status" class="rounded border border-[#D5DCE4] bg-white px-1.5 py-1 text-[11px]">
+                    <option value="New" <%= cSt === 'New' ? 'selected' : '' %>>Mới</option>
+                    <option value="InProgress" <%= cSt === 'InProgress' ? 'selected' : '' %>>Đang xử lý</option>
+                    <option value="Resolved" <%= cSt === 'Resolved' ? 'selected' : '' %>>Đã xử lý</option>
+                  </select>
+                  <button type="submit" class="rounded border border-hairline bg-white px-2 py-1 text-[11px] font-semibold text-[#0052CC] hover:border-[#0052CC]">Lưu</button>
+                </form>
+                <% if (String(adminUser?.role || '').toLowerCase() === 'admin') { %>
+                  <form method="post" action="/admin/cms/contacts/<%= c._id %>/delete" class="inline" data-confirm="Xóa tin nhắn liên hệ này?">
+                    <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+                    <button type="submit" class="rounded border border-red-200 bg-white px-2 py-1 text-[11px] font-semibold text-red-600 hover:bg-red-50">Xóa</button>
+                  </form>
+                <% } %>
+              </div>
+            </td>
           </tr>
         <% }) %>
       </tbody>

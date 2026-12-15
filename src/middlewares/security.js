@@ -295,14 +295,27 @@ function isSafeExternalHttpsUrl(rawUrl) {
   return true;
 }
 
+const CSRF_TTL_MS = 1000 * 60 * 60 * 12;
+
+if (!global._hvConsumedCsrf) {
+  global._hvConsumedCsrf = new Map();
+}
+
 function signCsrfValue(nonce) {
   const sig = crypto.createHmac('sha256', getSecret('csrf')).update(nonce).digest('hex').slice(0, 24);
   return `${nonce}.${sig}`;
 }
 
+function generateCsrfToken() {
+  const nonce = crypto.randomBytes(16).toString('hex');
+  return signCsrfValue(nonce);
+}
+
 function verifyCsrfValue(token) {
   if (!token || typeof token !== 'string' || !token.includes('.')) return false;
-  const [nonce, sig] = token.split('.');
+  const parts = token.split('.');
+  if (parts.length !== 2) return false;
+  const [nonce, sig] = parts;
   if (!nonce || !sig) return false;
   const expected = signCsrfValue(nonce);
   const a = Buffer.from(token);
@@ -310,15 +323,41 @@ function verifyCsrfValue(token) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+function isCsrfNonceConsumed(token) {
+  const nonce = String(token || '').split('.')[0];
+  if (!nonce) return false;
+  const exp = global._hvConsumedCsrf.get(nonce);
+  if (!exp) return false;
+  if (exp <= Date.now()) {
+    global._hvConsumedCsrf.delete(nonce);
+    return false;
+  }
+  return true;
+}
+
+function markCsrfNonceConsumed(token) {
+  const nonce = String(token || '').split('.')[0];
+  if (!nonce) return;
+  const now = Date.now();
+  global._hvConsumedCsrf.set(nonce, now + CSRF_TTL_MS);
+  pruneMap(global._hvConsumedCsrf, 20000, (exp) => exp <= now);
+}
+
+function issueFreshCsrfCookie(res) {
+  const nextToken = generateCsrfToken();
+  res.cookie(cookieName(CSRF_COOKIE), nextToken, cookieOptions({ httpOnly: false, sameSite: 'lax', maxAge: CSRF_TTL_MS }));
+  res.set('X-CSRF-Token', nextToken);
+  res.locals.csrfToken = nextToken;
+  return nextToken;
+}
+
 function csrfProtection(req, res, next) {
   let token = readCookie(req, CSRF_COOKIE);
-  if (!verifyCsrfValue(token)) {
-    const nonce = crypto.randomBytes(16).toString('hex');
-    token = signCsrfValue(nonce);
-    res.cookie(cookieName(CSRF_COOKIE), token, cookieOptions({ httpOnly: false, sameSite: 'lax', maxAge: 1000 * 60 * 60 * 12 }));
+  if (!verifyCsrfValue(token) || isCsrfNonceConsumed(token)) {
+    token = issueFreshCsrfCookie(res);
+  } else {
+    res.locals.csrfToken = token;
   }
-
-  res.locals.csrfToken = token;
 
   const method = req.method.toUpperCase();
   if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
@@ -332,15 +371,19 @@ function csrfProtection(req, res, next) {
     return next();
   }
 
-  // Allow stateless read-only JSON APIs if any; enforce CSRF on all form/state-changing routes
+  // Verify submitted token matches cookie token, has valid HMAC signature, and has never been used before (single-use)
   const submitted = String((req.body && req.body._csrf) || req.get('x-csrf-token') || '');
   const matches = submitted.length === token.length && crypto.timingSafeEqual(Buffer.from(submitted), Buffer.from(token));
-  if (!submitted || !matches || !verifyCsrfValue(submitted)) {
+  if (!submitted || !matches || !verifyCsrfValue(submitted) || isCsrfNonceConsumed(submitted)) {
     if (req.xhr || (req.get('accept') || '').includes('application/json')) {
       return res.status(403).json({ error: 'Invalid or missing CSRF token.' });
     }
     return res.status(403).send('Phiên biểu mẫu hết hạn hoặc CSRF token không hợp lệ. Vui lòng tải lại trang và thử lại.');
   }
+
+  // Per-submit CSRF rotation: burn the consumed nonce and immediately issue a brand-new signed CSRF token
+  markCsrfNonceConsumed(submitted);
+  issueFreshCsrfCookie(res);
 
   return next();
 }
@@ -356,7 +399,9 @@ if (!global._hvWafState) {
     rateLimitIndexEnsured: false,
     strikesByIp: new Map(),
     adminWhitelistDoc: null,
-    adminWhitelistLoadedAt: 0
+    adminWhitelistLoadedAt: 0,
+    disabledWafRules: new Set(),
+    wafRulesLoadedAt: 0
   };
 }
 
@@ -664,10 +709,86 @@ const WAF_TRAVERSAL_REGEX = /(?:\.\.[/\\]|%2e%2e(?:%2f|%5c|[/\\])|%252e%252e)/i;
 // WAF signatures run on strings capped at 4000 chars (collectInspectableStrings) and use bounded {1,80} gaps
 // eslint-disable-next-line security/detect-unsafe-regex
 const WAF_SQLI_REGEX = /(?:\bunion\b[\s/+]+(?:all[\s/+]+)?\bselect\b|\bselect\b[\s\S]{1,80}\bfrom\b[\s\S]{1,80}\bwhere\b|(?:'|")\s*(?:or|and)\s+(?:'|")?\d+(?:'|")?\s*=\s*(?:'|")?\d+|\b(?:sleep|benchmark)\s*\(\s*\d+|\bwaitfor\s+delay\b|\b(?:drop|truncate)\s+table\b|\binformation_schema\b)/i;
-const WAF_XSS_REGEX = /(?:<\s*script\b[^>]*>|javascript\s*:|on(?:error|load|click|mouseover|focus|submit)\s*=\s*['"]?|<\s*(?:iframe|object|embed)\b[^>]*>|\bdocument\.cookie\b)/i;
+const WAF_XSS_REGEX = /(?:<\s*script\b[^>]*>|<\s*svg\b[^>]{0,120}\bon[a-z]+\s*=|javascript\s*:|on(?:error|load|click|mouseover|focus|submit)\s*=\s*['"]?|<\s*(?:iframe|object|embed)\b[^>]*>|\bdocument\.cookie\b)/i;
 // \x00 (null byte) is matched on purpose: null-byte injection is one of the blocked payload classes
 // eslint-disable-next-line no-control-regex
 const WAF_CMDI_REGEX = /(?:\x00|%00|\$\([^)]{1,80}\)|(?:;|&&|\|\|)\s*(?:cat|ls|wget|curl|nc|bash|sh|powershell|whoami|id)\b)/i;
+const WAF_SSTI_REGEX = /(?:\{\{\s*(?:\d+\s*[*+\-/]\s*\d+|config|self|request|__class__|__mro__|lipsum)\b|<%[=-]?[\s\S]{1,80}%>|\$\{\s*\d+\s*[*+\-/]\s*\d+\s*\})/i;
+const WAF_JNDI_REGEX = /\$\{\s*(?:jndi|lower|upper)\s*:/i;
+const WAF_XXE_REGEX = /(?:<!\s*DOCTYPE\b[\s\S]{1,120}<!\s*ENTITY\b|<!\s*ENTITY\b[\s\S]{1,80}\b(?:SYSTEM|PUBLIC)\b)/i;
+const WAF_CRLF_REGEX = /(?:%0d%0a|%0a%0d|\r\n)\s*(?:set-cookie|location|content-type|content-length|http\/1\.)/i;
+const WAF_BLOCKED_METHODS = new Set(['TRACE', 'TRACK', 'CONNECT']);
+
+const WAF_RULES_CATALOG = [
+  { id: 'WAF_PROBE_BLOCKED', name: 'Chặn quét tệp nhạy cảm', owasp: 'A05', severity: 'High', pattern: '/.env, /.git, /wp-admin, /phpmyadmin, /backup.sql, /actuator/env' },
+  { id: 'WAF_PATH_TRAVERSAL_BLOCKED', name: 'Chặn leo thư mục (Path Traversal)', owasp: 'A01', severity: 'High', pattern: '../, ..\\, %2e%2e%2f, %252e%252e' },
+  { id: 'WAF_SQLI_BLOCKED', name: 'Chặn SQL Injection', owasp: 'A03', severity: 'Critical', pattern: "UNION SELECT, ' OR 1=1, SLEEP(), WAITFOR DELAY, DROP TABLE, information_schema" },
+  { id: 'WAF_XSS_BLOCKED', name: 'Chặn Cross-Site Scripting (XSS)', owasp: 'A03', severity: 'High', pattern: '<script>, <svg onload=>, javascript:, onerror=, <iframe>, document.cookie' },
+  { id: 'WAF_CMDI_BLOCKED', name: 'Chặn Command Injection & Null-Byte', owasp: 'A03', severity: 'Critical', pattern: '; cat / && bash / $(...) / %00' },
+  { id: 'WAF_SSTI_BLOCKED', name: 'Chặn Template Injection (SSTI)', owasp: 'A03', severity: 'Critical', pattern: '{{7*7}}, {{config}}, <%= ... %>, ${7*7}' },
+  { id: 'WAF_LOG4J_JNDI_BLOCKED', name: 'Chặn Log4Shell / JNDI Injection', owasp: 'A06', severity: 'Critical', pattern: '${jndi:ldap://...}, ${jndi:rmi://...}, ${lower:...}' },
+  { id: 'WAF_XXE_BLOCKED', name: 'Chặn XML External Entity (XXE)', owasp: 'A05', severity: 'Critical', pattern: '<!DOCTYPE ... <!ENTITY>, <!ENTITY ... SYSTEM>' },
+  { id: 'WAF_CRLF_BLOCKED', name: 'Chặn CRLF / HTTP Response Splitting', owasp: 'A03', severity: 'High', pattern: '%0d%0aSet-Cookie:, %0d%0aLocation:' },
+  { id: 'WAF_BAD_METHOD_BLOCKED', name: 'Chặn HTTP Method nguy hiểm', owasp: 'A05', severity: 'Medium', pattern: 'TRACE, TRACK, CONNECT' }
+];
+const VALID_WAF_RULE_IDS = new Set(WAF_RULES_CATALOG.map((r) => r.id));
+
+function invalidateWafRulesCache() {
+  if (global._hvWafState) global._hvWafState.wafRulesLoadedAt = 0;
+}
+
+async function refreshWafRulesCache(force = false) {
+  const now = Date.now();
+  if (!global._hvWafState.disabledWafRules) global._hvWafState.disabledWafRules = new Set();
+  if (!force && global._hvWafState.wafRulesLoadedAt && now - global._hvWafState.wafRulesLoadedAt < 10000) {
+    return global._hvWafState.disabledWafRules;
+  }
+  try {
+    const db = await getDb();
+    const doc = await db.collection('siteSettings').findOne({ settingsKey: 'hv_waf_rules_config' });
+    const disabled = Array.isArray(doc?.disabledRules)
+      ? doc.disabledRules.filter((id) => VALID_WAF_RULE_IDS.has(id))
+      : [];
+    global._hvWafState.disabledWafRules = new Set(disabled);
+    global._hvWafState.wafRulesLoadedAt = now;
+  } catch {
+    // Keep existing cached rule set if DB temporarily unavailable
+  }
+  return global._hvWafState.disabledWafRules;
+}
+
+async function getWafRulesConfig(force = false) {
+  const disabledSet = await refreshWafRulesCache(force);
+  return WAF_RULES_CATALOG.map((r) => ({
+    ...r,
+    enabled: !disabledSet.has(r.id)
+  }));
+}
+
+async function toggleWafRule(ruleId, enabled, updatedBy = 'admin') {
+  if (!VALID_WAF_RULE_IDS.has(ruleId)) return null;
+  const db = await getDb();
+  const disabledSet = new Set(await refreshWafRulesCache(true));
+  if (enabled) disabledSet.delete(ruleId);
+  else disabledSet.add(ruleId);
+  const nextDisabled = Array.from(disabledSet);
+  const now = new Date();
+  await db.collection('siteSettings').updateOne(
+    { settingsKey: 'hv_waf_rules_config' },
+    {
+      $set: {
+        settingsKey: 'hv_waf_rules_config',
+        disabledRules: nextDisabled,
+        updatedBy: String(updatedBy || 'admin').slice(0, 120),
+        updatedAt: now
+      },
+      $setOnInsert: { createdAt: now }
+    },
+    { upsert: true }
+  );
+  invalidateWafRulesCache();
+  return getWafRulesConfig(true);
+}
 
 function collectInspectableStrings(obj, opts = {}, depth = 0, out = []) {
   if (obj === null || obj === undefined || depth > 6 || out.length > 80) return out;
@@ -724,7 +845,10 @@ function recordWafStrikeAndMaybeBan(ip, ruleName, pathStr) {
   return false;
 }
 
-function wafGuard(req, res, next) {
+async function wafGuard(req, res, next) {
+  const disabledRules = await refreshWafRulesCache(false);
+  const isRuleOn = (ruleId) => !disabledRules.has(ruleId);
+
   const rawUrl = String(req.originalUrl || req.url || '');
   let decodedUrl = rawUrl;
   try {
@@ -752,47 +876,87 @@ function wafGuard(req, res, next) {
     return res.status(403).type('text/plain; charset=utf-8').send('403 Forbidden — Yêu cầu chứa mẫu độc hại và đã bị Tường lửa Ứng dụng Web (WAF) chặn.');
   };
 
+  // 0. Dangerous HTTP methods (TRACE / TRACK / CONNECT)
+  if (isRuleOn('WAF_BAD_METHOD_BLOCKED') && WAF_BLOCKED_METHODS.has(String(req.method || '').toUpperCase())) {
+    return blockWith('WAF_BAD_METHOD_BLOCKED', `Blocked dangerous HTTP method ${req.method}`);
+  }
+
   // 1. Sensitive file / scanner probe paths
-  if (WAF_PROBE_PATH_REGEX.test(pathname) || WAF_PROBE_PATH_REGEX.test(decodedUrl.split('?')[0])) {
+  if (isRuleOn('WAF_PROBE_BLOCKED') && (WAF_PROBE_PATH_REGEX.test(pathname) || WAF_PROBE_PATH_REGEX.test(decodedUrl.split('?')[0]))) {
     return blockWith('WAF_PROBE_BLOCKED', 'Blocked sensitive path probe');
   }
 
   // 2. Path traversal in URL / query
-  if (WAF_TRAVERSAL_REGEX.test(rawUrl) || WAF_TRAVERSAL_REGEX.test(decodedUrl)) {
+  if (isRuleOn('WAF_PATH_TRAVERSAL_BLOCKED') && (WAF_TRAVERSAL_REGEX.test(rawUrl) || WAF_TRAVERSAL_REGEX.test(decodedUrl))) {
     return blockWith('WAF_PATH_TRAVERSAL_BLOCKED', 'Blocked path traversal payload');
   }
 
-  // 3. Command injection / null byte in URL / query
-  if (WAF_CMDI_REGEX.test(rawUrl) || WAF_CMDI_REGEX.test(decodedUrl)) {
+  // 3. CRLF / HTTP response splitting in URL
+  if (isRuleOn('WAF_CRLF_BLOCKED') && (WAF_CRLF_REGEX.test(rawUrl) || WAF_CRLF_REGEX.test(decodedUrl))) {
+    return blockWith('WAF_CRLF_BLOCKED', 'Blocked CRLF / HTTP header injection in URL');
+  }
+
+  // 4. Command injection / null byte & JNDI / SSTI in URL / query
+  if (isRuleOn('WAF_CMDI_BLOCKED') && (WAF_CMDI_REGEX.test(rawUrl) || WAF_CMDI_REGEX.test(decodedUrl))) {
     return blockWith('WAF_CMDI_BLOCKED', 'Blocked command injection / null byte in URL');
   }
+  if (isRuleOn('WAF_LOG4J_JNDI_BLOCKED') && (WAF_JNDI_REGEX.test(rawUrl) || WAF_JNDI_REGEX.test(decodedUrl) || WAF_JNDI_REGEX.test(String(req.get('user-agent') || '')))) {
+    return blockWith('WAF_LOG4J_JNDI_BLOCKED', 'Blocked Log4Shell / JNDI lookup payload');
+  }
+  if (isRuleOn('WAF_SSTI_BLOCKED') && (WAF_SSTI_REGEX.test(rawUrl) || WAF_SSTI_REGEX.test(decodedUrl))) {
+    return blockWith('WAF_SSTI_BLOCKED', 'Blocked Server-Side Template Injection payload in URL');
+  }
 
-  // 4. Inspect query params for SQLi / XSS
+  // 5. Inspect query params for SQLi / XSS / SSTI / XXE / CRLF
   const queryStrings = collectInspectableStrings(req.query);
   for (const { key, value } of queryStrings) {
-    if (WAF_SQLI_REGEX.test(value)) {
+    if (isRuleOn('WAF_SQLI_BLOCKED') && WAF_SQLI_REGEX.test(value)) {
       return blockWith('WAF_SQLI_BLOCKED', `SQLi signature in query.${key}`);
     }
-    if (WAF_XSS_REGEX.test(value)) {
+    if (isRuleOn('WAF_XSS_BLOCKED') && WAF_XSS_REGEX.test(value)) {
       return blockWith('WAF_XSS_BLOCKED', `XSS signature in query.${key}`);
+    }
+    if (isRuleOn('WAF_SSTI_BLOCKED') && WAF_SSTI_REGEX.test(value)) {
+      return blockWith('WAF_SSTI_BLOCKED', `SSTI signature in query.${key}`);
+    }
+    if (isRuleOn('WAF_LOG4J_JNDI_BLOCKED') && WAF_JNDI_REGEX.test(value)) {
+      return blockWith('WAF_LOG4J_JNDI_BLOCKED', `JNDI signature in query.${key}`);
+    }
+    if (isRuleOn('WAF_XXE_BLOCKED') && WAF_XXE_REGEX.test(value)) {
+      return blockWith('WAF_XXE_BLOCKED', `XXE signature in query.${key}`);
+    }
+    if (isRuleOn('WAF_CRLF_BLOCKED') && WAF_CRLF_REGEX.test(value)) {
+      return blockWith('WAF_CRLF_BLOCKED', `CRLF signature in query.${key}`);
     }
   }
 
-  // 5. Inspect request body (exempt backup JSON payloads & admin rich-HTML fields that use xss allowlist sanitizer)
+  // 6. Inspect request body (exempt backup JSON payloads & admin rich-HTML fields that use xss allowlist sanitizer)
   const isBackupPayloadRoute = pathname.startsWith('/admin/security/backup/');
   const isAdminRichHtmlRoute = pathname.startsWith('/admin/tours') || pathname.startsWith('/admin/cms');
   if (req.body && typeof req.body === 'object' && !isBackupPayloadRoute) {
     const skipXssKeys = isAdminRichHtmlRoute ? new Set(['description', 'body']) : new Set();
     const bodyStrings = collectInspectableStrings(req.body, { skipKeys: new Set(['_csrf']) });
     for (const { key, value } of bodyStrings) {
-      if (WAF_TRAVERSAL_REGEX.test(value) && key.toLowerCase().includes('url')) {
+      if (isRuleOn('WAF_PATH_TRAVERSAL_BLOCKED') && WAF_TRAVERSAL_REGEX.test(value) && key.toLowerCase().includes('url')) {
         return blockWith('WAF_PATH_TRAVERSAL_BLOCKED', `Traversal in body.${key}`);
       }
-      if (WAF_SQLI_REGEX.test(value)) {
+      if (isRuleOn('WAF_SQLI_BLOCKED') && WAF_SQLI_REGEX.test(value)) {
         return blockWith('WAF_SQLI_BLOCKED', `SQLi signature in body.${key}`);
       }
-      if (!skipXssKeys.has(key) && WAF_XSS_REGEX.test(value)) {
+      if (isRuleOn('WAF_XSS_BLOCKED') && !skipXssKeys.has(key) && WAF_XSS_REGEX.test(value)) {
         return blockWith('WAF_XSS_BLOCKED', `XSS signature in body.${key}`);
+      }
+      if (isRuleOn('WAF_SSTI_BLOCKED') && WAF_SSTI_REGEX.test(value)) {
+        return blockWith('WAF_SSTI_BLOCKED', `SSTI signature in body.${key}`);
+      }
+      if (isRuleOn('WAF_LOG4J_JNDI_BLOCKED') && WAF_JNDI_REGEX.test(value)) {
+        return blockWith('WAF_LOG4J_JNDI_BLOCKED', `JNDI signature in body.${key}`);
+      }
+      if (isRuleOn('WAF_XXE_BLOCKED') && WAF_XXE_REGEX.test(value)) {
+        return blockWith('WAF_XXE_BLOCKED', `XXE signature in body.${key}`);
+      }
+      if (isRuleOn('WAF_CRLF_BLOCKED') && WAF_CRLF_REGEX.test(value)) {
+        return blockWith('WAF_CRLF_BLOCKED', `CRLF signature in body.${key}`);
       }
     }
   }
@@ -1467,6 +1631,10 @@ module.exports = {
   saveAdminIpWhitelistConfig,
   invalidateAdminIpWhitelistCache,
   adminIpWhitelistGuard,
+  WAF_RULES_CATALOG,
+  getWafRulesConfig,
+  toggleWafRule,
+  invalidateWafRulesCache,
   wafGuard,
   getClientIp,
   getRateLimitKey,
