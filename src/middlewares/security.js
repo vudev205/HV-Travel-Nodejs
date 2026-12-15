@@ -4,7 +4,7 @@ const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
 const { getDb } = require('../config/db');
 const { getSecret } = require('../services/secrets');
-const { cookieName, cookieOptions, readCookie } = require('../services/cookies');
+const { cookieName, cookieOptions, readCookie, isProduction } = require('../services/cookies');
 
 const CSRF_COOKIE = 'hv_csrf';
 
@@ -352,6 +352,12 @@ function issueFreshCsrfCookie(res) {
 }
 
 function csrfProtection(req, res, next) {
+  // Purge any legacy unprefixed hv_csrf cookie in production so browsers only hold __Host-hv_csrf
+  if (isProduction() && req.cookies && Object.prototype.hasOwnProperty.call(req.cookies, CSRF_COOKIE)) {
+    res.clearCookie(CSRF_COOKIE, { path: '/' });
+    res.clearCookie(CSRF_COOKIE, { path: '/', secure: true });
+  }
+
   let token = readCookie(req, CSRF_COOKIE);
   if (!verifyCsrfValue(token) || isCsrfNonceConsumed(token)) {
     token = issueFreshCsrfCookie(res);
@@ -372,18 +378,23 @@ function csrfProtection(req, res, next) {
   }
 
   // Verify submitted token matches cookie token, has valid HMAC signature, and has never been used before (single-use)
-  const submitted = String((req.body && req.body._csrf) || req.get('x-csrf-token') || '');
+  const rawBodyCsrf = req.body && req.body._csrf;
+  const submitted = String((Array.isArray(rawBodyCsrf) ? rawBodyCsrf[0] : rawBodyCsrf) || req.get('x-csrf-token') || '');
   const matches = submitted.length === token.length && crypto.timingSafeEqual(Buffer.from(submitted), Buffer.from(token));
   if (!submitted || !matches || !verifyCsrfValue(submitted) || isCsrfNonceConsumed(submitted)) {
+    issueFreshCsrfCookie(res);
     if (req.xhr || (req.get('accept') || '').includes('application/json')) {
       return res.status(403).json({ error: 'Invalid or missing CSRF token.' });
     }
     return res.status(403).send('Phiên biểu mẫu hết hạn hoặc CSRF token không hợp lệ. Vui lòng tải lại trang và thử lại.');
   }
 
-  // Per-submit CSRF rotation: burn the consumed nonce and immediately issue a brand-new signed CSRF token
-  markCsrfNonceConsumed(submitted);
-  issueFreshCsrfCookie(res);
+  // Read-only background recommendation fetch validates CSRF without burning the shared browser token across open Admin/Checkout tabs
+  if (webhookPath !== '/api/ml/recommend') {
+    // Per-submit CSRF rotation: burn the consumed nonce and immediately issue a brand-new signed CSRF token
+    markCsrfNonceConsumed(submitted);
+    issueFreshCsrfCookie(res);
+  }
 
   return next();
 }

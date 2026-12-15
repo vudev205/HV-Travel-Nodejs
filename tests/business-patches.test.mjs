@@ -1159,3 +1159,87 @@ test('11. Lọc bỏ voucher hết hạn trên /promotions + Kiểm tra điều 
   assert.equal(brandNewOk.valid, true);
   assert.equal(brandNewOk.discountAmount, 400000);
 });
+
+test('12. CSRF fix (ưu tiên __Host-hv_csrf, /api/ml/recommend không đốt token tab Admin) + Quản lý TK Admin (đổi trạng thái, Reset MK/2FA, Xác minh Email)', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const uiJs = fs.readFileSync(path.join(process.cwd(), 'public', 'js', 'hv-ui.js'), 'utf8');
+  assert.ok(uiJs.includes("name === '__Host-hv_csrf'") && uiJs.includes('return hostToken || plainToken'), 'hv-ui.js must prioritize __Host-hv_csrf over legacy hv_csrf');
+
+  const db = await getDb();
+  const { cookie: admCookie } = await seedAdmin();
+  const ip = freshIp();
+  const homeRes = await fetch(`${baseUrl}/`, { headers: { 'cf-connecting-ip': ip } });
+  const homeHtml = await homeRes.text();
+  const csrfToken = homeHtml.match(/name="csrf-token"\s+content="([^"]+)"/)?.[1];
+  const apiToken = homeHtml.match(/name="hv-api-token"\s+content="([^"]+)"/)?.[1];
+  const sharedCookies = mergeCookies(admCookie, homeRes.headers.getSetCookie());
+
+  // Background POST /api/ml/recommend succeeds with CSRF and does NOT burn the shared token for an open Admin form
+  const mlRes = await fetch(`${baseUrl}/api/ml/recommend`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-csrf-token': csrfToken, 'x-hv-client': apiToken, 'cf-connecting-ip': ip, cookie: sharedCookies },
+    body: JSON.stringify({ viewedTourIds: [], limit: 4 })
+  });
+  assert.equal(mlRes.status, 200);
+
+  // Create a second staff user and exercise status dropdown (Active -> Inactive -> Active), reset-password, reset-2fa
+  const staffId = new ObjectId();
+  await db.collection('Users').insertOne({
+    _id: staffId,
+    email: `qa-staff-mgmt-${Date.now()}@hvtravel.vn`,
+    fullName: 'QA Staff Mgmt',
+    role: 'Staff',
+    status: 'Active',
+    passwordHash: bcrypt.hashSync('Old#Staff2026!Qx', 4),
+    twoFactorEnabled: true,
+    twoFactorSecret: 'JBSWY3DPEHPK3PXP',
+    tokenVersion: 0,
+    createdAt: new Date()
+  });
+  cleanup.users.push(staffId);
+
+  // Immediately submit Admin form using the SAME csrfToken (proves /api/ml/recommend did not burn it!)
+  const lockRes = await fetch(`${baseUrl}/admin/security/users/${staffId}/status`, {
+    method: 'POST',
+    redirect: 'manual',
+    headers: { 'content-type': 'application/x-www-form-urlencoded', 'cf-connecting-ip': ip, cookie: sharedCookies },
+    body: new URLSearchParams({ _csrf: csrfToken, status: 'Inactive' }).toString()
+  });
+  assert.equal(lockRes.status, 302);
+  assert.equal((await db.collection('Users').findOne({ _id: staffId })).status, 'Inactive');
+
+  // Next request uses rotated CSRF token to reactivate -> Active, reset 2FA, and reset password
+  const nextToken = lockRes.headers.get('x-csrf-token');
+  let curCookie = mergeCookies(sharedCookies, lockRes.headers.getSetCookie());
+  const unlockRes = await fetch(`${baseUrl}/admin/security/users/${staffId}/status`, {
+    method: 'POST',
+    redirect: 'manual',
+    headers: { 'content-type': 'application/x-www-form-urlencoded', 'cf-connecting-ip': ip, cookie: curCookie },
+    body: new URLSearchParams({ _csrf: nextToken, status: 'Active' }).toString()
+  });
+  assert.equal(unlockRes.status, 302);
+  assert.equal((await db.collection('Users').findOne({ _id: staffId })).status, 'Active');
+
+  const tok2 = unlockRes.headers.get('x-csrf-token');
+  curCookie = mergeCookies(curCookie, unlockRes.headers.getSetCookie());
+  const r2faRes = await fetch(`${baseUrl}/admin/security/users/${staffId}/reset-2fa`, {
+    method: 'POST',
+    redirect: 'manual',
+    headers: { 'content-type': 'application/x-www-form-urlencoded', 'cf-connecting-ip': ip, cookie: curCookie },
+    body: new URLSearchParams({ _csrf: tok2 }).toString()
+  });
+  assert.equal(r2faRes.status, 302);
+  assert.equal((await db.collection('Users').findOne({ _id: staffId })).twoFactorEnabled, false);
+
+  const tok3 = r2faRes.headers.get('x-csrf-token');
+  curCookie = mergeCookies(curCookie, r2faRes.headers.getSetCookie());
+  const rpwRes = await fetch(`${baseUrl}/admin/security/users/${staffId}/reset-password`, {
+    method: 'POST',
+    redirect: 'manual',
+    headers: { 'content-type': 'application/x-www-form-urlencoded', 'cf-connecting-ip': ip, cookie: curCookie },
+    body: new URLSearchParams({ _csrf: tok3, newPassword: 'K9x#M4p!Qv82Tz@W' }).toString()
+  });
+  assert.equal(rpwRes.status, 302);
+  assert.match(rpwRes.headers.get('location') || '', /msg=user_password_reset/);
+});

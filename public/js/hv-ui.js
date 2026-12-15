@@ -25,16 +25,36 @@
 
   function readLiveCsrfCookie() {
     var parts = String(document.cookie || '').split(';');
+    var hostToken = '';
+    var plainToken = '';
     for (var i = 0; i < parts.length; i += 1) {
-      var kv = parts[i].trim().split('=');
-      if (kv[0] === '__Host-hv_csrf' || kv[0] === 'hv_csrf') {
-        try { return decodeURIComponent(kv.slice(1).join('=')); } catch (err) { return kv.slice(1).join('='); }
-      }
+      var trimmed = parts[i].trim();
+      var eq = trimmed.indexOf('=');
+      if (eq <= 0) continue;
+      var name = trimmed.slice(0, eq);
+      var rawVal = trimmed.slice(eq + 1);
+      var val = rawVal;
+      try { val = decodeURIComponent(rawVal); } catch (err) { val = rawVal; }
+      if (name === '__Host-hv_csrf') hostToken = val;
+      else if (name === 'hv_csrf') plainToken = val;
     }
-    return '';
+    // In production (HTTPS), the server exclusively validates __Host-hv_csrf; never let a stale legacy hv_csrf shadow it
+    return hostToken || plainToken || '';
+  }
+
+  function refreshFromCookie() {
+    var live = readLiveCsrfCookie();
+    if (live) syncCsrfToken(live);
   }
 
   window.syncHvCsrfToken = syncCsrfToken;
+
+  // Keep DOM inputs/meta synced across bfcache Back/Forward navigation and multi-tab activity
+  window.addEventListener('pageshow', refreshFromCookie);
+  window.addEventListener('focus', refreshFromCookie);
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') refreshFromCookie();
+  });
 
   // Automatically sync per-submit rotated CSRF tokens returned by any same-origin fetch()
   if (typeof window.fetch === 'function') {
