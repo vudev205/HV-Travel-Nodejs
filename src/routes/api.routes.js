@@ -290,11 +290,11 @@ router.post('/ai/book', paymentRateLimiter, async (req, res) => {
       }
       throw insertErr;
     }
-    updateInteractionOnline({
-      userKey: doc.customerId || contactEmail,
+    await updateInteractionOnline({
+      userKey: doc.customerId || aiEmailCheck.email,
       tourId: String(tour._id),
       score: 4.2
-    }).catch(() => {});
+    }).catch(() => null);
     cache.invalidatePrefix('admin:');
     cache.invalidatePrefix('departures:');
     const insertedId = String(result.insertedId);

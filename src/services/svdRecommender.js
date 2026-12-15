@@ -11,6 +11,8 @@ const {
 
 const MODEL_DOC_ID = 'tour_svd_v1';
 const MODEL_CACHE_KEY = 'ml:svd_model_v1';
+const AUTO_RETRAIN_BATCH_THRESHOLD = Math.max(1, parseInt(process.env.ML_AUTO_RETRAIN_THRESHOLD, 10) || 5);
+let _inFlightAutoRetrain = null;
 
 // Deterministic PRNG for reproducible 80/20 split and initial latent weights
 function mulberry32(seed) {
@@ -64,7 +66,13 @@ async function buildInteractionDataset(db) {
     db.collection('Bookings').find({ isDeleted: { $ne: true } }, {
       projection: { _id: 1, customerId: 1, tourId: 1, 'tourSnapshot.code': 1, 'tourSnapshot.name': 1, status: 1, paymentStatus: 1, 'contactInfo.email': 1 }
     }).toArray(),
-    db.collection('Reviews').find({}, {
+    db.collection('Reviews').find({
+      $or: [
+        { moderationStatus: 'Approved' },
+        { isApproved: true, moderationStatus: { $ne: 'Rejected' } },
+        { moderationStatus: { $exists: false }, isApproved: { $ne: false } }
+      ]
+    }, {
       projection: { customerId: 1, tourId: 1, bookingId: 1, rating: 1 }
     }).toArray()
   ]);
@@ -350,6 +358,39 @@ async function trainSvdModel(options = {}) {
   const finalP = bestSnapshot ? bestSnapshot.P : P;
   const finalQ = bestSnapshot ? bestSnapshot.Q : Q;
 
+  // Content-guided projection for cold-start active tours that have 0 training interactions yet
+  const itemTrainCounts = new Array(tourIds.length).fill(0);
+  for (const s of trainSet) itemTrainCounts[s.i] = (itemTrainCounts[s.i] || 0) + 1;
+  const tourMetaByIdx = tours.map((t) => ({
+    city: slugify(t.destination?.city || ''),
+    region: slugify(t.destination?.region || ''),
+    price: getTourStartingPrice(t),
+    days: toNumber(t.duration?.days, 3)
+  }));
+  for (let i = 0; i < tourIds.length; i++) {
+    if (itemTrainCounts[i] > 0) continue;
+    const me = tourMetaByIdx[i];
+    const qProj = new Array(factors).fill(0);
+    let bSum = 0;
+    let wSum = 0;
+    for (let j = 0; j < tourIds.length; j++) {
+      if (j === i || itemTrainCounts[j] <= 0) continue;
+      const other = tourMetaByIdx[j];
+      let w = 0.15;
+      if (me.city && other.city && me.city === other.city) w += 3.0;
+      if (me.region && other.region && me.region === other.region) w += 1.5;
+      if (me.price > 0 && other.price > 0 && (Math.abs(me.price - other.price) / Math.max(me.price, other.price)) <= 0.3) w += 1.2;
+      if (Math.abs(me.days - other.days) <= 1) w += 0.8;
+      for (let f = 0; f < factors; f++) qProj[f] += finalQ[j][f] * w;
+      bSum += (finalItemBias[j] || 0) * w;
+      wSum += w;
+    }
+    if (wSum > 0) {
+      for (let f = 0; f < factors; f++) finalQ[i][f] = qProj[f] / wSum;
+      finalItemBias[i] = (bSum / wSum) * 0.5;
+    }
+  }
+
   const finalTrain = evaluateSplit(trainSet, mu, finalUserBias, finalItemBias, finalP, finalQ);
   const finalVal = evaluateSplit(valSet, mu, finalUserBias, finalItemBias, finalP, finalQ);
   const hitRateAt4 = computeHitRateAtK(valSet, trainByUser, tourIds.length, mu, finalUserBias, finalItemBias, finalP, finalQ, 4);
@@ -367,12 +408,26 @@ async function trainSvdModel(options = {}) {
     }
   }
 
+  const now = new Date();
+  const trigger = String(options.trigger || 'manual').trim().slice(0, 40);
+  const triggerDetail = String(options.triggerDetail || '').trim().slice(0, 140);
+
   const modelDoc = {
     _id: MODEL_DOC_ID,
     algorithm: 'Biased SVD Matrix Factorization (SGD + L2)',
-    version: `svd-${new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '')}`,
-    trainedAt: new Date(),
+    version: `svd-${now.toISOString().slice(0, 19).replace(/[-:T]/g, '')}`,
+    trainedAt: now,
     trainDurationMs: durationMs,
+    pendingOnlineUpdates: 0,
+    autoRetrainThreshold: AUTO_RETRAIN_BATCH_THRESHOLD,
+    lastAutoRetrain: {
+      trigger,
+      detail: triggerDetail,
+      at: now,
+      durationMs,
+      valRmse: finalVal.rmse,
+      hitRateAt4Pct: hitRateAt4
+    },
     hyperparameters: { factors, epochs, bestEpoch, learningRate, reg, splitRatio: '80/20', seed },
     datasetStats: {
       ...rawCounts,
@@ -566,6 +621,8 @@ async function updateInteractionOnline({ userKey, tourId, score }) {
   }
 
   const durationMs = Math.max(1, Date.now() - startedAt);
+  const nextPending = (Number(model.pendingOnlineUpdates) || 0) + 1;
+  model.pendingOnlineUpdates = nextPending;
   model.lastIncrementalUpdate = {
     type: 'online_sgd',
     tourId: cleanTour,
@@ -575,7 +632,41 @@ async function updateInteractionOnline({ userKey, tourId, score }) {
 
   await db.collection('MlModels').replaceOne({ _id: MODEL_DOC_ID }, model, { upsert: true });
   cache.set(MODEL_CACHE_KEY, model, 300000);
+
+  // Automatic full retrain once accumulated online interactions hit threshold (re-balances global P, Q & metrics)
+  if (nextPending >= AUTO_RETRAIN_BATCH_THRESHOLD) {
+    await triggerAutoRetrain('online_threshold', `${nextPending} tương tác mới`).catch(() => null);
+  }
   return model.lastIncrementalUpdate;
+}
+
+/**
+ * Single-flight automatic full SVD retrain (~50 ms) invoked whenever Tours or Approved Reviews change,
+ * or after N online interactions accumulate. Safe to await inside Vercel serverless functions.
+ */
+async function triggerAutoRetrain(reason = 'auto', detail = '') {
+  if (_inFlightAutoRetrain) return _inFlightAutoRetrain;
+  _inFlightAutoRetrain = (async () => {
+    try {
+      const db = await getDb();
+      const existing = await db.collection('MlModels').findOne(
+        { _id: MODEL_DOC_ID },
+        { projection: { hyperparameters: 1 } }
+      );
+      const hp = existing?.hyperparameters || {};
+      return await trainSvdModel({
+        factors: hp.factors || 6,
+        epochs: hp.epochs || 50,
+        lr: hp.learningRate || 0.012,
+        reg: hp.reg || 0.28,
+        trigger: reason,
+        triggerDetail: detail
+      });
+    } finally {
+      _inFlightAutoRetrain = null;
+    }
+  })();
+  return _inFlightAutoRetrain;
 }
 
 async function getOrTrainModel() {
@@ -749,7 +840,9 @@ async function recommendTours({ customerId = null, customerEmail = null, viewedT
 }
 
 module.exports = {
+  AUTO_RETRAIN_BATCH_THRESHOLD,
   trainSvdModel,
+  triggerAutoRetrain,
   foldInNewTourIncremental,
   updateInteractionOnline,
   getOrTrainModel,

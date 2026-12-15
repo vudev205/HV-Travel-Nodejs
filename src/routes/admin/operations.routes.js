@@ -29,7 +29,9 @@ const { deliverBookingEmail } = require('../../services/emailService');
 const { validateBookingEmail, validateBookingPhone } = require('../../services/emailValidator');
 const { getAppBaseUrl } = require('../../services/paymentGateway');
 const {
-  foldInNewTourIncremental
+  foldInNewTourIncremental,
+  triggerAutoRetrain,
+  updateInteractionOnline
 } = require('../../services/svdRecommender');
 const express = require('express');
 const cache = require('../../services/cache');
@@ -295,8 +297,9 @@ router.post('/tours/create', requireRole('admin', 'manager'), async (req, res, n
     const insertRes = await db.collection('Tours').insertOne(newTourDoc);
     newTourDoc._id = insertRes.insertedId;
 
-    // Instant Content-Guided Latent Fold-In (< 5 ms) — new tour enters SVD space immediately with zero retrain wait
+    // Instant Fold-In + Automatic Full SVD Retrain (~50ms, Vercel-safe) so metrics & Q stay 100% in sync
     const foldInfo = await foldInNewTourIncremental(newTourDoc).catch(() => null);
+    const retrainInfo = await triggerAutoRetrain('tour_created', `${code} - ${name}`).catch(() => null);
 
     clearAllCaches();
     await writeAuditLog({
@@ -304,7 +307,7 @@ router.post('/tours/create', requireRole('admin', 'manager'), async (req, res, n
       category: 'Tours',
       actor: req.adminUser.email,
       ip: req.ip,
-      details: `${code} - ${name}${foldInfo ? ` | SVD Fold-In: ${foldInfo.durationMs}ms` : ''}`
+      details: `${code} - ${name}${foldInfo ? ` | Fold-In: ${foldInfo.durationMs}ms` : ''}${retrainInfo ? ` | Auto-Retrain: ${retrainInfo.trainDurationMs}ms` : ''}`
     });
     return res.redirect('/admin/tours');
   } catch (err) {
@@ -419,6 +422,7 @@ router.post('/tours/:id/edit', requireRole('admin', 'manager'), async (req, res,
     }
 
     await db.collection('Tours').updateOne({ _id: oid }, { $set: updateFields });
+    await triggerAutoRetrain('tour_updated', name).catch(() => null);
     clearAllCaches();
     await writeAuditLog({ action: 'TOUR_UPDATED', category: 'Tours', actor: req.adminUser.email, ip: req.ip, details: name });
     return res.redirect('/admin/tours');
@@ -433,6 +437,7 @@ router.post('/tours/:id/delete', requireRole('admin'), async (req, res, next) =>
     const oid = tryObjectId(req.params.id);
     if (oid) {
       await db.collection('Tours').updateOne({ _id: oid }, { $set: { status: 'Deleted', updatedAt: new Date() } });
+      await triggerAutoRetrain('tour_deleted', String(oid)).catch(() => null);
       clearAllCaches();
       await writeAuditLog({ action: 'TOUR_SOFT_DELETED', category: 'Tours', severity: 'Warning', actor: req.adminUser.email, ip: req.ip, details: String(oid) });
     }
@@ -562,6 +567,11 @@ router.post('/bookings/:id/status', requireRole('admin', 'manager', 'staff'), as
         nextStatus
       });
       await confirmDepartureReservation(db, booking).catch(() => {});
+      await updateInteractionOnline({
+        userKey: booking.customerId || booking.contactInfo?.email,
+        tourId: booking.tourId,
+        score: 4.8
+      }).catch(() => null);
       const refreshed = await db.collection('Bookings').findOne({ _id: oid });
       await deliverBookingEmail(db, { booking: refreshed || booking, stage: 'paid', baseUrl: getAppBaseUrl(req) });
     } else if (nextStatus === 'Cancelled' || nextStatus === 'Refunded') {
@@ -598,6 +608,11 @@ router.post('/bookings/:id/status', requireRole('admin', 'manager', 'staff'), as
       }
       await releasePromoUsageIfApplied(db, booking);
       await releaseDepartureSeatsForBooking(db, booking).catch(() => {});
+      await updateInteractionOnline({
+        userKey: booking.customerId || booking.contactInfo?.email,
+        tourId: booking.tourId,
+        score: 1.6
+      }).catch(() => null);
       await deliverBookingEmail(db, { booking, stage: 'cancelled', baseUrl: getAppBaseUrl(req) });
     } else {
       await db.collection('Bookings').updateOne(
@@ -662,6 +677,11 @@ router.post('/bookings/:id/cancel-decision', requireRole('admin', 'manager', 'st
       );
       await releasePromoUsageIfApplied(db, booking);
       await releaseDepartureSeatsForBooking(db, booking).catch(() => {});
+      await updateInteractionOnline({
+        userKey: booking.customerId || booking.contactInfo?.email,
+        tourId: booking.tourId,
+        score: 1.6
+      }).catch(() => null);
       await deliverBookingEmail(db, { booking, stage: 'cancelled', baseUrl: getAppBaseUrl(req) });
     } else {
       await db.collection('Bookings').updateOne(
@@ -1092,6 +1112,7 @@ router.post('/reviews/:id/moderate', requireRole('admin', 'manager', 'editor', '
       if (review?.tourId) {
         await recalculateTourRating(db, review.tourId).catch(() => {});
       }
+      await triggerAutoRetrain('review_moderated', `${decision} #${oid}`).catch(() => null);
       clearAllCaches();
       await writeAuditLog({ action: `REVIEW_${decision.toUpperCase()}`, category: 'Moderation', actor: req.adminUser.email, ip: req.ip, details: String(oid) });
     }

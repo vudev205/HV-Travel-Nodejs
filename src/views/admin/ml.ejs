@@ -41,26 +41,45 @@
   </div>
 </section>
 
-<!-- Zero-Wait Incremental Update Strategy Banner -->
+<!-- Auto-Retrain & 3-Tier ML Ops Pipeline Banner -->
+<%
+  const triggerViMap = {
+    manual: 'Huấn luyện thủ công bởi Admin',
+    tour_created: 'Tự động khi thêm tour mới',
+    tour_updated: 'Tự động khi cập nhật tour',
+    tour_deleted: 'Tự động khi xóa tour',
+    review_moderated: 'Tự động khi duyệt/từ chối đánh giá',
+    online_threshold: 'Tự động khi đủ ngưỡng tương tác mới',
+    initial_sync: 'Tự động đồng bộ dữ liệu live',
+    auto: 'Tự động huấn luyện lại'
+  };
+  const lastAuto = model.lastAutoRetrain || null;
+  const pendingOnline = Number(model.pendingOnlineUpdates || 0);
+  const batchThreshold = Number(model.autoRetrainThreshold || 5);
+%>
 <section class="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
   <div class="rounded border border-emerald-200 bg-emerald-50/70 p-3.5">
-    <p class="text-[11px] font-bold uppercase tracking-wider text-emerald-800">Tầng 1 · Tour mới (Instant Fold-In)</p>
-    <p class="mt-1 text-[13px] font-bold text-ink">Cập nhật tức thì &lt; 5 ms · O(M·k)</p>
-    <p class="mt-0.5 text-[11.5px] text-ink-secondary">Chiếu trực tiếp tour mới vào không gian vector Q từ các tour láng giềng cùng thành phố, vùng miền và phân khúc giá — không phải chờ train lại toàn bộ ma trận.</p>
+    <p class="text-[11px] font-bold uppercase tracking-wider text-emerald-800">Tầng 1 · Thay đổi Tour &amp; Đánh giá (Auto-Retrain)</p>
+    <p class="mt-1 text-[13px] font-bold text-ink">Tự động huấn luyện lại ngay (~<%= model.trainDurationMs %> ms)</p>
+    <p class="mt-0.5 text-[11.5px] text-ink-secondary">Mỗi khi Admin <strong>thêm/sửa/xóa tour</strong> hoặc <strong>duyệt/từ chối đánh giá</strong>, hệ thống tự chiếu vector tour mới (Fold-In) và retrain toàn bộ ma trận SVD từ các đánh giá đã duyệt.</p>
   </div>
   <div class="rounded border border-blue-200 bg-blue-50/70 p-3.5">
-    <p class="text-[11px] font-bold uppercase tracking-wider text-[#0052CC]">Tầng 2 · Đặt tour / Đánh giá (Online SGD)</p>
-    <p class="mt-1 text-[13px] font-bold text-ink">Cập nhật tăng dần &lt; 1 ms · O(k)</p>
-    <p class="mt-0.5 text-[11.5px] text-ink-secondary">Chỉ tinh chỉnh 1 dòng vector khách hàng P<sub>u</sub> và 1 dòng vector tour Q<sub>i</sub> ngay khi phát sinh đơn đặt mới.</p>
+    <p class="text-[11px] font-bold uppercase tracking-wider text-[#0052CC]">Tầng 2 · Đặt tour / Thanh toán / Hủy (Online SGD)</p>
+    <p class="mt-1 text-[13px] font-bold text-ink">Cập nhật tăng dần &lt; 1 ms · Tự Retrain sau <%= batchThreshold %> lượt</p>
+    <p class="mt-0.5 text-[11.5px] text-ink-secondary">Tinh chỉnh ngay vector P<sub>u</sub>, Q<sub>i</sub> theo điểm hành vi (đặt=4.2, thanh toán=4.8, hủy=1.6). Bộ đếm tích lũy: <strong class="tabular-nums text-ink"><%= pendingOnline %>/<%= batchThreshold %></strong> tương tác.</p>
   </div>
   <div class="rounded border border-hairline bg-white p-3.5">
-    <p class="text-[11px] font-bold uppercase tracking-wider text-ink-muted">Tầng 3 · Full Retrain toàn cục</p>
-    <p class="mt-1 text-[13px] font-bold text-ink tabular-nums">Thực đo: <%= model.trainDurationMs %> ms (<%= (model.trainDurationMs / 1000).toFixed(3) %>s)</p>
+    <p class="text-[11px] font-bold uppercase tracking-wider text-ink-muted">Tầng 3 · Lần huấn luyện gần nhất</p>
+    <p class="mt-1 text-[13px] font-bold text-ink">
+      <%= lastAuto ? (triggerViMap[lastAuto.trigger] || lastAuto.trigger) : 'Đã đồng bộ' %>
+    </p>
     <p class="mt-0.5 text-[11.5px] text-ink-secondary">
-      <% if (model.lastIncrementalUpdate) { %>
-        Cập nhật tức thì gần nhất: <strong><%= model.lastIncrementalUpdate.type === 'item_fold_in' ? 'Fold-In Tour mới' : 'Online SGD' %></strong> (<%= model.lastIncrementalUpdate.durationMs %> ms).
+      <% if (lastAuto) { %>
+        Lúc <strong class="tabular-nums"><%= h.formatDate(lastAuto.at, true) %></strong> (<%= lastAuto.durationMs || model.trainDurationMs %> ms)<% if (lastAuto.detail) { %> · <span class="font-medium text-ink"><%= lastAuto.detail %></span><% } %>
+      <% } else if (model.lastIncrementalUpdate) { %>
+        Cập nhật gần nhất: <strong><%= model.lastIncrementalUpdate.type === 'item_fold_in' ? 'Fold-In Tour mới' : 'Online SGD' %></strong> (<%= model.lastIncrementalUpdate.durationMs %> ms).
       <% } else { %>
-        Chạy định kỳ hoặc bấm Retrain thủ công để tối ưu lại toàn bộ không gian ẩn.
+        Sẵn sàng tự động huấn luyện lại khi dữ liệu thay đổi.
       <% } %>
     </p>
   </div>

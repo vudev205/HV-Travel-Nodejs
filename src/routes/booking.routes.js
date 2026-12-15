@@ -357,12 +357,12 @@ router.post('/create', paymentRateLimiter, async (req, res, next) => {
       }
       throw insertErr;
     }
-    // Online O(k) SGD update (< 1 ms) — no full retrain needed on each booking
-    updateInteractionOnline({
+    // Online O(k) SGD update (< 1 ms, awaited for Vercel serverless reliability; auto-retrains at batch threshold)
+    await updateInteractionOnline({
       userKey: doc.customerId || contactEmail,
       tourId: String(tour._id),
       score: 4.2
-    }).catch(() => {});
+    }).catch(() => null);
     cache.invalidatePrefix('admin:');
     cache.invalidatePrefix('departures:');
     const insertedId = String(result.insertedId);

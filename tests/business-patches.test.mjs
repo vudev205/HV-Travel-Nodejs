@@ -32,9 +32,11 @@ const { isBookingHoldExpired } = require('../src/services/bookingLifecycle');
 const { buildSignedVnpayReturnQuery } = require('../src/services/paymentGateway');
 const { getTourDepartures, validatePromoCode } = require('../src/services/departureService');
 const { validateBookingEmail, validateBookingPhone, setMxResolver } = require('../src/services/emailValidator');
+const { getOrTrainModel, updateInteractionOnline } = require('../src/services/svdRecommender');
 
 let server;
 let baseUrl;
+let originalMlModelSnapshot = null;
 let ipSeq = 40;
 const usedIps = new Set();
 const freshIp = () => {
@@ -112,6 +114,8 @@ const cleanup = {
 };
 
 test.before(async () => {
+  const db = await getDb();
+  originalMlModelSnapshot = await db.collection('MlModels').findOne({ _id: 'tour_svd_v1' });
   await new Promise((resolve) => {
     server = http.createServer(app);
     server.listen(0, '127.0.0.1', () => {
@@ -143,6 +147,9 @@ test.after(async () => {
     if (hashes.length) {
       // eslint-disable-next-line security/detect-non-literal-regexp
       await db.collection('RateLimitBuckets').deleteMany({ _id: { $regex: new RegExp(`:(?:${hashes.join('|')})$`) } });
+    }
+    if (originalMlModelSnapshot) {
+      await db.collection('MlModels').replaceOne({ _id: 'tour_svd_v1' }, originalMlModelSnapshot, { upsert: true });
     }
     cache.invalidateAll();
   } catch {}
@@ -1242,4 +1249,83 @@ test('12. CSRF fix (ưu tiên __Host-hv_csrf, /api/ml/recommend không đốt to
   });
   assert.equal(rpwRes.status, 302);
   assert.match(rpwRes.headers.get('location') || '', /msg=user_password_reset/);
+});
+
+test('13. ML Auto-Retrain: Tự động train lại SVD khi thêm/sửa/xóa Tour, duyệt Đánh giá & đạt ngưỡng tương tác Online SGD', async () => {
+  const db = await getDb();
+  const { cookie: admCookie } = await seedAdmin();
+  const adm = await createCsrfClient('/admin/tours/create', freshIp(), admCookie);
+
+  // A. Creating a new tour automatically retrains SVD with trigger='tour_created' and projects the new tour into Q
+  const uniqueTourName = `Tour AutoRetrain QA ${Date.now()}`;
+  const createRes = await adm.postForm('/admin/tours/create', {
+    name: uniqueTourName,
+    city: 'Đà Nẵng',
+    region: 'Miền Trung',
+    adultPrice: '3900000',
+    days: '3',
+    nights: '2',
+    maxParticipants: '20',
+    status: 'Active',
+    shortDescription: 'Tour kiểm thử tự động train lại model gợi ý'
+  });
+  assert.equal(createRes.status, 302);
+  const createdTour = await db.collection('Tours').findOne({ name: uniqueTourName });
+  assert.ok(createdTour, 'New tour must exist');
+  cleanup.tours.push(createdTour._id);
+
+  cache.invalidatePrefix('ml:');
+  const modelAfterCreate = await getOrTrainModel();
+  assert.equal(modelAfterCreate.lastAutoRetrain?.trigger, 'tour_created');
+  assert.ok(modelAfterCreate.tourIds.includes(String(createdTour._id)), 'Retrained model must include newly created tour');
+
+  // B. Moderating a review automatically retrains SVD with trigger='review_moderated' (and includes Approved reviews)
+  const revId = new ObjectId();
+  const { doc: cust } = await seedCustomer();
+  await db.collection('Reviews').insertOne({
+    _id: revId,
+    reviewCode: `REVQA${Date.now().toString().slice(-4)}`,
+    tourId: String(createdTour._id),
+    customerId: String(cust._id),
+    rating: 5,
+    comment: 'Đánh giá kiểm thử auto-retrain',
+    isApproved: false,
+    moderationStatus: 'Pending',
+    createdAt: new Date()
+  });
+  cleanup.reviews.push(revId);
+
+  const modClient = await createCsrfClient('/admin/reviews', freshIp(), admCookie);
+  const modRes = await modClient.postForm(`/admin/reviews/${revId}/moderate`, { decision: 'approve' });
+  assert.equal(modRes.status, 302);
+
+  cache.invalidatePrefix('ml:');
+  const modelAfterReview = await getOrTrainModel();
+  assert.equal(modelAfterReview.lastAutoRetrain?.trigger, 'review_moderated');
+
+  // C. Editing/deleting tour automatically triggers 'tour_deleted' and removes deleted tour from active model
+  const delClient = await createCsrfClient('/admin/tours', freshIp(), admCookie);
+  const delRes = await delClient.postForm(`/admin/tours/${createdTour._id}/delete`);
+  assert.equal(delRes.status, 302);
+
+  cache.invalidatePrefix('ml:');
+  const modelAfterDelete = await getOrTrainModel();
+  assert.equal(modelAfterDelete.lastAutoRetrain?.trigger, 'tour_deleted');
+  assert.equal(modelAfterDelete.tourIds.includes(String(createdTour._id)), false, 'Deleted tour must be removed from retrained model');
+
+  // D. Accumulating 5 online SGD updates triggers automatic 'online_threshold' full retrain and resets counter to 0
+  const activeTid = modelAfterDelete.tourIds[0];
+  for (let i = 0; i < 5; i += 1) {
+    await updateInteractionOnline({ userKey: `qa-auto-batch-${i}@hvtravel.local`, tourId: activeTid, score: 4.5 });
+  }
+  cache.invalidatePrefix('ml:');
+  const modelAfterBatch = await getOrTrainModel();
+  assert.equal(modelAfterBatch.lastAutoRetrain?.trigger, 'online_threshold');
+  assert.equal(modelAfterBatch.pendingOnlineUpdates, 0);
+
+  // E. /admin/ml renders Auto-Retrain status cleanly
+  const mlPageRes = await fetch(`${baseUrl}/admin/ml`, { headers: { 'cf-connecting-ip': freshIp(), cookie: admCookie } });
+  assert.equal(mlPageRes.status, 200);
+  const mlHtml = await mlPageRes.text();
+  assert.ok(mlHtml.includes('Auto-Retrain') && mlHtml.includes('Tự động khi đủ ngưỡng tương tác mới'));
 });

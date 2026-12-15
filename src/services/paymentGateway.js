@@ -4,6 +4,7 @@ const { toNumber } = require('./dataHelpers');
 const { writeAuditLog } = require('../middlewares/security');
 const { creditCustomerStatsOnPayment, computeBalanceDueDate } = require('./bookingLifecycle');
 const { confirmDepartureReservation } = require('./departureService');
+const { updateInteractionOnline } = require('./svdRecommender');
 const { deliverBookingEmail } = require('./emailService');
 
 // Official VNPAY v2.1.0 & MoMo v2 Sandbox endpoints (OWASP A10 SSRF allowlist)
@@ -457,6 +458,13 @@ async function settleGatewayTransaction(db, {
 
   // Credit customer lifetimeSpend, tripCount, loyaltyPoints & tier automatically
   await creditCustomerStatsOnPayment(db, booking, expectedAmount).catch(() => {});
+
+  // Update SVD latent preference (paid booking = 4.8 strong positive signal) & auto-retrain on threshold
+  await updateInteractionOnline({
+    userKey: booking.customerId || booking.contactInfo?.email,
+    tourId: booking.tourId,
+    score: 4.8
+  }).catch(() => null);
 
   cache.invalidatePrefix('admin:');
   await writeAuditLog({
